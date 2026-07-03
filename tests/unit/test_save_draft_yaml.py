@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
@@ -40,6 +40,27 @@ def test_save_draft_yaml_with_set_value(tmp_path: Path) -> None:
     save_draft_yaml(tree, out)
     content = out.read_text(encoding="utf-8")
     assert "99" in content
+
+
+def test_save_draft_yaml_uses_aliases_without_validating_required_fields(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class AliasDraft(BaseModel):
+        required_field: str
+        api_key: str = Field(default="secret", alias="api-key")
+
+    tree = build_form_tree(AliasDraft)
+    result = tree.set_value("api_key", "rotated")
+    assert result.ok is True
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(tree, out)
+
+    content = out.read_text(encoding="utf-8")
+    assert "api-key: rotated" in content
+    assert "api_key" not in content
 
 
 def test_save_draft_yaml_includes_inline_root_variant_discriminator(
