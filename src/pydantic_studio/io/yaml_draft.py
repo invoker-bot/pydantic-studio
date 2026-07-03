@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic_core import to_jsonable_python
+
 from pydantic_studio.io.yaml import (
     _build_commented_map,
     _output_key_for_field,
@@ -97,16 +99,21 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
             _to_draft_output_value(item_node, item_node.to_python())
             for item_node in node.items
         ]
-        if node.origin == "set":
-            return set(values)
         if node.origin in {"tuple", "tuple_fixed"}:
-            return tuple(values)
+            return list(values)
         return values
 
     if isinstance(node, MappingNode):
         return {
-            key_node.to_python(): _to_draft_output_value(value_node, value_node.to_python())
+            _json_safe_draft_value(key_node.to_python()): _to_draft_output_value(
+                value_node,
+                value_node.to_python(),
+            )
             for key_node, value_node in node.entries
         }
 
-    return value
+    return _json_safe_draft_value(value)
+
+
+def _json_safe_draft_value(value: Any) -> Any:
+    return to_jsonable_python(value, fallback=str)

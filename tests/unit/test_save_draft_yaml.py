@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from pydantic import BaseModel, Field
+from ruamel.yaml import YAML
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
@@ -88,6 +92,33 @@ def test_save_draft_yaml_uses_aliases_inside_selected_union_branch(
     content = out.read_text(encoding="utf-8")
     assert "api-key: rotated" in content
     assert "api_key" not in content
+
+
+def test_save_draft_yaml_serializes_json_safe_scalar_values_without_validating(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class ScalarDraft(BaseModel):
+        required_field: str
+        amount: Decimal = Decimal("12.50")
+        at: time = time(3, 4, 5)
+        elapsed: timedelta = timedelta(seconds=90)
+        uid: UUID = UUID("12345678-1234-5678-1234-567812345678")
+        when: datetime = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        tags: set[str] = {"alpha", "beta"}
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(ScalarDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert "required_field" not in data
+    assert data["amount"] == "12.50"
+    assert data["at"] == "03:04:05"
+    assert data["elapsed"] == "PT1M30S"
+    assert data["uid"] == "12345678-1234-5678-1234-567812345678"
+    assert data["when"] == "2026-01-02T03:04:05Z"
+    assert sorted(data["tags"]) == ["alpha", "beta"]
 
 
 def test_save_draft_yaml_includes_inline_root_variant_discriminator(
