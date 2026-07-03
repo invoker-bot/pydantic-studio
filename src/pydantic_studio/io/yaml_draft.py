@@ -4,23 +4,17 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic_studio.io.yaml import (
     _build_commented_map,
-    _is_sequence_value,
-    _mapping_value_schema_class,
-    _nested_schema_class,
     _output_key_for_field,
-    _sequence_item_schema_class,
     _yaml,
 )
+from pydantic_studio.tree.nodes import GroupNode, MappingNode, SequenceNode, UnionNode
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel
-
     from pydantic_studio.tree.nodes import FormTree
 
 
@@ -38,7 +32,7 @@ def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
         msg = "tree.schema_class is None"
         raise ValueError(msg)
 
-    data = _to_draft_output_python(tree.to_python(), schema)
+    data = _group_to_draft_output_python(tree.root) or {}
     if (
         tree.variant is not None
         and tree.variant.persistence == "inline_discriminator"
@@ -64,42 +58,55 @@ def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
         raise
 
 
-def _to_draft_output_python(data: dict[str, Any], schema: type[BaseModel]) -> dict[str, Any]:
-    """Project partial tree data to the same output keys as regular YAML saves."""
+def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
+    """Project partial group data to the same output keys as regular YAML saves."""
+    if group.omitted and not group.required:
+        return None
+
     out: dict[str, Any] = {}
-    for field_name, value in data.items():
-        field_info = schema.model_fields.get(field_name)
+    for child in group.fields:
+        value = child.to_python()
+        if value is None:
+            if child.emit_null:
+                value = None
+            else:
+                continue
+        field_info = group.schema_class.model_fields.get(child.name)
         if field_info is None:
-            out[field_name] = value
+            out[child.name] = _to_draft_output_value(child, value)
             continue
-        output_key = _output_key_for_field(field_name, field_info)
-        out[output_key] = _to_draft_output_value(value, field_info)
+        output_key = _output_key_for_field(child.name, field_info)
+        out[output_key] = _to_draft_output_value(child, value)
+    if not out and not group.required:
+        return None
     return out
 
 
-def _to_draft_output_value(value: Any, field_info: Any) -> Any:
-    nested_schema = _nested_schema_class(field_info)
-    if nested_schema is not None and isinstance(value, Mapping):
-        return _to_draft_output_python(dict(value), nested_schema)
+def _to_draft_output_value(node: Any, value: Any) -> Any:
+    if value is None:
+        return None
 
-    sequence_item_schema = _sequence_item_schema_class(field_info)
-    if sequence_item_schema is not None and _is_sequence_value(value):
-        return [
-            _to_draft_output_python(dict(item), sequence_item_schema)
-            if isinstance(item, Mapping)
-            else item
-            for item in value
+    if isinstance(node, GroupNode):
+        return _group_to_draft_output_python(node)
+
+    if isinstance(node, UnionNode) and node.selected is not None:
+        return _to_draft_output_value(node.selected, value)
+
+    if isinstance(node, SequenceNode):
+        values = [
+            _to_draft_output_value(item_node, item_node.to_python())
+            for item_node in node.items
         ]
+        if node.origin == "set":
+            return set(values)
+        if node.origin in {"tuple", "tuple_fixed"}:
+            return tuple(values)
+        return values
 
-    mapping_value_schema = _mapping_value_schema_class(field_info)
-    if mapping_value_schema is not None and isinstance(value, Mapping):
+    if isinstance(node, MappingNode):
         return {
-            key: (
-                _to_draft_output_python(dict(item), mapping_value_schema)
-                if isinstance(item, Mapping)
-                else item
-            )
-            for key, item in value.items()
+            key_node.to_python(): _to_draft_output_value(value_node, value_node.to_python())
+            for key_node, value_node in node.entries
         }
 
     return value

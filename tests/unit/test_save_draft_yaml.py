@@ -63,6 +63,33 @@ def test_save_draft_yaml_uses_aliases_without_validating_required_fields(
     assert "api_key" not in content
 
 
+def test_save_draft_yaml_uses_aliases_inside_selected_union_branch(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class EmailDraft(BaseModel):
+        address: str = "ops@example.com"
+
+    class SlackDraft(BaseModel):
+        api_key: str = Field(default="secret", alias="api-key")
+
+    class UnionDraft(BaseModel):
+        channel: EmailDraft | SlackDraft = Field(default_factory=SlackDraft)
+        required_field: str
+
+    tree = build_form_tree(UnionDraft)
+    result = tree.set_value("channel.api_key", "rotated")
+    assert result.ok is True
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(tree, out)
+
+    content = out.read_text(encoding="utf-8")
+    assert "api-key: rotated" in content
+    assert "api_key" not in content
+
+
 def test_save_draft_yaml_includes_inline_root_variant_discriminator(
     tmp_path: Path,
 ) -> None:
