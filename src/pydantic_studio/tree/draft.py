@@ -26,9 +26,14 @@ def save_draft(tree: FormTree, path: str | Path) -> None:
     import os
     import tempfile
 
+    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = tree.model_dump_json(exclude={"schema_class"}).encode("utf-8")
+    payload = tree.model_dump_json(
+        exclude={"schema_class"},
+        context={ANY_SNAPSHOT_CONTEXT_KEY: True},
+    ).encode("utf-8")
     fd, tmp = tempfile.mkstemp(prefix=".tmp-draft-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as f:

@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import json
+from typing import Any
+
+from pydantic import BaseModel
 
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.tree.snapshots import draft_load, draft_save
 from tests.fixtures.schemas import Simple
+
+
+class AnySnapshotDraft(BaseModel):
+    payload: Any = None
+    name: str = "ok"
 
 
 def test_draft_save_writes_file(tmp_path):
@@ -37,6 +45,17 @@ def test_draft_load_round_trip(tmp_path):
     loaded = draft_load(target, Simple)
     assert loaded.root.find("name").value == "alice"
     assert loaded.root.find("age").value == 9
+
+
+def test_draft_save_round_trips_any_mapping_with_colliding_json_keys(tmp_path):
+    original = {1: "integer key", "1": "string key"}
+    tree = build_form_tree(AnySnapshotDraft, existing={"payload": original})
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, AnySnapshotDraft)
+
+    assert loaded.to_python() == {"payload": original, "name": "ok"}
 
 
 def test_form_tree_set_value_writes_draft_when_path_set(tmp_path):

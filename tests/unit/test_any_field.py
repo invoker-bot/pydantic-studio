@@ -145,42 +145,53 @@ def test_any_value_node_set_value_accepts_any_type_and_resyncs_mode():
     assert payload_node.mode == "int"
 
 
-def test_set_value_reports_unserializable_any_snapshot_without_mutating():
-    class M(BaseModel):
-        payload: Any = None
-        name: str = "ok"
+class _RepairableAnyModel(BaseModel):
+    payload: Any = None
+    name: str = "ok"
 
+
+def test_set_value_snapshots_colliding_any_mapping_when_editing_sibling():
+    original = {1: "integer key", "1": "string key"}
     tree = build_form_tree(
-        M,
-        existing={"payload": {1: "integer key", "1": "string key"}},
+        _RepairableAnyModel,
+        existing={"payload": original},
     )
 
     result = tree.set_value("name", "changed")
 
-    assert result.ok is False
-    assert result.errors == (
-        "could not snapshot current tree: duplicate JSON key '1' after Any value normalization",
-    )
-    assert tree.to_python()["name"] == "ok"
-    assert tree.snapshots == []
+    assert result.ok is True
+    assert tree.to_python()["name"] == "changed"
+    assert len(tree.snapshots) == 1
+    assert tree.undo() is True
+    assert tree.to_python() == {"payload": original, "name": "ok"}
 
 
-def test_set_value_rejects_any_value_that_would_break_snapshots():
-    class M(BaseModel):
-        payload: Any = "ok"
+def test_set_value_snapshots_any_mapping_with_colliding_json_keys():
+    tree = build_form_tree(_RepairableAnyModel)
+    payload = {1: "integer key", "1": "string key"}
 
-    tree = build_form_tree(M)
+    result = tree.set_value("payload", payload)
 
-    result = tree.set_value("payload", {1: "integer key", "1": "string key"})
-
-    assert result.ok is False
-    assert result.errors == (
-        "value cannot be snapshotted: duplicate JSON key '1' after Any value normalization",
-    )
+    assert result.ok is True
+    assert tree.to_python()["payload"] == payload
+    assert len(tree.snapshots) == 1
+    assert tree.undo() is True
     payload_node = tree.root.find("payload")
     assert payload_node is not None
-    assert payload_node.value == "ok"
-    assert tree.snapshots == []
+    assert payload_node.value is None
+
+
+def test_set_value_can_repair_any_mapping_with_colliding_json_keys():
+    original = {1: "integer key", "1": "string key"}
+    tree = build_form_tree(_RepairableAnyModel, existing={"payload": original})
+
+    result = tree.set_value("payload", "safe")
+
+    assert result.ok is True
+    assert tree.to_python()["payload"] == "safe"
+    assert len(tree.snapshots) == 1
+    assert tree.undo() is True
+    assert tree.to_python()["payload"] == original
 
 
 class _SnapshotModel(BaseModel):

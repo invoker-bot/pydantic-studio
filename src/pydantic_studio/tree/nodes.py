@@ -23,6 +23,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    FieldSerializationInfo,
     TypeAdapter,
     ValidationError,
     ValidationInfo,
@@ -37,6 +38,8 @@ from pydantic_studio.tree.validation import ValidationResult
 AnyValueMode = Literal["null", "str", "int", "float", "bool", "list", "dict"]
 _MISSING_KEY = object()
 _UNSET_VALUE = object()
+ANY_SNAPSHOT_CONTEXT_KEY = "pydantic_studio_any_snapshot"
+_ANY_SNAPSHOT_MARKER = "__pydantic_studio_any_snapshot_v1__"
 
 
 def _resolve_type_name(name: str) -> Any:
@@ -201,6 +204,97 @@ def _snapshot_serialization_error_detail(exc: BaseException) -> str:
         if marker in detail:
             return detail.rsplit(marker, 1)[-1]
     return detail
+
+
+def _encode_any_snapshot_value(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return {
+            "type": "mapping",
+            "items": [
+                [
+                    _encode_any_snapshot_value(key),
+                    _encode_any_snapshot_value(item),
+                ]
+                for key, item in value.items()
+            ],
+        }
+    if isinstance(value, list):
+        return {
+            "type": "list",
+            "items": [_encode_any_snapshot_value(item) for item in value],
+        }
+    if isinstance(value, tuple):
+        return {
+            "type": "tuple",
+            "items": [_encode_any_snapshot_value(item) for item in value],
+        }
+    if isinstance(value, (set, frozenset)):
+        return {
+            "type": "frozenset" if isinstance(value, frozenset) else "set",
+            "items": [_encode_any_snapshot_value(item) for item in value],
+        }
+    if isinstance(value, (bytes, bytearray)):
+        return {"type": "bytes", "value": bytes(value).hex()}
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return {"type": "float", "value": "nan"}
+        return {"type": "float", "value": "inf" if value > 0 else "-inf"}
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return {"type": "scalar", "value": value}
+    if hasattr(value, "get_secret_value"):
+        return {"type": "string", "value": "**********"}
+    return {"type": "string", "value": str(value)}
+
+
+def _decode_any_snapshot_value(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    value_type = value.get("type")
+    if value_type == "mapping":
+        out: dict[Any, Any] = {}
+        for key, item in value.get("items", []):
+            out[_decode_any_snapshot_value(key)] = _decode_any_snapshot_value(item)
+        return out
+    if value_type == "list":
+        return [_decode_any_snapshot_value(item) for item in value.get("items", [])]
+    if value_type == "tuple":
+        return tuple(_decode_any_snapshot_value(item) for item in value.get("items", []))
+    if value_type == "set":
+        return {_decode_any_snapshot_value(item) for item in value.get("items", [])}
+    if value_type == "frozenset":
+        return frozenset(
+            _decode_any_snapshot_value(item) for item in value.get("items", [])
+        )
+    if value_type == "bytes":
+        raw = value.get("value")
+        if isinstance(raw, str):
+            with contextlib.suppress(ValueError):
+                return bytes.fromhex(raw)
+        return b""
+    if value_type == "float":
+        raw = value.get("value")
+        if raw == "nan":
+            return float("nan")
+        if raw == "inf":
+            return float("inf")
+        if raw == "-inf":
+            return float("-inf")
+    if value_type in {"scalar", "string"}:
+        return value.get("value")
+    return value
+
+
+def _serialize_any_snapshot_value(value: Any) -> dict[str, Any]:
+    return {_ANY_SNAPSHOT_MARKER: _encode_any_snapshot_value(value)}
+
+
+def _maybe_decode_any_snapshot_value(value: Any) -> tuple[Any, bool]:
+    if (
+        isinstance(value, dict)
+        and set(value) == {_ANY_SNAPSHOT_MARKER}
+    ):
+        return _decode_any_snapshot_value(value[_ANY_SNAPSHOT_MARKER]), True
+    return value, False
 
 
 class FormNode(BaseModel):
@@ -1299,19 +1393,32 @@ class AnyValueNode(FormNode):
         return self
 
     @field_serializer("value", when_used="json")
-    def _serialize_json_value(self, value: Any) -> Any:
+    def _serialize_json_value(
+        self,
+        value: Any,
+        info: FieldSerializationInfo,
+    ) -> Any:
+        if (
+            isinstance(info.context, Mapping)
+            and info.context.get(ANY_SNAPSHOT_CONTEXT_KEY) is True
+        ):
+            return _serialize_any_snapshot_value(value)
         return _json_safe_any_value(value)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _decode_snapshot_value(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        decoded, changed = _maybe_decode_any_snapshot_value(data.get("value"))
+        if changed:
+            return {**data, "value": decoded}
+        return data
+
     def validate_value(self, value: Any) -> tuple[str, ...]:
-        # ``typing.Any`` accepts every value, including None. FormTree still
-        # needs values to be representable in JSON snapshots for undo/redo.
-        try:
-            _json_safe_any_value(value)
-        except ValueError as exc:
-            return (
-                "value cannot be snapshotted: "
-                f"{_snapshot_serialization_error_detail(exc)}",
-            )
+        # ``typing.Any`` accepts every value, including None — tree-level
+        # validation imposes nothing. ``required`` carries through from
+        # the field annotation but does not gate values here.
         return ()
 
     def to_python(self) -> Any:

@@ -20,7 +20,11 @@ if TYPE_CHECKING:
 
 def take(root: GroupNode) -> bytes:
     """Serialize a root node into a snapshot."""
-    return root.model_dump_json().encode("utf-8")
+    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY
+
+    return root.model_dump_json(
+        context={ANY_SNAPSHOT_CONTEXT_KEY: True},
+    ).encode("utf-8")
 
 
 def restore(snapshot: bytes) -> GroupNode:
@@ -39,7 +43,12 @@ def draft_save(tree: FormTree, target: FsPath) -> None:
     """
     target = FsPath(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    payload = tree.model_dump_json(exclude={"schema_class"}).encode("utf-8")
+    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY
+
+    payload = tree.model_dump_json(
+        exclude={"schema_class"},
+        context={ANY_SNAPSHOT_CONTEXT_KEY: True},
+    ).encode("utf-8")
     fd, tmp = tempfile.mkstemp(prefix=".tmp-draft-", dir=str(target.parent))
     try:
         with os.fdopen(fd, "wb") as fh:
