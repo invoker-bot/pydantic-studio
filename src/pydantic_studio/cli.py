@@ -146,7 +146,10 @@ def _stub_value(node: Any) -> Any:
     if isinstance(node, GroupNode):
         if node.omitted and not node.required:
             return None
-        return {child.name: _stub_value(child) for child in node.fields}
+        return {
+            _stub_output_key_for_child(node, child): _stub_value(child)
+            for child in node.fields
+        }
     if isinstance(node, SequenceNode):
         return [_stub_value(item) for item in node.items]
     if isinstance(node, MappingNode):
@@ -169,6 +172,18 @@ def _fill_stub_data(tree: Any) -> dict[str, Any]:
         msg = f"expected root stub to be a dict, got {type(data).__name__}"
         raise ValueError(msg)
     return data
+
+
+def _stub_output_key_for_child(group: GroupNode, child: Any) -> str:
+    field_info = group.schema_class.model_fields.get(child.name)
+    if field_info is None:
+        return child.name
+    serialization_alias = getattr(field_info, "serialization_alias", None)
+    if isinstance(serialization_alias, str) and serialization_alias:
+        return serialization_alias
+    if isinstance(field_info.alias, str) and field_info.alias:
+        return field_info.alias
+    return child.name
 
 
 def _fill_yaml_payload(tree: Any) -> str:

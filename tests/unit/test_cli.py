@@ -6,7 +6,7 @@ import json
 import tomllib
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from ruamel.yaml import YAML
 from typer.testing import CliRunner
 
@@ -31,6 +31,14 @@ class RequiredAnySchema(BaseModel):
 
 class MappingDefaultWithCollidingJsonKeys(BaseModel):
     payload: dict[Any, str] = {1: "integer key", "1": "string key"}
+
+
+class FillAliasInner(BaseModel):
+    api_key: str = Field(default="secret", alias="api-key")
+
+
+class FillAliasOuter(BaseModel):
+    inner: FillAliasInner = Field(default_factory=FillAliasInner)
 
 
 def test_cli_module_docstring_describes_current_command_surface() -> None:
@@ -180,6 +188,29 @@ class TestFill:
 
         assert result.exit_code == 0
         assert yaml.load(out.read_text(encoding="utf-8"))["name"] == "?"
+
+    def test_fill_writes_aliases_to_yaml_json_and_toml(self, tmp_path) -> None:
+        expected = {
+            ".yaml": {"inner": {"api-key": "secret"}},
+            ".json": {"inner": {"api-key": "secret"}},
+            ".toml": {"inner": {"api-key": "secret"}},
+        }
+        loaders = {
+            ".yaml": lambda text: yaml.load(text),
+            ".json": json.loads,
+            ".toml": tomllib.loads,
+        }
+
+        for suffix, expected_data in expected.items():
+            out = tmp_path / f"alias{suffix}"
+            result = runner.invoke(
+                app,
+                ["fill", "tests.unit.test_cli:FillAliasOuter", "--out", str(out)],
+            )
+
+            assert result.exit_code == 0
+            data = loaders[suffix](out.read_text(encoding="utf-8"))
+            assert data == expected_data
 
     def test_fill_output_directory_reports_file_path(self, tmp_path) -> None:
         out = tmp_path / "config.yaml"
