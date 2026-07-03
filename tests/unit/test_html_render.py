@@ -15,7 +15,7 @@ from enum import IntEnum, StrEnum
 from pathlib import PurePosixPath
 from uuid import UUID
 
-from pydantic import BaseModel, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, SecretBytes, SecretStr
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.renderers.html.render import (
@@ -132,3 +132,15 @@ def test_render_yaml_preview_inlines_enum_value() -> None:
     tree.set_value("level", _Level.INFO)
     out = render_yaml_preview(tree)
     assert "level: info" in out
+
+
+def test_render_yaml_preview_uses_saved_alias_keys() -> None:
+    class M(BaseModel):
+        api_key: str = Field(default="secret", alias="api-key")
+
+    tree = build_form_tree(M)
+
+    out = render_yaml_preview(tree)
+
+    assert "api-key: secret" in out
+    assert "api_key" not in out

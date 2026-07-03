@@ -28,7 +28,7 @@ def render_yaml_preview(tree: FormTree) -> str:
     if schema is None:
         return "<no schema>"
     try:
-        data = tree.to_output_python()
+        data = tree.to_output_python(by_alias=True)
     except Exception:
         data = tree.to_python()
     if not data:
