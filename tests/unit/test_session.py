@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import BaseModel, Field
@@ -21,6 +21,15 @@ class _ValidSchema(BaseModel):
 class _RequiredSchema(BaseModel):
     api_key: str = Field(...)
     timeout: int = 30
+
+
+class _OpaqueAnySchema(BaseModel):
+    value: Any = None
+
+
+class _OpaqueValue:
+    def __str__(self) -> str:
+        return "opaque-value"
 
 
 def test_submit_result_shape() -> None:
@@ -161,6 +170,18 @@ def test_dirty_tracks_tree_changes() -> None:
     assert session.dirty is False
     tree.set_value("name", "changed")
     assert session.dirty is True
+
+
+def test_dirty_does_not_treat_initial_identity_any_value_as_changed() -> None:
+    tree = build_form_tree(_OpaqueAnySchema, existing={"value": _OpaqueValue()})
+    session = EditSession(tree=tree)
+
+    assert session.dirty is False
+
+    assert tree.set_value("value", _OpaqueValue()).ok is True
+    assert session.dirty is True
+    assert session.submit().ok is True
+    assert session.dirty is False
 
 
 @pytest.mark.parametrize("readonly_path", ["name.", "tags[+0]", "tags.0foo"])

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import copy
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -46,11 +46,11 @@ class EditSession:
         self.save_path = Path(save_path) if save_path is not None else None
         self.readonly_paths = _validate_readonly_paths(readonly_paths)
         self.outcome: EditOutcome | None = None
-        self._initial_state = copy.deepcopy(tree.to_python())
+        self._initial_state = _session_state(tree)
 
     @property
     def dirty(self) -> bool:
-        return self.tree.to_python() != self._initial_state
+        return _session_state(self.tree) != self._initial_state
 
     @property
     def submitted(self) -> bool:
@@ -102,7 +102,7 @@ class EditSession:
             )
             return SubmitResult(ok=False, errors=errors, paths=paths)
 
-        self._initial_state = copy.deepcopy(self.tree.to_python())
+        self._initial_state = _session_state(self.tree)
         self.outcome = EditOutcome("submitted")
         return SubmitResult(ok=True, outcome=self.outcome)
 
@@ -128,6 +128,27 @@ def _validate_readonly_paths(readonly_paths: Iterable[str]) -> frozenset[str]:
             raise ValueError(msg) from exc
         validated.add(readonly_path)
     return frozenset(validated)
+
+
+def _session_state(tree: FormTree) -> object:
+    return _copy_session_state(tree.to_python())
+
+
+def _copy_session_state(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {
+            _copy_session_state(key): _copy_session_state(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_copy_session_state(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_copy_session_state(item) for item in value)
+    if isinstance(value, set):
+        return {_copy_session_state(item) for item in value}
+    if isinstance(value, frozenset):
+        return frozenset(_copy_session_state(item) for item in value)
+    return value
 
 
 def _reject_session_parameter_conflicts(
