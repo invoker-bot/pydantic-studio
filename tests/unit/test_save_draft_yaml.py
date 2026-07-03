@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,6 +40,35 @@ def test_save_draft_yaml_with_set_value(tmp_path: Path) -> None:
     save_draft_yaml(tree, out)
     content = out.read_text(encoding="utf-8")
     assert "99" in content
+
+
+def test_save_draft_yaml_includes_inline_root_variant_discriminator(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class Email(BaseModel):
+        address: str = "ops@example.com"
+
+    class Slack(BaseModel):
+        channel: str = "#ops"
+
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=Email),
+                VariantSpec(id="slack", model=Slack),
+            ]
+        ),
+        selected_id="slack",
+        discriminator="class_name",
+        persistence="inline_discriminator",
+    )
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(tree, out)
+
+    assert out.read_text(encoding="utf-8").splitlines()[0] == "class_name: slack"
 
 
 def test_save_draft_yaml_atomic(tmp_path: Path) -> None:
