@@ -45,8 +45,13 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
     ``render_yaml_preview``) for the SPA's live-preview pane.
     """
     from pydantic_studio.renderers.html.render import render_yaml_preview
+    from pydantic_studio.tree.nodes import ANY_JSON_DISPLAY_CONTEXT_KEY
 
-    data = tree.model_dump(mode="json", exclude=_TREE_EXCLUDE)
+    data = tree.model_dump(
+        mode="json",
+        exclude=_TREE_EXCLUDE,
+        context={ANY_JSON_DISPLAY_CONTEXT_KEY: True},
+    )
     _strip_node_internal_fields(data["root"])
     data["variant"] = (
         tree.variant.model_dump(mode="json") if tree.variant is not None else None

@@ -374,6 +374,19 @@ def test_tree_to_json_serializes_non_json_native_any_value() -> None:
     json.dumps(data, allow_nan=False)
 
 
+def test_tree_to_json_serializes_any_mapping_with_colliding_json_keys_as_string() -> None:
+    tree = build_form_tree(
+        _AnyHolder,
+        existing={"payload": {1: "integer key", "1": "string key"}},
+    )
+
+    data = tree_to_json(tree)
+
+    payload = next(f for f in data["root"]["fields"] if f["name"] == "payload")
+    assert payload["value"] == "{1: 'integer key', '1': 'string key'}"
+    json.dumps(data, allow_nan=False)
+
+
 def test_tree_to_json_serializes_non_finite_floats_as_json_strings() -> None:
     tree = build_form_tree(_NonFiniteFloatHolder)
 

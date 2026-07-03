@@ -39,6 +39,7 @@ AnyValueMode = Literal["null", "str", "int", "float", "bool", "list", "dict"]
 _MISSING_KEY = object()
 _UNSET_VALUE = object()
 ANY_SNAPSHOT_CONTEXT_KEY = "pydantic_studio_any_snapshot"
+ANY_JSON_DISPLAY_CONTEXT_KEY = "pydantic_studio_any_json_display"
 _ANY_SNAPSHOT_MARKER = "__pydantic_studio_any_snapshot_v1__"
 
 
@@ -1403,7 +1404,16 @@ class AnyValueNode(FormNode):
             and info.context.get(ANY_SNAPSHOT_CONTEXT_KEY) is True
         ):
             return _serialize_any_snapshot_value(value)
-        return _json_safe_any_value(value)
+        try:
+            return _json_safe_any_value(value)
+        except ValueError as exc:
+            if (
+                isinstance(info.context, Mapping)
+                and info.context.get(ANY_JSON_DISPLAY_CONTEXT_KEY) is True
+                and _is_duplicate_json_key_error(exc)
+            ):
+                return str(value)
+            raise
 
     @model_validator(mode="before")
     @classmethod
