@@ -1644,7 +1644,7 @@ def test_dispatch_set_value_bytes_coerces_hex_string() -> None:
     assert tree.root.find("blob").value == b"\xde\xad\xbe\xef"
 
 
-def test_dispatch_set_value_secret_bytes_coerces_utf8_string() -> None:
+def test_dispatch_set_value_secret_bytes_coerces_hex_string() -> None:
     from pydantic import BaseModel, SecretBytes
 
     class M(BaseModel):
@@ -1652,10 +1652,10 @@ def test_dispatch_set_value_secret_bytes_coerces_utf8_string() -> None:
 
     tree = build_form_tree(M, existing={"key": SecretBytes(b"")})
     result = dispatch_mutation(
-        tree, {"op": "set_value", "path": "key", "value": "p4ssw0rd"}
+        tree, {"op": "set_value", "path": "key", "value": "deadbeef"}
     )
     assert result.ok is True
-    assert tree.root.find("key").value == b"p4ssw0rd"
+    assert tree.root.find("key").value == b"\xde\xad\xbe\xef"
 
 
 def test_dispatch_set_value_secret_str_passes_through_unchanged() -> None:

@@ -328,6 +328,24 @@ class TestSaveYamlNewFile:
         assert instance.port == 9999
         assert instance.name == "prod"  # default unchanged
 
+    def test_save_round_trips_binary_secret_bytes_as_hex(self, tmp_path: Path) -> None:
+        from pydantic import SecretBytes
+        from ruamel.yaml import YAML
+
+        from pydantic_studio import save_yaml
+
+        class SecretConfig(BaseModel):
+            token: SecretBytes = SecretBytes(b"\xde\xad\xbe\xef")
+
+        out = tmp_path / "binary-secrets.yaml"
+        save_yaml(build_form_tree(SecretConfig), out)
+
+        yaml = YAML(typ="safe")
+        assert yaml.load(out.read_text(encoding="utf-8")) == {"token": "deadbeef"}
+        assert load_yaml(out, SecretConfig).to_instance().token.get_secret_value() == (
+            b"\xde\xad\xbe\xef"
+        )
+
     def test_save_atomic_temp_rename(self, tmp_path: Path) -> None:
         """A failed write must not corrupt an existing file. We test the
         atomicity by writing twice and checking no .tmp leftovers."""
@@ -396,7 +414,7 @@ class TestSaveYamlNewFile:
 
         content = out.read_text(encoding="utf-8")
         assert "api_key: change-me" in content
-        assert "token: token" in content
+        assert "token: 746f6b656e" in content
         reloaded = load_yaml(out, SecretConfig).to_instance()
         assert reloaded.api_key.get_secret_value() == "change-me"
         assert reloaded.token.get_secret_value() == b"token"

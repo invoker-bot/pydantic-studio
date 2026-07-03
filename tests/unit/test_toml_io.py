@@ -130,10 +130,24 @@ class TestSaveToml:
 
         content = out.read_text(encoding="utf-8")
         assert 'api_key = "change-me"' in content
-        assert 'token = "token"' in content
+        assert 'token = "746f6b656e"' in content
         reloaded = load_toml(out, SecretConfig).to_instance()
         assert reloaded.api_key.get_secret_value() == "change-me"
         assert reloaded.token.get_secret_value() == b"token"
+
+    def test_save_round_trips_binary_secret_bytes_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class SecretConfig(BaseModel):
+            token: SecretBytes = SecretBytes(b"\xde\xad\xbe\xef")
+
+        out = tmp_path / "binary-secrets.toml"
+        save_toml(build_form_tree(SecretConfig), out)
+
+        assert 'token = "deadbeef"' in out.read_text(encoding="utf-8")
+        assert load_toml(out, SecretConfig).to_instance().token.get_secret_value() == (
+            b"\xde\xad\xbe\xef"
+        )
 
     def test_save_emits_description_comments(self, tmp_path: Path) -> None:
         from pydantic_studio.io.toml import save_toml

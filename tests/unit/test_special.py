@@ -186,6 +186,13 @@ class TestSecretNode:
         assert restored.value == b"token"
         assert restored.secret_kind == "bytes"
 
+    def test_snapshot_round_trip_binary_bytes(self) -> None:
+        node = SecretNode(name="x", secret_kind="bytes", value=b"\xde\xad\xbe\xef")
+        raw = node.model_dump_json()
+        restored = SecretNode.model_validate_json(raw)
+        assert restored.value == b"\xde\xad\xbe\xef"
+        assert restored.secret_kind == "bytes"
+
     def test_to_instance_round_trip(self) -> None:
         tree = build_form_tree(WithSecret)
         instance = tree.to_instance()

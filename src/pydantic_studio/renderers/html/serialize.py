@@ -162,9 +162,9 @@ def _maybe_coerce_typed_value(tree: FormTree, path: str, value: Any) -> Any:
     - ``uuid`` — wire value is a UUID string; construct via ``UUID(value)``.
     - ``bytes`` — wire value is hex (per BytesNode's JSON serializer);
       decode via ``bytes.fromhex(value)``.
-    - ``secret`` with ``secret_kind == "bytes"`` — wire value is a UTF-8
-      string (per SecretNode's bytes-as-str round-trip); encode via
-      ``value.encode()``.
+- ``secret`` with ``secret_kind == "bytes"`` — wire value is hex, matching
+  ``BytesNode`` and SecretBytes config output; decode via
+  ``bytes.fromhex(value)``.
 
     Contract: returns ``value`` unchanged when no coercion applies, or
     when node lookup fails. The node's builder / ``validate_value`` still
@@ -318,7 +318,10 @@ def _maybe_coerce_wire_value_for_node(node: Any, value: Any) -> Any:
         except ValueError:
             return value
     if isinstance(node, SecretNode) and node.secret_kind == "bytes":
-        return value.encode()
+        try:
+            return bytes.fromhex(value)
+        except ValueError:
+            return value
 
     return value
 

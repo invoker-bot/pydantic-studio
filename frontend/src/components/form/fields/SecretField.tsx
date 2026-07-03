@@ -16,8 +16,11 @@ import { Label } from "@/components/ui/label";
 
 type SecretNodeT = z.infer<typeof SecretNodeSchema>;
 
+const HEX_RE = /^[0-9a-fA-F]*$/;
+
 export function SecretField({ node, path }: { node: SecretNodeT; path: string }) {
   const mutation = useApplyMutation();
+  const isBytes = node.secret_kind === "bytes";
   const [local, setLocal] = useState<string>(node.value ?? "");
   const [error, setError] = useState<string | null>(node.error);
   const [revealed, setRevealed] = useState<boolean>(false);
@@ -36,27 +39,39 @@ export function SecretField({ node, path }: { node: SecretNodeT; path: string })
         <TypeBadge node={node} />
         {node.required && <RequiredBadge />}
         <Chip>Secret{node.secret_kind === "bytes" ? "Bytes" : "Str"}</Chip>
+        {isBytes && <Chip>hex</Chip>}
       </FieldHeader>
       {node.description && <Description>{node.description}</Description>}
       <div className="flex gap-2">
         <Input
           id={`field-${path}`}
-        {...fieldErrorControlProps(error, path)}
+          {...fieldErrorControlProps(error, path)}
           name={node.name}
           type={revealed ? "text" : "password"}
+          className={isBytes ? "font-mono text-sm" : undefined}
           autoComplete="new-password"
+          placeholder={isBytes ? "deadbeef (hex)" : undefined}
           value={local}
           onChange={(e) => {
-          setLocal(e.target.value);
-          clearFieldError(error, setError);
-        }}
+            setLocal(e.target.value);
+            clearFieldError(error, setError);
+          }}
           onBlur={() => {
             if (local === (node.value ?? "")) return;
-            // For secret_kind=="bytes", backend's _maybe_coerce_typed_value
-            // calls value.encode() to produce bytes. For secret_kind=="str",
-            // the wire value passes through unchanged.
+            let value = local;
+            if (isBytes) {
+              value = local.replace(/\s+/g, "");
+              if (value !== "" && !HEX_RE.test(value)) {
+                setError(`'${local}' is not valid hex`);
+                return;
+              }
+              if (value.length % 2 !== 0) {
+                setError(`hex must have an even number of digits (got ${value.length})`);
+                return;
+              }
+            }
             mutation.mutate(
-              { op: "set_value", path, value: local },
+              { op: "set_value", path, value },
               { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
             );
           }}

@@ -127,7 +127,7 @@ async def test_pydantic_leaf_validation_error_stays_visible_on_row() -> None:
 
 
 @pytest.mark.asyncio
-async def test_secret_bytes_cell_commits_utf8_input_as_bytes() -> None:
+async def test_secret_bytes_cell_commits_hex_input_as_bytes() -> None:
     tree = build_form_tree(_SecretBytesSchema)
     node = tree.root.find("token")
     assert node is not None
@@ -145,11 +145,11 @@ async def test_secret_bytes_cell_commits_utf8_input_as_bytes() -> None:
         cell.enter_edit()
         await pilot.pause()
         input_widget = cell.query_one(Input)
-        input_widget.value = "new-token"
+        input_widget.value = "deadbeef"
         await input_widget.action_submit()
         await pilot.pause()
 
-    assert tree.root.find("token").value == b"new-token"
+    assert tree.root.find("token").value == b"\xde\xad\xbe\xef"
     assert cell.last_error is None
 
 

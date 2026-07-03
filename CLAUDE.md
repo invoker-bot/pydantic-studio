@@ -11,8 +11,8 @@ immediately.
   YAML / TOML / JSON config files against a strongly-typed schema.
 - **Status**: v0.4.0 alpha — all 9 implementation phases, the
   task-oriented overhaul, TUI form mode, the React-backed web app, and
-  root model variants are merged on master. Current local gate: 1412
-  tests: 1360 default tests plus 52 explicit Playwright browser e2e tests, ruff
+root model variants are merged on master. Current local gate: 1417
+tests: 1365 default tests plus 52 explicit Playwright browser e2e tests, ruff
   clean, pyright clean for production code, `mkdocs build --strict`
   clean, frontend bundle build clean, `uv build` clean, `twine check`
   clean, and wheel/sdist install smoke clean. CI runs the default suite
@@ -250,7 +250,7 @@ ruff knows the rule and won't complain.
 
 ## Test patterns
 
-- **`uv run pytest -q`** runs the default suite (1360 tests currently).
+- **`uv run pytest -q`** runs the default suite (1365 tests currently).
   This intentionally skips `tests/e2e/` and disables the pytest-playwright
   plugin because plugin registration interferes with Textual
   `App.run_test()` under `asyncio_mode="auto"`.
@@ -333,9 +333,9 @@ ruff knows the rule and won't complain.
   `_copy_comment_if_present` helper covers both.
 - tomlkit needs `comment()` calls **before** `add(key, value)` — order
   matters because the comment attaches to the next-added key.
-- `BytesNode` uses hex strings for config output and HTML/CLI wire values;
-  loaders decode hex strings back to bytes so arbitrary binary data does
-  not depend on Pydantic's UTF-8 bytes serializer.
+- `BytesNode` and `SecretBytes` outputs use hex strings for config output
+  and HTML/CLI wire values; loaders decode hex strings back to bytes so
+  arbitrary binary data does not depend on Pydantic's UTF-8 bytes serializer.
 
 ## Workflow conventions
 

@@ -79,9 +79,7 @@ def test_secret_edit_round_trips_value(page: Page, fastapi_url: str) -> None:
     field = next(f for f in body["root"]["fields"] if f["name"] == "api_key")
     assert field["kind"] == "secret"
     assert field["secret_kind"] == "str"
-    # SecretStr round-trips as the plaintext on the wire (per
-    # SecretNode's bytes-as-str storage; the actual Pydantic SecretStr
-    # masking happens only at model_dump_secrets / __str__).
+    # SecretStr round-trips as plaintext on the wire; SecretBytes uses hex.
     assert field["value"] == "hunter2"
 
 

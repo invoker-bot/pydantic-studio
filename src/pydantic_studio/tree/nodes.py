@@ -928,17 +928,41 @@ class SecretNode(FormNode):
     default: str | bytes | None = None
     secret_kind: Literal["str", "bytes"]
 
-    @model_validator(mode="after")
-    def _coerce_bytes_fields(self) -> SecretNode:
-        """After JSON load, bytes values come back as ``str`` because Pydantic
-        serializes ``bytes`` as a plain UTF-8 string in the ``str | bytes | None``
-        union. Re-coerce them to ``bytes`` when ``secret_kind == "bytes"``."""
+    @field_serializer("value", "default", when_used="json")
+    def _serialize_secret_value(self, value: str | bytes | None) -> str | None:
+        if value is None:
+            return None
         if self.secret_kind == "bytes":
-            if isinstance(self.value, str):
-                self.value = self.value.encode()
-            if isinstance(self.default, str):
-                self.default = self.default.encode()
-        return self
+            assert isinstance(value, (bytes, bytearray)), (
+                "SecretNode(secret_kind='bytes') must store bytes before JSON serialization"
+            )
+            return bytes(value).hex()
+        assert isinstance(value, str), (
+            "SecretNode(secret_kind='str') must store str before JSON serialization"
+        )
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _decode_bytes_fields(cls, data: Any) -> Any:
+        """Use hex for SecretBytes JSON/config forms, matching BytesNode.
+
+        Old/plain text config values remain loadable: non-hex strings are
+        treated as UTF-8 text bytes.
+        """
+        if not isinstance(data, dict) or data.get("secret_kind") != "bytes":
+            return data
+        out = dict(data)
+        for key in ("value", "default"):
+            raw = out.get(key)
+            if isinstance(raw, bytearray):
+                out[key] = bytes(raw)
+            elif isinstance(raw, str):
+                with contextlib.suppress(ValueError):
+                    out[key] = bytes.fromhex(raw)
+                    continue
+                out[key] = raw.encode()
+        return out
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         if value is None:
@@ -2245,7 +2269,7 @@ def _plain_secret_output_value(node: SecretNode, *, mask: bool) -> Any:
     assert isinstance(node.value, (bytes, bytearray)), (
         f"SecretNode(secret_kind='bytes').value must be bytes, got {type(node.value).__name__}"
     )
-    return bytes(node.value).decode()
+    return bytes(node.value).hex()
 
 
 def _overlay_plain_secret_output_values(

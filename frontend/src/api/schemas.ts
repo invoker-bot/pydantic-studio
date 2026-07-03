@@ -176,10 +176,8 @@ export const UUIDNodeSchema = NodeBase.extend({
 
 export const SecretNodeSchema = NodeBase.extend({
   kind: z.literal("secret"),
-  // SecretStr value is a plain str; SecretBytes value is bytes that
-  // Pydantic JSON-encodes as a UTF-8 string. Both arrive as str on
-  // the wire; secret_kind discriminates how to render and how the
-  // backend dispatcher's _maybe_coerce_typed_value re-encodes.
+  // SecretStr value is plaintext; SecretBytes value is hex so arbitrary
+  // binary secrets round-trip without depending on UTF-8 decoding.
   value: z.string().nullable(),
   default: z.string().nullable(),
   secret_kind: z.union([z.literal("str"), z.literal("bytes")]),

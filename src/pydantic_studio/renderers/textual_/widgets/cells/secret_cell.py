@@ -25,13 +25,16 @@ class SecretCell(InputCell):
         if hasattr(v, "get_secret_value"):
             inner = v.get_secret_value()
             if isinstance(inner, bytes):
-                return inner.decode("utf-8", errors="replace")
+                return inner.hex()
             return str(inner)
         if isinstance(v, bytes):
-            return v.decode("utf-8", errors="replace")
+            return v.hex()
         return str(v)
 
     def parse(self, raw: str) -> tuple[bool, Any]:
         if getattr(self._node, "secret_kind", None) == "bytes":
-            return True, raw.encode()
+            try:
+                return True, bytes.fromhex(raw.strip())
+            except ValueError:
+                return False, None
         return True, raw

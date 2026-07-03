@@ -299,7 +299,10 @@ def _parse_node_value(node: Any, raw: str) -> tuple[bool, Any]:
             return True, raw
     if kind == "secret":
         if getattr(node, "secret_kind", "str") == "bytes":
-            return True, raw.encode()
+            try:
+                return True, bytes.fromhex(raw.strip())
+            except ValueError:
+                return False, f"cannot parse {raw!r} as hex bytes"
         return True, raw
     if kind in _TEXT_KINDS:
         ok, parsed = parse_for_kind(kind, raw)

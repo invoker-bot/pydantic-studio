@@ -131,7 +131,7 @@ def _json_ready(value: Any) -> Any:
     if hasattr(value, "get_secret_value"):
         secret_value = value.get_secret_value()
         if isinstance(secret_value, (bytes, bytearray)):
-            return bytes(secret_value).decode()
+            return bytes(secret_value).hex()
         return secret_value
     try:
         return _JSON_VALUE_ADAPTER.dump_python(value, mode="json", warnings=False)

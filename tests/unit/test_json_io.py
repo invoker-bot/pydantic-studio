@@ -221,8 +221,22 @@ class TestSaveJson:
 
         assert json.loads(out.read_text(encoding="utf-8")) == {
             "api_key": "change-me",
-            "token": "token",
+            "token": "746f6b656e",
         }
         reloaded = load_json(out, SecretConfig).to_instance()
         assert reloaded.api_key.get_secret_value() == "change-me"
         assert reloaded.token.get_secret_value() == b"token"
+
+    def test_save_round_trips_binary_secret_bytes_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class SecretConfig(BaseModel):
+            token: SecretBytes = SecretBytes(b"\xde\xad\xbe\xef")
+
+        out = tmp_path / "binary-secrets.json"
+        save_json(build_form_tree(SecretConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {"token": "deadbeef"}
+        assert load_json(out, SecretConfig).to_instance().token.get_secret_value() == (
+            b"\xde\xad\xbe\xef"
+        )
