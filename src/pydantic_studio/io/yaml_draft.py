@@ -104,16 +104,25 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
         return values
 
     if isinstance(node, MappingNode):
-        return {
-            _json_safe_draft_value(key_node.to_python()): _to_draft_output_value(
+        out: dict[Any, Any] = {}
+        for key_node, value_node in node.entries:
+            key = _json_safe_draft_mapping_key(key_node.to_python())
+            if key in out:
+                msg = f"duplicate JSON key {key!r} after mapping key normalization"
+                raise ValueError(msg)
+            out[key] = _to_draft_output_value(
                 value_node,
                 value_node.to_python(),
             )
-            for key_node, value_node in node.entries
-        }
+        return out
 
     return _json_safe_draft_value(value)
 
 
 def _json_safe_draft_value(value: Any) -> Any:
     return to_jsonable_python(value, fallback=str)
+
+
+def _json_safe_draft_mapping_key(value: Any) -> Any:
+    converted = to_jsonable_python({value: None}, fallback=str)
+    return next(iter(converted))

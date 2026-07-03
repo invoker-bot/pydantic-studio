@@ -121,6 +121,23 @@ def test_save_draft_yaml_serializes_json_safe_scalar_values_without_validating(
     assert sorted(data["tags"]) == ["alpha", "beta"]
 
 
+def test_save_draft_yaml_serializes_json_safe_mapping_keys_without_validating(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class TupleKeyDraft(BaseModel):
+        required_field: str
+        values: dict[tuple[int, int], str] = {(1, 2): "one-two"}
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(TupleKeyDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert "required_field" not in data
+    assert data["values"] == {"1,2": "one-two"}
+
+
 def test_save_draft_yaml_includes_inline_root_variant_discriminator(
     tmp_path: Path,
 ) -> None:
