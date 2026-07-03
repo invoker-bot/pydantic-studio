@@ -29,6 +29,10 @@ class RequiredAnySchema(BaseModel):
     value: Any
 
 
+class MappingDefaultWithCollidingJsonKeys(BaseModel):
+    payload: dict[Any, str] = {1: "integer key", "1": "string key"}
+
+
 def test_cli_module_docstring_describes_current_command_surface() -> None:
     docstring = cli_module.__doc__ or ""
 
@@ -384,6 +388,25 @@ class TestFillFormats:
 
         assert result.exit_code == 0
         assert json.loads(out.read_text(encoding="utf-8")) == {"value": "?"}
+
+    def test_fill_json_rejects_mapping_defaults_with_colliding_json_keys(
+        self, tmp_path
+    ) -> None:
+        out = tmp_path / "out.json"
+        result = runner.invoke(
+            app,
+            [
+                "fill",
+                "tests.unit.test_cli:MappingDefaultWithCollidingJsonKeys",
+                "--out",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 1
+        assert "could not write" in result.output.lower()
+        assert "duplicate JSON key" in result.output
+        assert not out.exists()
 
     def test_fill_yaml_writes_required_any_placeholders(self, tmp_path) -> None:
         out = tmp_path / "out.yaml"

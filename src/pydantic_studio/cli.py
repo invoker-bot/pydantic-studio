@@ -200,7 +200,11 @@ def _fill_toml_payload(tree: Any) -> str:
 
 def _fill_json_payload(tree: Any) -> str:
     """Render a JSON config stub without requiring a complete valid instance."""
-    return json.dumps(_fill_stub_data(tree), indent=2, allow_nan=False)
+    from pydantic_studio.io._json_strict import loads_strict_json
+
+    payload = json.dumps(_fill_stub_data(tree), indent=2, allow_nan=False)
+    loads_strict_json(payload)
+    return payload
 
 
 def _fill_payload_for_path(tree: Any, path: Path) -> str | None:
