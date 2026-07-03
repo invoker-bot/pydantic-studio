@@ -6,7 +6,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretBytes, SecretStr
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server
@@ -208,3 +208,21 @@ class TestSaveJson:
 
         assert json.loads(out.read_text(encoding="utf-8")) == {"blob": "deadbeef"}
         assert load_json(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
+
+    def test_save_round_trips_plain_secret_values(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class SecretConfig(BaseModel):
+            api_key: SecretStr = SecretStr("change-me")
+            token: SecretBytes = SecretBytes(b"token")
+
+        out = tmp_path / "secrets.json"
+        save_json(build_form_tree(SecretConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {
+            "api_key": "change-me",
+            "token": "token",
+        }
+        reloaded = load_json(out, SecretConfig).to_instance()
+        assert reloaded.api_key.get_secret_value() == "change-me"
+        assert reloaded.token.get_secret_value() == b"token"

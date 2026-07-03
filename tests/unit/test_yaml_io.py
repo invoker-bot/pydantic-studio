@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import AliasChoices, AliasPath, BaseModel, Field
+from pydantic import AliasChoices, AliasPath, BaseModel, Field, SecretBytes, SecretStr
 
 from pydantic_studio import load_yaml
 from pydantic_studio.tree.builder import build_form_tree
@@ -383,6 +383,23 @@ class TestSaveYamlNewFile:
 
         assert load_yaml(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
         assert "blob: deadbeef" in out.read_text(encoding="utf-8")
+
+    def test_save_round_trips_plain_secret_values(self, tmp_path: Path) -> None:
+        from pydantic_studio import save_yaml
+
+        class SecretConfig(BaseModel):
+            api_key: SecretStr = SecretStr("change-me")
+            token: SecretBytes = SecretBytes(b"token")
+
+        out = tmp_path / "secrets.yaml"
+        save_yaml(build_form_tree(SecretConfig), out)
+
+        content = out.read_text(encoding="utf-8")
+        assert "api_key: change-me" in content
+        assert "token: token" in content
+        reloaded = load_yaml(out, SecretConfig).to_instance()
+        assert reloaded.api_key.get_secret_value() == "change-me"
+        assert reloaded.token.get_secret_value() == b"token"
 
 
 class TestSaveYamlPreservesComments:

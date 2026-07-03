@@ -6,7 +6,7 @@ import json
 import tomllib
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretBytes, SecretStr
 from ruamel.yaml import YAML
 from typer.testing import CliRunner
 
@@ -43,6 +43,11 @@ class FillAliasOuter(BaseModel):
 
 class FillBytesSchema(BaseModel):
     blob: bytes = b"\xde\xad\xbe\xef"
+
+
+class FillSecretsSchema(BaseModel):
+    api_key: SecretStr = SecretStr("change-me")
+    token: SecretBytes = SecretBytes(b"token")
 
 
 def test_cli_module_docstring_describes_current_command_surface() -> None:
@@ -232,6 +237,26 @@ class TestFill:
 
             assert result.exit_code == 0
             assert loader(out.read_text(encoding="utf-8")) == {"blob": "deadbeef"}
+
+    def test_fill_writes_plain_secret_defaults(self, tmp_path) -> None:
+        loaders = {
+            ".yaml": lambda text: yaml.load(text),
+            ".json": json.loads,
+            ".toml": tomllib.loads,
+        }
+
+        for suffix, loader in loaders.items():
+            out = tmp_path / f"secrets{suffix}"
+            result = runner.invoke(
+                app,
+                ["fill", "tests.unit.test_cli:FillSecretsSchema", "--out", str(out)],
+            )
+
+            assert result.exit_code == 0
+            assert loader(out.read_text(encoding="utf-8")) == {
+                "api_key": "change-me",
+                "token": "token",
+            }
 
     def test_fill_output_directory_reports_file_path(self, tmp_path) -> None:
         out = tmp_path / "config.yaml"

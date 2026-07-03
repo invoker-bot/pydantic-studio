@@ -2235,6 +2235,98 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
     return data
 
 
+def _plain_secret_output_value(node: SecretNode, *, mask: bool) -> Any:
+    if node.value is None:
+        return None
+    if mask:
+        return "**********"
+    if node.secret_kind == "str":
+        return node.value
+    assert isinstance(node.value, (bytes, bytearray)), (
+        f"SecretNode(secret_kind='bytes').value must be bytes, got {type(node.value).__name__}"
+    )
+    return bytes(node.value).decode()
+
+
+def _overlay_plain_secret_output_values(
+    data: Any,
+    node: Any,
+    *,
+    by_alias: bool,
+    mask: bool,
+) -> Any:
+    if isinstance(node, SecretNode):
+        if node.validation_field_info is not None:
+            return data
+        return _plain_secret_output_value(node, mask=mask)
+    if isinstance(node, GroupNode) and isinstance(data, dict):
+        out = dict(data)
+        for child in node.fields:
+            field_info = node.schema_class.model_fields.get(child.name)
+            if field_info is None:
+                continue
+            key = _field_output_key(child.name, field_info, by_alias=by_alias)
+            if key in out:
+                out[key] = _overlay_plain_secret_output_values(
+                    out[key],
+                    child,
+                    by_alias=by_alias,
+                    mask=mask,
+                )
+        return out
+    if isinstance(node, SequenceNode) and isinstance(data, list):
+        return [
+            _overlay_plain_secret_output_values(
+                item_data,
+                item_node,
+                by_alias=by_alias,
+                mask=mask,
+            )
+            for item_data, item_node in zip(data, node.items, strict=False)
+        ]
+    if isinstance(node, MappingNode) and isinstance(data, dict):
+        out = dict(data)
+        for key_node, value_node in node.entries:
+            raw_key = key_node.to_python()
+            safe_key = _json_safe_any_key(raw_key)
+            for output_key in (
+                _key_present(out, raw_key),
+                _key_present(out, safe_key),
+                _key_present(out, str(safe_key)),
+            ):
+                if output_key is not _MISSING_KEY:
+                    break
+            if output_key is _MISSING_KEY:
+                continue
+            output_value = _overlay_plain_secret_output_values(
+                out[output_key],
+                value_node,
+                by_alias=by_alias,
+                mask=mask,
+            )
+            if (
+                isinstance(key_node, SecretNode)
+                and key_node.validation_field_info is None
+            ):
+                secret_key = _plain_secret_output_value(key_node, mask=mask)
+                if secret_key != output_key:
+                    out.pop(output_key)
+                    out[str(secret_key)] = output_value
+                else:
+                    out[output_key] = output_value
+            else:
+                out[output_key] = output_value
+        return out
+    if isinstance(node, UnionNode) and node.selected is not None:
+        return _overlay_plain_secret_output_values(
+            data,
+            node.selected,
+            by_alias=by_alias,
+            mask=mask,
+        )
+    return data
+
+
 class VariantOption(BaseModel):
     """Serializable metadata for one selectable root model variant."""
 
@@ -2320,11 +2412,22 @@ class FormTree(BaseModel):
             paths = [".".join(str(p) for p in err["loc"]) for err in e.errors()]
             raise ValidationFailedError(errors, paths=paths) from e
 
-    def to_output_python(self, *, by_alias: bool = False) -> dict[str, Any]:
+    def to_output_python(
+        self,
+        *,
+        by_alias: bool = False,
+        mask_plain_secrets: bool = False,
+    ) -> dict[str, Any]:
         """Materialize and dump tree values, including configured variant metadata."""
         instance = self.to_instance()
         data = _model_dump_json_with_bytes_fallback(instance, by_alias=by_alias)
         data = _overlay_bytes_output_values(data, self.root, by_alias=by_alias)
+        data = _overlay_plain_secret_output_values(
+            data,
+            self.root,
+            by_alias=by_alias,
+            mask=mask_plain_secrets,
+        )
         data = _overlay_any_output_values(data, self.root, by_alias=by_alias)
         if (
             self.variant is not None

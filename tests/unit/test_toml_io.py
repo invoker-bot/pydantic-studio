@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretBytes, SecretStr
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server, WithOptional
@@ -117,6 +117,23 @@ class TestSaveToml:
 
         assert 'blob = "deadbeef"' in out.read_text(encoding="utf-8")
         assert load_toml(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
+
+    def test_save_round_trips_plain_secret_values(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class SecretConfig(BaseModel):
+            api_key: SecretStr = SecretStr("change-me")
+            token: SecretBytes = SecretBytes(b"token")
+
+        out = tmp_path / "secrets.toml"
+        save_toml(build_form_tree(SecretConfig), out)
+
+        content = out.read_text(encoding="utf-8")
+        assert 'api_key = "change-me"' in content
+        assert 'token = "token"' in content
+        reloaded = load_toml(out, SecretConfig).to_instance()
+        assert reloaded.api_key.get_secret_value() == "change-me"
+        assert reloaded.token.get_secret_value() == b"token"
 
     def test_save_emits_description_comments(self, tmp_path: Path) -> None:
         from pydantic_studio.io.toml import save_toml

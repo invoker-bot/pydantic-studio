@@ -128,6 +128,11 @@ def _json_ready(value: Any) -> Any:
     _reject_non_finite_json_values(value)
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).hex()
+    if hasattr(value, "get_secret_value"):
+        secret_value = value.get_secret_value()
+        if isinstance(secret_value, (bytes, bytearray)):
+            return bytes(secret_value).decode()
+        return secret_value
     try:
         return _JSON_VALUE_ADAPTER.dump_python(value, mode="json", warnings=False)
     except UnicodeDecodeError:
