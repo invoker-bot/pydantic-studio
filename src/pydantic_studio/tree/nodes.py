@@ -40,7 +40,9 @@ _MISSING_KEY = object()
 _UNSET_VALUE = object()
 ANY_SNAPSHOT_CONTEXT_KEY = "pydantic_studio_any_snapshot"
 ANY_JSON_DISPLAY_CONTEXT_KEY = "pydantic_studio_any_json_display"
-_ANY_SNAPSHOT_MARKER = "__pydantic_studio_any_snapshot_v1__"
+_ANY_SNAPSHOT_MARKER = "__pydantic_studio_any_snapshot__"
+_ANY_SNAPSHOT_VERSION = 1
+_ANY_SNAPSHOT_VALUE = "value"
 
 
 def _resolve_type_name(name: str) -> Any:
@@ -286,15 +288,19 @@ def _decode_any_snapshot_value(value: Any) -> Any:
 
 
 def _serialize_any_snapshot_value(value: Any) -> dict[str, Any]:
-    return {_ANY_SNAPSHOT_MARKER: _encode_any_snapshot_value(value)}
+    return {
+        _ANY_SNAPSHOT_MARKER: _ANY_SNAPSHOT_VERSION,
+        _ANY_SNAPSHOT_VALUE: _encode_any_snapshot_value(value),
+    }
 
 
 def _maybe_decode_any_snapshot_value(value: Any) -> tuple[Any, bool]:
     if (
         isinstance(value, dict)
-        and set(value) == {_ANY_SNAPSHOT_MARKER}
+        and set(value) == {_ANY_SNAPSHOT_MARKER, _ANY_SNAPSHOT_VALUE}
+        and value.get(_ANY_SNAPSHOT_MARKER) == _ANY_SNAPSHOT_VERSION
     ):
-        return _decode_any_snapshot_value(value[_ANY_SNAPSHOT_MARKER]), True
+        return _decode_any_snapshot_value(value[_ANY_SNAPSHOT_VALUE]), True
     return value, False
 
 

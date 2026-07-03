@@ -48,6 +48,26 @@ def test_save_and_load_draft_round_trips_any_mapping_with_colliding_json_keys(
     assert reloaded.to_python() == {"payload": original, "name": "ok"}
 
 
+def test_load_draft_preserves_legacy_any_mapping_that_matches_snapshot_marker(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.tree.draft import load_draft
+
+    payload = {
+        "__pydantic_studio_any_snapshot_v1__": {
+            "type": "scalar",
+            "value": "user-data",
+        }
+    }
+    out = tmp_path / "draft.json"
+    tree = build_form_tree(AnyDraftModel, existing={"payload": payload})
+    out.write_text(tree.model_dump_json(exclude={"schema_class"}), encoding="utf-8")
+
+    reloaded = load_draft(out, AnyDraftModel)
+
+    assert reloaded.to_python() == {"payload": payload, "name": "ok"}
+
+
 def test_delete_draft(tmp_path: Path) -> None:
     from pydantic_studio.tree.draft import delete_draft, save_draft
 
