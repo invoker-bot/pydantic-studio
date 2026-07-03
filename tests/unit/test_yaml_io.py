@@ -368,6 +368,22 @@ class TestSaveYamlNewFile:
         assert "api_key" not in content
         assert load_yaml(out, AliasConfig).to_instance().api_key == "rotated"
 
+    def test_save_round_trips_non_utf8_bytes_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio import save_yaml
+
+        class BytesConfig(BaseModel):
+            blob: bytes = b""
+
+        out = tmp_path / "bytes.yaml"
+        tree = build_form_tree(BytesConfig)
+        result = tree.set_value("blob", b"\xde\xad\xbe\xef")
+        assert result.ok is True
+
+        save_yaml(tree, out)
+
+        assert load_yaml(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
+        assert "blob: deadbeef" in out.read_text(encoding="utf-8")
+
 
 class TestSaveYamlPreservesComments:
     """When a source file or yaml_source exists, save_yaml must preserve

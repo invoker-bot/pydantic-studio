@@ -102,6 +102,22 @@ class TestSaveToml:
         instance = reloaded.to_instance()
         assert instance.port == 9090
 
+    def test_save_round_trips_non_utf8_bytes_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class BytesConfig(BaseModel):
+            blob: bytes = b""
+
+        out = tmp_path / "bytes.toml"
+        tree = build_form_tree(BytesConfig)
+        result = tree.set_value("blob", b"\xde\xad\xbe\xef")
+        assert result.ok is True
+
+        save_toml(tree, out)
+
+        assert 'blob = "deadbeef"' in out.read_text(encoding="utf-8")
+        assert load_toml(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
+
     def test_save_emits_description_comments(self, tmp_path: Path) -> None:
         from pydantic_studio.io.toml import save_toml
 

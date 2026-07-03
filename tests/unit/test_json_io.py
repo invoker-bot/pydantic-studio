@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -191,3 +192,19 @@ class TestSaveJson:
         reloaded = load_json(out, AliasConfig)
 
         assert reloaded.to_instance().api_key == "rotated"
+
+    def test_save_round_trips_non_utf8_bytes_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class BytesConfig(BaseModel):
+            blob: bytes = b""
+
+        out = tmp_path / "bytes.json"
+        tree = build_form_tree(BytesConfig)
+        result = tree.set_value("blob", b"\xde\xad\xbe\xef")
+        assert result.ok is True
+
+        save_json(tree, out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {"blob": "deadbeef"}
+        assert load_json(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"

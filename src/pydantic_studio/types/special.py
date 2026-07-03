@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,17 @@ def _path_to_str(value: Any) -> Any:
     """Coerce a Path/PurePath to its string form; pass everything else through."""
     if isinstance(value, PurePath):
         return str(value)
+    return value
+
+
+def _coerce_bytes_existing(value: Any) -> Any:
+    """Decode pydantic-studio's hex bytes config form back to raw bytes."""
+    if isinstance(value, bytearray):
+        return bytes(value)
+    if isinstance(value, str):
+        with contextlib.suppress(ValueError):
+            return bytes.fromhex(value)
+        return value.encode()
     return value
 
 
@@ -168,12 +180,13 @@ class BytesBuilder:
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> Any:
         from pydantic_studio.tree.nodes import BytesNode as _BytesNode
 
-        default = field_default(field_info)
+        default = _coerce_bytes_existing(field_default(field_info))
+        existing_v = _coerce_bytes_existing(existing)
         return _BytesNode(
             name=field_info.alias or "<unnamed>",
             description=field_info.description,
             required=field_info.is_required(),
-            value=existing if existing is not None else default,
+            value=existing_v if existing_v is not None else default,
             default=default,
         )
 

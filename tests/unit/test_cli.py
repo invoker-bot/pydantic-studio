@@ -41,6 +41,10 @@ class FillAliasOuter(BaseModel):
     inner: FillAliasInner = Field(default_factory=FillAliasInner)
 
 
+class FillBytesSchema(BaseModel):
+    blob: bytes = b"\xde\xad\xbe\xef"
+
+
 def test_cli_module_docstring_describes_current_command_surface() -> None:
     docstring = cli_module.__doc__ or ""
 
@@ -211,6 +215,23 @@ class TestFill:
             assert result.exit_code == 0
             data = loaders[suffix](out.read_text(encoding="utf-8"))
             assert data == expected_data
+
+    def test_fill_writes_non_utf8_bytes_defaults_as_hex(self, tmp_path) -> None:
+        loaders = {
+            ".yaml": lambda text: yaml.load(text),
+            ".json": json.loads,
+            ".toml": tomllib.loads,
+        }
+
+        for suffix, loader in loaders.items():
+            out = tmp_path / f"bytes{suffix}"
+            result = runner.invoke(
+                app,
+                ["fill", "tests.unit.test_cli:FillBytesSchema", "--out", str(out)],
+            )
+
+            assert result.exit_code == 0
+            assert loader(out.read_text(encoding="utf-8")) == {"blob": "deadbeef"}
 
     def test_fill_output_directory_reports_file_path(self, tmp_path) -> None:
         out = tmp_path / "config.yaml"

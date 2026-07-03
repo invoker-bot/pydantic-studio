@@ -31,7 +31,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_core import PydanticSerializationError
+from pydantic_core import PydanticSerializationError, to_jsonable_python
 
 from pydantic_studio.tree.validation import ValidationResult
 
@@ -199,6 +199,47 @@ def _json_safe_any_key(key: Any) -> str:
     except (TypeError, ValueError, OverflowError):
         return str(safe_key)
     return pairs[0][0]
+
+
+def _hex_encode_python_bytes(value: Any) -> Any:
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
+    if isinstance(value, Mapping):
+        return _json_safe_any_mapping(
+            {
+                _hex_encode_python_bytes(key): _hex_encode_python_bytes(item)
+                for key, item in value.items()
+            }
+        )
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_hex_encode_python_bytes(item) for item in value]
+    return value
+
+
+def _model_dump_json_with_bytes_fallback(
+    instance: BaseModel,
+    *,
+    by_alias: bool,
+) -> dict[str, Any]:
+    try:
+        return instance.model_dump(
+            mode="json",
+            by_alias=by_alias,
+            fallback=_json_safe_any_value,
+        )
+    except UnicodeDecodeError:
+        python_data = instance.model_dump(
+            mode="python",
+            by_alias=by_alias,
+            fallback=_json_safe_any_value,
+        )
+        return cast(
+            "dict[str, Any]",
+            to_jsonable_python(
+                _hex_encode_python_bytes(python_data),
+                fallback=_json_safe_any_value,
+            ),
+        )
 
 
 def _snapshot_serialization_error_detail(exc: BaseException) -> str:
@@ -2146,6 +2187,54 @@ def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
     return data
 
 
+def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
+    if isinstance(node, BytesNode):
+        return None if node.value is None else bytes(node.value).hex()
+    if isinstance(node, GroupNode) and isinstance(data, dict):
+        out = dict(data)
+        for child in node.fields:
+            field_info = node.schema_class.model_fields.get(child.name)
+            if field_info is None:
+                continue
+            key = _field_output_key(child.name, field_info, by_alias=by_alias)
+            if key in out:
+                out[key] = _overlay_bytes_output_values(out[key], child, by_alias=by_alias)
+        return out
+    if isinstance(node, SequenceNode) and isinstance(data, list):
+        return [
+            _overlay_bytes_output_values(item_data, item_node, by_alias=by_alias)
+            for item_data, item_node in zip(data, node.items, strict=False)
+        ]
+    if isinstance(node, MappingNode) and isinstance(data, dict):
+        out = dict(data)
+        for key_node, value_node in node.entries:
+            raw_key = key_node.to_python()
+            safe_key = _json_safe_any_key(raw_key)
+            for output_key in (
+                _key_present(out, raw_key),
+                _key_present(out, safe_key),
+                _key_present(out, str(safe_key)),
+            ):
+                if output_key is not _MISSING_KEY:
+                    break
+            if output_key is _MISSING_KEY:
+                continue
+            output_value = _overlay_bytes_output_values(
+                out[output_key],
+                value_node,
+                by_alias=by_alias,
+            )
+            if isinstance(key_node, BytesNode) and safe_key != output_key:
+                out.pop(output_key)
+                out[safe_key] = output_value
+            else:
+                out[output_key] = output_value
+        return out
+    if isinstance(node, UnionNode) and node.selected is not None:
+        return _overlay_bytes_output_values(data, node.selected, by_alias=by_alias)
+    return data
+
+
 class VariantOption(BaseModel):
     """Serializable metadata for one selectable root model variant."""
 
@@ -2234,11 +2323,8 @@ class FormTree(BaseModel):
     def to_output_python(self, *, by_alias: bool = False) -> dict[str, Any]:
         """Materialize and dump tree values, including configured variant metadata."""
         instance = self.to_instance()
-        data = instance.model_dump(
-            mode="json",
-            by_alias=by_alias,
-            fallback=_json_safe_any_value,
-        )
+        data = _model_dump_json_with_bytes_fallback(instance, by_alias=by_alias)
+        data = _overlay_bytes_output_values(data, self.root, by_alias=by_alias)
         data = _overlay_any_output_values(data, self.root, by_alias=by_alias)
         if (
             self.variant is not None

@@ -126,7 +126,12 @@ def _walk(node: Any, parent: Tree) -> None:
 def _json_ready(value: Any) -> Any:
     """Convert node values to the JSON-friendly shape used by config writers."""
     _reject_non_finite_json_values(value)
-    return _JSON_VALUE_ADAPTER.dump_python(value, mode="json", warnings=False)
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
+    try:
+        return _JSON_VALUE_ADAPTER.dump_python(value, mode="json", warnings=False)
+    except UnicodeDecodeError:
+        return _json_safe_any_value(value)
 
 
 def _reject_non_finite_json_values(value: Any) -> None:
