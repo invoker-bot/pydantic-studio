@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time as _time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
@@ -50,6 +50,10 @@ class _RootRequiredSlack(BaseModel):
 
 class _WithNonFiniteFloat(BaseModel):
     value: float = float("nan")
+
+
+class _WithAnyPayload(BaseModel):
+    payload: Any = None
 
 
 def _client(existing: dict | None = None) -> TestClient:
@@ -530,6 +534,20 @@ def test_api_tree_disables_readonly_undo_when_next_snapshot_changes_readonly_pat
     assert payload["history"] == {"can_undo": False, "can_redo": False}
 
 
+def test_api_tree_disables_readonly_undo_for_lossless_any_snapshot_state() -> None:
+    initial = {1: "integer key", "1": "string key"}
+    changed = {1: "changed integer", "1": "changed string"}
+    tree = build_form_tree(_WithAnyPayload, existing={"payload": initial})
+    assert tree.set_value("payload", changed).ok is True
+    server = StudioServer(tree=tree, save_path=None, readonly_paths={"payload"})
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.get("/api/tree")
+
+    assert response.status_code == 200
+    assert response.json()["history"] == {"can_undo": False, "can_redo": False}
+
+
 def test_api_tree_disables_readonly_redo_when_next_snapshot_changes_readonly_path() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     assert tree.set_value("name", "beta").ok is True
@@ -675,6 +693,26 @@ def test_api_mutations_reject_readonly_undo_without_mutating() -> None:
     assert server.tree.root.find("name").value == "beta"
     name_field = next(f for f in body["tree"]["root"]["fields"] if f["name"] == "name")
     assert name_field["value"] == "beta"
+    assert body["tree"]["history"] == {"can_undo": False, "can_redo": False}
+
+
+def test_api_mutations_reject_readonly_undo_for_lossless_any_snapshot_state() -> None:
+    initial = {1: "integer key", "1": "string key"}
+    changed = {1: "changed integer", "1": "changed string"}
+    tree = build_form_tree(_WithAnyPayload, existing={"payload": initial})
+    assert tree.set_value("payload", changed).ok is True
+    server = StudioServer(tree=tree, save_path=None, readonly_paths={"payload"})
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post("/api/mutations", json={"op": "undo"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"] == {
+        "ok": False,
+        "errors": ["undo would modify read-only path 'payload'"],
+    }
+    assert server.tree.root.find("payload").value == changed
     assert body["tree"]["history"] == {"can_undo": False, "can_redo": False}
 
 

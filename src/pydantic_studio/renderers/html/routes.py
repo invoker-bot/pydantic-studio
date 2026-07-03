@@ -92,11 +92,13 @@ def _history_target_root(tree: Any, op: str) -> Any | None:
 
 
 def _readonly_path_state(tree: Any, root: Any, path: str) -> Any:
+    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY
+
     try:
         node = _resolve_path_from_root(tree, root, path)
     except Exception:
         return _MISSING_READONLY_PATH
-    return node.model_dump(mode="json")
+    return node.model_dump(mode="json", context={ANY_SNAPSHOT_CONTEXT_KEY: True})
 
 
 def _resolve_path_from_root(tree: Any, root: Any, path: str) -> Any:
