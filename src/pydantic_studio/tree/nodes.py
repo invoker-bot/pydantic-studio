@@ -1407,8 +1407,13 @@ class AnyValueNode(FormNode):
 
     @model_validator(mode="before")
     @classmethod
-    def _decode_snapshot_value(cls, data: Any) -> Any:
+    def _decode_snapshot_value(cls, data: Any, info: ValidationInfo) -> Any:
         if not isinstance(data, dict):
+            return data
+        if not (
+            isinstance(info.context, Mapping)
+            and info.context.get(ANY_SNAPSHOT_CONTEXT_KEY) is True
+        ):
             return data
         decoded, changed = _maybe_decode_any_snapshot_value(data.get("value"))
         if changed:

@@ -29,9 +29,12 @@ def take(root: GroupNode) -> bytes:
 
 def restore(snapshot: bytes) -> GroupNode:
     """Reconstruct a root node from a snapshot."""
-    from pydantic_studio.tree.nodes import GroupNode
+    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY, GroupNode
 
-    return GroupNode.model_validate_json(snapshot)
+    return GroupNode.model_validate_json(
+        snapshot,
+        context={ANY_SNAPSHOT_CONTEXT_KEY: True},
+    )
 
 
 def draft_save(tree: FormTree, target: FsPath) -> None:
@@ -61,7 +64,10 @@ def draft_save(tree: FormTree, target: FsPath) -> None:
 
 def draft_load(source: FsPath, schema: type[BaseModel]) -> FormTree:
     """Load a previously-saved draft and re-bind ``schema_class`` from ``schema``."""
-    from pydantic_studio.tree.nodes import FormTree
+    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY, FormTree
 
     raw = FsPath(source).read_bytes()
-    return FormTree.model_validate_json(raw, context={"schema_class": schema})
+    return FormTree.model_validate_json(
+        raw,
+        context={"schema_class": schema, ANY_SNAPSHOT_CONTEXT_KEY: True},
+    )

@@ -150,6 +150,19 @@ class _RepairableAnyModel(BaseModel):
     name: str = "ok"
 
 
+def test_any_field_preserves_user_mapping_that_matches_snapshot_marker():
+    payload = {
+        "__pydantic_studio_any_snapshot_v1__": {
+            "type": "scalar",
+            "value": "user-data",
+        }
+    }
+
+    tree = build_form_tree(_RepairableAnyModel, existing={"payload": payload})
+
+    assert tree.to_python()["payload"] == payload
+
+
 def test_set_value_snapshots_colliding_any_mapping_when_editing_sibling():
     original = {1: "integer key", "1": "string key"}
     tree = build_form_tree(
