@@ -442,6 +442,33 @@ class TestSaveYamlPreservesComments:
         assert "obsolete_zip" not in content
         assert "address.obsolete_zip" in captured.err
 
+    def test_nested_unknown_field_under_field_name_source_warns_when_alias_saved(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from pydantic_studio import save_yaml
+
+        class Inner(BaseModel):
+            known: str = Field(default="ok", alias="known-key")
+
+        class Outer(BaseModel):
+            inner: Inner = Field(default_factory=Inner, alias="inner-key")
+
+        src = tmp_path / "aliased-nested.yaml"
+        src.write_text(
+            "inner:\n"
+            "  known: yes\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+        tree = load_yaml(src, Outer)
+        capsys.readouterr()
+        save_yaml(tree, src)
+        captured = capsys.readouterr()
+
+        content = src.read_text(encoding="utf-8")
+        assert "stale" not in content
+        assert "inner.stale" in captured.err
+
     def test_optional_nested_unknown_field_warns_and_is_dropped_on_save(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

@@ -341,9 +341,18 @@ def _is_sequence_value(value: Any) -> TypeGuard[Sequence[Any]]:
 
 def _field_info_for_key(schema: type[BaseModel], key: str) -> FieldInfo | None:
     """Return field metadata addressed by a model field name or alias."""
+    entry = _field_entry_for_key(schema, key)
+    return None if entry is None else entry[1]
+
+
+def _field_entry_for_key(
+    schema: type[BaseModel],
+    key: str,
+) -> tuple[str, FieldInfo] | None:
+    """Return the model field addressed by a model field name or alias."""
     return next(
         (
-            field_info
+            (field_name, field_info)
             for field_name, field_info in schema.model_fields.items()
             if key in top_level_input_keys(field_name, field_info)
         ),
@@ -447,14 +456,16 @@ def _dropped_source_key_paths(
     for key, value in source.items():
         key_str = str(key)
         path = f"{prefix}{key_str}"
-        field_info = _field_info_for_key(schema, key_str)
-        if field_info is None:
+        field_entry = _field_entry_for_key(schema, key_str)
+        if field_entry is None:
             if key_str not in data:
                 paths.append(path)
             continue
+        field_name, field_info = field_entry
+        output_key = _output_key_for_field(field_name, field_info)
 
         nested_schema = _nested_schema_class(field_info)
-        nested_data = data.get(key_str)
+        nested_data = data.get(output_key)
         if (
             nested_schema is not None
             and isinstance(value, Mapping)
