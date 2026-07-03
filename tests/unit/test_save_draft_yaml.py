@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+import pytest
 from pydantic import BaseModel, Field
 from ruamel.yaml import YAML
 
@@ -136,6 +137,21 @@ def test_save_draft_yaml_serializes_json_safe_mapping_keys_without_validating(
     data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
     assert "required_field" not in data
     assert data["values"] == {"1,2": "one-two"}
+
+
+def test_save_draft_yaml_rejects_any_mapping_keys_that_collapse_to_duplicates(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class AnyDraft(BaseModel):
+        payload: Any = {1: "integer key", "1": "string key"}
+
+    out = tmp_path / "draft.yaml"
+    with pytest.raises(ValueError, match="duplicate JSON key"):
+        save_draft_yaml(build_form_tree(AnyDraft), out)
+
+    assert not out.exists()
 
 
 def test_save_draft_yaml_includes_inline_root_variant_discriminator(

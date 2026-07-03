@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -120,6 +121,17 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
 
 
 def _json_safe_draft_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        out: dict[Any, Any] = {}
+        for raw_key, raw_value in value.items():
+            key = _json_safe_draft_mapping_key(raw_key)
+            if key in out:
+                msg = f"duplicate JSON key {key!r} after mapping key normalization"
+                raise ValueError(msg)
+            out[key] = _json_safe_draft_value(raw_value)
+        return out
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_json_safe_draft_value(item) for item in value]
     return to_jsonable_python(value, fallback=str)
 
 
