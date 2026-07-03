@@ -30,6 +30,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticSerializationError
 
 from pydantic_studio.tree.validation import ValidationResult
 
@@ -192,6 +193,14 @@ def _json_safe_any_key(key: Any) -> str:
     except (TypeError, ValueError, OverflowError):
         return str(safe_key)
     return pairs[0][0]
+
+
+def _snapshot_serialization_error_detail(exc: BaseException) -> str:
+    detail = str(exc)
+    for marker in ("ValueError: ", "TypeError: ", "OverflowError: "):
+        if marker in detail:
+            return detail.rsplit(marker, 1)[-1]
+    return detail
 
 
 class FormNode(BaseModel):
@@ -1294,9 +1303,15 @@ class AnyValueNode(FormNode):
         return _json_safe_any_value(value)
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
-        # ``typing.Any`` accepts every value, including None — tree-level
-        # validation imposes nothing. ``required`` carries through from
-        # the field annotation but does not gate values here.
+        # ``typing.Any`` accepts every value, including None. FormTree still
+        # needs values to be representable in JSON snapshots for undo/redo.
+        try:
+            _json_safe_any_value(value)
+        except ValueError as exc:
+            return (
+                "value cannot be snapshotted: "
+                f"{_snapshot_serialization_error_detail(exc)}",
+            )
         return ()
 
     def to_python(self) -> Any:
@@ -2287,7 +2302,9 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
-                self._push_snapshot(_snap.take(self.root))
+                snapshot_result = self._push_current_snapshot()
+                if not snapshot_result.ok:
+                    return snapshot_result
                 _reset_group_to_schema_defaults(target)
                 target.omitted = True
                 target.emit_null = target.nullable
@@ -2313,7 +2330,9 @@ class FormTree(BaseModel):
                 target.error = union_errors[0]
                 return ValidationResult.fail(union_errors)
 
-            self._push_snapshot(_snap.take(self.root))
+            snapshot_result = self._push_current_snapshot()
+            if not snapshot_result.ok:
+                return snapshot_result
             target.fields = fields
             target.omitted = False
             target.emit_null = False
@@ -2335,7 +2354,9 @@ class FormTree(BaseModel):
                 if target.selected is None and target.emit_null:
                     return ValidationResult.ok()
 
-                self._push_snapshot(_snap.take(self.root))
+                snapshot_result = self._push_current_snapshot()
+                if not snapshot_result.ok:
+                    return snapshot_result
                 target.selected_index = None
                 target.selected = None
                 target.emit_null = True
@@ -2363,7 +2384,9 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
-                self._push_snapshot(_snap.take(self.root))
+                snapshot_result = self._push_current_snapshot()
+                if not snapshot_result.ok:
+                    return snapshot_result
                 target.selected_index = variant_index
                 target.selected = selected
                 target.emit_null = False
@@ -2412,7 +2435,9 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
-                self._push_snapshot(_snap.take(self.root))
+                snapshot_result = self._push_current_snapshot()
+                if not snapshot_result.ok:
+                    return snapshot_result
                 _reset_group_to_schema_defaults(write_target)
                 write_target.omitted = True
                 write_target.emit_null = write_target.nullable
@@ -2450,7 +2475,9 @@ class FormTree(BaseModel):
                         target.error = union_errors[0]
                         return ValidationResult.fail(union_errors)
 
-                self._push_snapshot(_snap.take(self.root))
+                snapshot_result = self._push_current_snapshot()
+                if not snapshot_result.ok:
+                    return snapshot_result
                 write_target.fields = fields
                 write_target.omitted = False
                 write_target.emit_null = False
@@ -2489,7 +2516,9 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
-                self._push_snapshot(_snap.take(self.root))
+                snapshot_result = self._push_current_snapshot()
+                if not snapshot_result.ok:
+                    return snapshot_result
                 write_target.items = []
                 write_target.omitted = True
                 write_target.emit_null = True
@@ -2537,7 +2566,9 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
-            self._push_snapshot(_snap.take(self.root))
+            snapshot_result = self._push_current_snapshot()
+            if not snapshot_result.ok:
+                return snapshot_result
             write_target.items = items
             write_target.omitted = False
             write_target.emit_null = False
@@ -2576,7 +2607,9 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
-                self._push_snapshot(_snap.take(self.root))
+                snapshot_result = self._push_current_snapshot()
+                if not snapshot_result.ok:
+                    return snapshot_result
                 write_target.entries = []
                 write_target.omitted = True
                 write_target.emit_null = True
@@ -2624,7 +2657,9 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
-            self._push_snapshot(_snap.take(self.root))
+            snapshot_result = self._push_current_snapshot()
+            if not snapshot_result.ok:
+                return snapshot_result
             write_target.entries = entries
             write_target.omitted = False
             write_target.emit_null = False
@@ -2656,7 +2691,9 @@ class FormTree(BaseModel):
                         write_target.error = union_errors[0]
                         target.error = union_errors[0]
                         return ValidationResult.fail(union_errors)
-                    self._push_snapshot(_snap.take(self.root))
+                    snapshot_result = self._push_current_snapshot()
+                    if not snapshot_result.ok:
+                        return snapshot_result
                     target.selected_index = variant_index
                     target.selected = selected
                     target.emit_null = False
@@ -2704,7 +2741,9 @@ class FormTree(BaseModel):
                 return ValidationResult.fail(union_errors)
 
         # Validation passed: snapshot before mutating so undo can revert.
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         editable_target = cast("Any", write_target)
         editable_target.value = value
         editable_target.emit_null = value is None and editable_target.nullable
@@ -2987,7 +3026,9 @@ class FormTree(BaseModel):
         if union_errors:
             seq.error = union_errors[0]
             return ValidationResult.fail(union_errors)
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         child.name = str(len(seq.items))
         seq.items = new_items
         seq.omitted = False
@@ -3024,7 +3065,9 @@ class FormTree(BaseModel):
         if union_errors:
             seq.error = union_errors[0]
             return ValidationResult.fail(union_errors)
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         for i, it in enumerate(new_items):
             it.name = str(i)
         seq.items = new_items
@@ -3080,7 +3123,9 @@ class FormTree(BaseModel):
         if union_errors:
             seq.error = union_errors[0]
             return ValidationResult.fail(union_errors)
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         for i, it in enumerate(new_items):
             it.name = str(i)
         seq.items = new_items
@@ -3130,7 +3175,9 @@ class FormTree(BaseModel):
         if union_errors:
             seq.error = union_errors[0]
             return ValidationResult.fail(union_errors)
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         for i, it in enumerate(items):
             it.name = str(i)
         seq.items = items
@@ -3312,7 +3359,9 @@ class FormTree(BaseModel):
         if union_errors:
             mp.error = union_errors[0]
             return ValidationResult.fail(union_errors)
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         k_node.name = "key"
         v_node.name = "value"
         mp.entries = new_entries
@@ -3350,7 +3399,9 @@ class FormTree(BaseModel):
         if union_errors:
             mp.error = union_errors[0]
             return ValidationResult.fail(union_errors)
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         mp.entries = new_entries
         mp.omitted = False
         mp.emit_null = False
@@ -3410,7 +3461,9 @@ class FormTree(BaseModel):
             mp.error = union_errors[0]
             return ValidationResult.fail(union_errors)
         # Validation passed — push snapshot and mutate.
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         mp.entries = entries
         mp.omitted = False
         mp.emit_null = False
@@ -3428,6 +3481,21 @@ class FormTree(BaseModel):
         self.snapshots.append(snap)
         self.cursor = len(self.snapshots)
         self._trim_snapshot_history()
+
+    def _push_current_snapshot(self) -> ValidationResult:
+        from pydantic_studio.tree import snapshots as _snap
+
+        try:
+            snap = _snap.take(self.root)
+        except PydanticSerializationError as exc:
+            return ValidationResult.fail(
+                [
+                    "could not snapshot current tree: "
+                    f"{_snapshot_serialization_error_detail(exc)}"
+                ]
+            )
+        self._push_snapshot(snap)
+        return ValidationResult.ok()
 
     def _trim_snapshot_history(self) -> None:
         """Drop oldest snapshots until the history fits ``snapshot_limit``."""
@@ -3515,7 +3583,9 @@ class FormTree(BaseModel):
         )
         if union_errors:
             return ValidationResult.fail(union_errors)
-        self._push_snapshot(_snap.take(self.root))
+        snapshot_result = self._push_current_snapshot()
+        if not snapshot_result.ok:
+            return snapshot_result
         union.selected_index = variant_index
         union.selected = new_selected
         if self.draft_path is not None:

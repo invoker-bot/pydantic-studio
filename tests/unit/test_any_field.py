@@ -145,6 +145,44 @@ def test_any_value_node_set_value_accepts_any_type_and_resyncs_mode():
     assert payload_node.mode == "int"
 
 
+def test_set_value_reports_unserializable_any_snapshot_without_mutating():
+    class M(BaseModel):
+        payload: Any = None
+        name: str = "ok"
+
+    tree = build_form_tree(
+        M,
+        existing={"payload": {1: "integer key", "1": "string key"}},
+    )
+
+    result = tree.set_value("name", "changed")
+
+    assert result.ok is False
+    assert result.errors == (
+        "could not snapshot current tree: duplicate JSON key '1' after Any value normalization",
+    )
+    assert tree.to_python()["name"] == "ok"
+    assert tree.snapshots == []
+
+
+def test_set_value_rejects_any_value_that_would_break_snapshots():
+    class M(BaseModel):
+        payload: Any = "ok"
+
+    tree = build_form_tree(M)
+
+    result = tree.set_value("payload", {1: "integer key", "1": "string key"})
+
+    assert result.ok is False
+    assert result.errors == (
+        "value cannot be snapshotted: duplicate JSON key '1' after Any value normalization",
+    )
+    payload_node = tree.root.find("payload")
+    assert payload_node is not None
+    assert payload_node.value == "ok"
+    assert tree.snapshots == []
+
+
 class _SnapshotModel(BaseModel):
     """Module-level model for the JSON round-trip test — GroupNode's
     schema_class deserializer looks classes up from ``sys.modules``,
