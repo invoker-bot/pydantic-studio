@@ -20,6 +20,13 @@ import {
 
 type LiteralNode = z.infer<typeof LiteralNodeSchema>;
 
+const JSON_INTEGER_RE = /^-?(0|[1-9]\d*)$/;
+
+function isUnsafeIntegerString(value: string): boolean {
+  if (!JSON_INTEGER_RE.test(value)) return false;
+  return !Number.isSafeInteger(Number(value));
+}
+
 export function LiteralField({ node, path }: { node: LiteralNode; path: string }) {
   const mutation = useApplyMutation();
   const currentStr = node.value === null || node.value === undefined ? "" : String(node.value);
@@ -50,8 +57,14 @@ export function LiteralField({ node, path }: { node: LiteralNode; path: string }
           // original literal choices via __eq__.
           const matchedChoice = node.choices.find((c) => String(c) === picked);
           const valueToSend = matchedChoice ?? picked;
+          const valueEncoding = isUnsafeIntegerString(picked) ? "int-string" : undefined;
           mutation.mutate(
-            { op: "set_value", path, value: valueToSend },
+            {
+              op: "set_value",
+              path,
+              value: valueToSend,
+              ...(valueEncoding ? { value_encoding: valueEncoding } : {}),
+            },
             { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
           );
         }}

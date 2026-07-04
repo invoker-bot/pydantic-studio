@@ -78,6 +78,10 @@ def _stringify_unsafe_int_node_values(value: Any) -> None:
             for field in _INT_NODE_WIRE_FIELDS:
                 if field in value:
                     value[field] = _json_safe_int_wire_value(value[field])
+        if value.get("kind") == "literal":
+            for field in ("value", "default", "choices"):
+                if field in value:
+                    value[field] = _stringify_unsafe_int_wire_values(value[field])
         if value.get("kind") == "any" and "value" in value:
             value["value"] = _stringify_unsafe_int_wire_values(value["value"])
         for child in value.values():
@@ -249,9 +253,12 @@ def _maybe_decode_encoded_set_value(
     except Exception:
         return value
 
-    from pydantic_studio.tree.nodes import AnyValueNode
+    from pydantic_studio.tree.nodes import AnyValueNode, LiteralNode
 
     if not isinstance(node, AnyValueNode):
+        if isinstance(node, LiteralNode):
+            decoded = int(value)
+            return decoded if decoded in node.choices else value
         return value
     return int(value)
 

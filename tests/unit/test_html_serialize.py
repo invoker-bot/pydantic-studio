@@ -79,6 +79,12 @@ class _BigIntHolder(BaseModel):
     safe_count: int = 42
 
 
+class _BigLiteralHolder(BaseModel):
+    choice: Literal[9_007_199_254_740_993, 9_007_199_254_740_995] = (
+        9_007_199_254_740_993
+    )
+
+
 class _AnyBigIntHolder(BaseModel):
     payload: Any = 9_007_199_254_740_993
     nested: Any = {"account_id": 9_007_199_254_740_993, "safe_count": 42}
@@ -499,6 +505,22 @@ def test_tree_to_json_serializes_unsafe_int_values_as_strings() -> None:
     json.dumps(data, allow_nan=False)
 
 
+def test_tree_to_json_serializes_unsafe_literal_int_values_as_strings() -> None:
+    tree = build_form_tree(_BigLiteralHolder)
+
+    data = tree_to_json(tree)
+
+    fields = {field["name"]: field for field in data["root"]["fields"]}
+    assert fields["choice"]["kind"] == "literal"
+    assert fields["choice"]["value"] == "9007199254740993"
+    assert fields["choice"]["default"] == "9007199254740993"
+    assert fields["choice"]["choices"] == [
+        "9007199254740993",
+        "9007199254740995",
+    ]
+    json.dumps(data, allow_nan=False)
+
+
 def test_tree_to_json_serializes_unsafe_any_int_values_as_strings() -> None:
     tree = build_form_tree(_AnyBigIntHolder)
 
@@ -552,6 +574,24 @@ def test_dispatch_set_value_keeps_unencoded_any_int_string_as_string() -> None:
     assert fields["payload"]["mode"] == "str"
     assert fields["payload"]["value"] == "9007199254740993"
     assert tree.to_output_python()["payload"] == "9007199254740993"
+
+
+def test_dispatch_set_value_decodes_encoded_unsafe_literal_int() -> None:
+    tree = build_form_tree(_BigLiteralHolder)
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "set_value",
+            "path": "choice",
+            "value": "9007199254740995",
+            "value_encoding": "int-string",
+        },
+    )
+
+    assert result.ok
+    assert tree.root.find("choice").value == 9_007_199_254_740_995
+    assert tree.to_output_python()["choice"] == 9_007_199_254_740_995
 
 
 def test_validation_envelope_ok_for_complete_tree() -> None:
