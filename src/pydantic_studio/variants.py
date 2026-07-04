@@ -130,7 +130,19 @@ def build_variant_form_tree(
         raise ValueError(msg)
     selected = selected or variants.default_id
     spec = variants.get(selected)
-    tree = build_form_tree(spec.model, existing=existing)
+    model_existing = existing
+    if (
+        persistence == "inline_discriminator"
+        and discriminator is not None
+        and existing is not None
+        and discriminator in existing
+    ):
+        model_existing = {
+            key: value
+            for key, value in existing.items()
+            if key != discriminator
+        }
+    tree = build_form_tree(spec.model, existing=model_existing)
     tree.attach_variant_registry(
         variants,
         selected_id=selected,

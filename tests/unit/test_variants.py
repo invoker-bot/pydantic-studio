@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import BaseModel, ConfigDict, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from pydantic_studio.io.yaml import save_yaml
 from pydantic_studio.variants import (
@@ -101,6 +101,30 @@ def test_build_variant_form_tree_reads_inline_discriminator_from_existing() -> N
     assert tree.variant is not None
     assert tree.variant.selected_id == "slack"
     assert tree.to_output_python() == {"class_name": "slack", "channel": "#alerts"}
+
+
+def test_build_variant_form_tree_strips_inline_discriminator_from_root_mapping(
+    tmp_path,
+) -> None:
+    class Labels(RootModel[dict[str, int]]):
+        root: dict[str, int] = Field(default_factory=dict)
+
+    registry = VariantRegistry([VariantSpec(id="labels", model=Labels)])
+    tree = build_variant_form_tree(
+        registry,
+        existing={"class_name": "labels", "alpha": 1},
+        discriminator="class_name",
+        persistence="inline_discriminator",
+    )
+    out = tmp_path / "labels.yaml"
+
+    assert tree.to_python() == {"alpha": 1}
+    save_yaml(tree, out)
+
+    assert out.read_text(encoding="utf-8").splitlines() == [
+        "class_name: labels",
+        "alpha: 1",
+    ]
 
 
 def test_build_variant_form_tree_rejects_selected_id_conflicting_with_existing() -> None:
