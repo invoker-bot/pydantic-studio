@@ -107,7 +107,7 @@ def validation_envelope(tree: FormTree) -> dict[str, Any]:
     from pydantic_studio.exceptions import ValidationFailedError
 
     try:
-        tree.to_instance()
+        tree.to_output_python(by_alias=True)
     except ValidationFailedError as e:
         return {"ok": False, "errors": list(_iter_failed_errors(e))}
     except ValidationError as e:
@@ -118,6 +118,8 @@ def validation_envelope(tree: FormTree) -> dict[str, Any]:
                 for err in e.errors()
             ],
         }
+    except ValueError as e:
+        return {"ok": False, "errors": [{"path": "", "message": str(e)}]}
     return {"ok": True, "errors": []}
 
 

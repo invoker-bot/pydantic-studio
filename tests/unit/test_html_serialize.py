@@ -82,6 +82,10 @@ class _WithTupleKeyDict(BaseModel):
     routes: dict[tuple[int, int], str] = Field(default_factory=dict)
 
 
+class _WithTupleStringKeyDict(BaseModel):
+    routes: dict[tuple[str, str], str] = Field(default_factory=dict)
+
+
 class _WithIntListValueDict(BaseModel):
     buckets: dict[str, list[int]] = Field(default_factory=dict)
 
@@ -438,6 +442,18 @@ def test_validation_envelope_collects_per_field_errors() -> None:
     assert any("name" in e["path"] for e in env["errors"])
     for err in env["errors"]:
         assert set(err.keys()) >= {"path", "message"}
+
+
+def test_validation_envelope_reports_collapsed_mapping_output_keys() -> None:
+    tree = build_form_tree(
+        _WithTupleStringKeyDict,
+        existing={"routes": {("a,b", "c"): "first", ("a", "b,c"): "second"}},
+    )
+
+    env = validation_envelope(tree)
+
+    assert env["ok"] is False
+    assert any("duplicate JSON key 'a,b,c'" in err["message"] for err in env["errors"])
 
 
 def test_dispatch_set_value_updates_tree_and_returns_ok() -> None:
