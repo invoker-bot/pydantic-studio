@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from playwright.sync_api import Page, expect
 
+_UNSAFE_INT = 9_007_199_254_740_993
+
 
 def test_any_field_parses_json_value(
     page: Page, fastapi_url: str
@@ -37,3 +39,23 @@ def test_any_field_parses_json_value(
     assert value_node["kind"] == "any"
     assert value_node["value"] == 42      # parsed as int, not string
     assert value_node["mode"] == "int"
+
+
+def test_any_field_displays_existing_unsafe_int_without_precision_loss(
+    page: Page, unsafe_any_metadata_url: str
+) -> None:
+    page.goto(f"{unsafe_any_metadata_url}/")
+
+    any_input = page.get_by_placeholder("any value (JSON or raw string)").first
+    expect(any_input).to_be_visible(timeout=5000)
+    expect(any_input).to_have_value(str(_UNSAFE_INT))
+
+    response = page.context.request.get(f"{unsafe_any_metadata_url}/api/tree")
+    body = response.json()
+    metadata_field = next(
+        field for field in body["root"]["fields"] if field["name"] == "metadata"
+    )
+    _key_node, value_node = metadata_field["entries"][0]
+    assert value_node["kind"] == "any"
+    assert value_node["mode"] == "int"
+    assert value_node["value"] == str(_UNSAFE_INT)

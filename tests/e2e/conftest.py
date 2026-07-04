@@ -185,6 +185,14 @@ def readonly_env_entry_url() -> Iterator[str]:
         yield url
 
 
+@pytest.fixture
+def unsafe_any_metadata_url() -> Iterator[str]:
+    with _serve_demo(
+        existing_overrides={"metadata": {"account_id": 9_007_199_254_740_993}},
+    ) as url:
+        yield url
+
+
 def _build_demo_tree(existing_overrides: dict[str, object] | None = None):
     existing = {
         "name": "demo-service",

@@ -79,6 +79,11 @@ class _BigIntHolder(BaseModel):
     safe_count: int = 42
 
 
+class _AnyBigIntHolder(BaseModel):
+    payload: Any = 9_007_199_254_740_993
+    nested: Any = {"account_id": 9_007_199_254_740_993, "safe_count": 42}
+
+
 class _WithIntValueDict(BaseModel):
     weights: dict[str, int] = Field(default_factory=dict)
 
@@ -491,6 +496,24 @@ def test_tree_to_json_serializes_unsafe_int_values_as_strings() -> None:
     assert fields["account_id"]["default"] == "9007199254740993"
     assert fields["safe_count"]["value"] == 42
     assert fields["safe_count"]["default"] == 42
+    json.dumps(data, allow_nan=False)
+
+
+def test_tree_to_json_serializes_unsafe_any_int_values_as_strings() -> None:
+    tree = build_form_tree(_AnyBigIntHolder)
+
+    data = tree_to_json(tree)
+
+    fields = {field["name"]: field for field in data["root"]["fields"]}
+    assert fields["payload"]["kind"] == "any"
+    assert fields["payload"]["mode"] == "int"
+    assert fields["payload"]["value"] == "9007199254740993"
+    assert fields["nested"]["kind"] == "any"
+    assert fields["nested"]["mode"] == "dict"
+    assert fields["nested"]["value"] == {
+        "account_id": "9007199254740993",
+        "safe_count": 42,
+    }
     json.dumps(data, allow_nan=False)
 
 

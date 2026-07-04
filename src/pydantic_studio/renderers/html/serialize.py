@@ -75,6 +75,8 @@ def _stringify_unsafe_int_node_values(value: Any) -> None:
             for field in _INT_NODE_WIRE_FIELDS:
                 if field in value:
                     value[field] = _json_safe_int_wire_value(value[field])
+        if value.get("kind") == "any" and "value" in value:
+            value["value"] = _stringify_unsafe_int_wire_values(value["value"])
         for child in value.values():
             _stringify_unsafe_int_node_values(child)
         return
@@ -86,6 +88,19 @@ def _stringify_unsafe_int_node_values(value: Any) -> None:
 def _json_safe_int_wire_value(value: Any) -> Any:
     if type(value) is int and abs(value) > _JS_MAX_SAFE_INTEGER:
         return str(value)
+    return value
+
+
+def _stringify_unsafe_int_wire_values(value: Any) -> Any:
+    if type(value) is int and abs(value) > _JS_MAX_SAFE_INTEGER:
+        return str(value)
+    if isinstance(value, dict):
+        return {
+            key: _stringify_unsafe_int_wire_values(child)
+            for key, child in value.items()
+        }
+    if isinstance(value, list):
+        return [_stringify_unsafe_int_wire_values(child) for child in value]
     return value
 
 
