@@ -1638,6 +1638,13 @@ def _key_present(data: dict[Any, Any], key: Any) -> Any:
     return _MISSING_KEY
 
 
+def _utf8_decoded_bytes_key(value: Any) -> Any:
+    if isinstance(value, (bytes, bytearray)):
+        with contextlib.suppress(UnicodeDecodeError):
+            return bytes(value).decode()
+    return _MISSING_KEY
+
+
 def _reject_duplicate_mapping_json_keys(node: MappingNode) -> None:
     seen: set[str] = set()
     for key_node, _value_node in node.entries:
@@ -2230,6 +2237,34 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
             for item_data, item_node in zip(data, node.items, strict=False)
         ]
     if isinstance(node, MappingNode) and isinstance(data, dict):
+        if any(isinstance(key_node, BytesNode) for key_node, _ in node.entries):
+            out: dict[Any, Any] = {}
+            for key_node, value_node in node.entries:
+                raw_key = key_node.to_python()
+                safe_key = _json_safe_any_key(raw_key)
+                decoded_key = _utf8_decoded_bytes_key(raw_key)
+                candidates = [raw_key]
+                if decoded_key is not _MISSING_KEY:
+                    candidates.append(decoded_key)
+                candidates.extend([safe_key, str(safe_key)])
+                output_key = _MISSING_KEY
+                for candidate in candidates:
+                    output_key = _key_present(data, candidate)
+                    if output_key is not _MISSING_KEY:
+                        break
+                if output_key is _MISSING_KEY:
+                    continue
+                output_value = _overlay_bytes_output_values(
+                    data[output_key],
+                    value_node,
+                    by_alias=by_alias,
+                )
+                target_key = safe_key if isinstance(key_node, BytesNode) else output_key
+                if target_key in out:
+                    msg = f"duplicate JSON key {target_key!r} after mapping key normalization"
+                    raise ValueError(msg)
+                out[target_key] = output_value
+            return out
         out = dict(data)
         for key_node, value_node in node.entries:
             raw_key = key_node.to_python()

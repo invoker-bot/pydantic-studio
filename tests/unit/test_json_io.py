@@ -209,6 +209,45 @@ class TestSaveJson:
         assert json.loads(out.read_text(encoding="utf-8")) == {"blob": "deadbeef"}
         assert load_json(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
 
+    def test_save_round_trips_ascii_bytes_mapping_keys_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class BytesKeyConfig(BaseModel):
+            values: dict[bytes, str] = {b"dead": "ascii bytes"}
+
+        out = tmp_path / "bytes-key.json"
+        save_json(build_form_tree(BytesKeyConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {
+            "values": {"64656164": "ascii bytes"}
+        }
+        assert load_json(out, BytesKeyConfig).to_instance().values == {
+            b"dead": "ascii bytes"
+        }
+
+    def test_save_keeps_colliding_bytes_mapping_keys_distinct(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class BytesKeyConfig(BaseModel):
+            values: dict[bytes, str] = {
+                b"\xde\xad": "binary bytes",
+                b"dead": "ascii bytes",
+            }
+
+        out = tmp_path / "bytes-keys.json"
+        save_json(build_form_tree(BytesKeyConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {
+            "values": {
+                "dead": "binary bytes",
+                "64656164": "ascii bytes",
+            }
+        }
+        assert load_json(out, BytesKeyConfig).to_instance().values == {
+            b"\xde\xad": "binary bytes",
+            b"dead": "ascii bytes",
+        }
+
     def test_save_round_trips_plain_secret_values(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import load_json, save_json
 

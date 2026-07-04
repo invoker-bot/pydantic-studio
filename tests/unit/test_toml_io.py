@@ -118,6 +118,22 @@ class TestSaveToml:
         assert 'blob = "deadbeef"' in out.read_text(encoding="utf-8")
         assert load_toml(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
 
+    def test_save_round_trips_ascii_bytes_mapping_keys_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class BytesKeyConfig(BaseModel):
+            values: dict[bytes, str] = {b"dead": "ascii bytes"}
+
+        out = tmp_path / "bytes-key.toml"
+        save_toml(build_form_tree(BytesKeyConfig), out)
+
+        content = out.read_text(encoding="utf-8")
+        assert '64656164 = "ascii bytes"' in content
+        assert 'dead = "ascii bytes"' not in content
+        assert load_toml(out, BytesKeyConfig).to_instance().values == {
+            b"dead": "ascii bytes"
+        }
+
     def test_save_round_trips_plain_secret_values(self, tmp_path: Path) -> None:
         from pydantic_studio.io.toml import load_toml, save_toml
 

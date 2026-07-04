@@ -402,6 +402,26 @@ class TestSaveYamlNewFile:
         assert load_yaml(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
         assert "blob: deadbeef" in out.read_text(encoding="utf-8")
 
+    def test_save_round_trips_ascii_bytes_mapping_keys_as_hex(self, tmp_path: Path) -> None:
+        from ruamel.yaml import YAML
+
+        from pydantic_studio import save_yaml
+
+        class BytesKeyConfig(BaseModel):
+            values: dict[bytes, str] = {b"dead": "ascii bytes"}
+
+        out = tmp_path / "bytes-key.yaml"
+        save_yaml(build_form_tree(BytesKeyConfig), out)
+
+        content = out.read_text(encoding="utf-8")
+        assert YAML(typ="safe").load(content) == {
+            "values": {"64656164": "ascii bytes"}
+        }
+        assert "dead: ascii bytes" not in content
+        assert load_yaml(out, BytesKeyConfig).to_instance().values == {
+            b"dead": "ascii bytes"
+        }
+
     def test_save_round_trips_plain_secret_values(self, tmp_path: Path) -> None:
         from pydantic_studio import save_yaml
 
