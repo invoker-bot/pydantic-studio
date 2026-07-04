@@ -101,7 +101,7 @@ class EditSession:
                 for err in exc.errors()
             )
             return SubmitResult(ok=False, errors=errors, paths=paths)
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             return SubmitResult(ok=False, errors=(str(exc),))
 
         self._initial_state = _session_state(self.tree)

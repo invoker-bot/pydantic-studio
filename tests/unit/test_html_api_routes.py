@@ -548,6 +548,23 @@ def test_api_submit_validation_failure_returns_400_with_errors() -> None:
     assert server.submitted is False
 
 
+def test_api_submit_output_type_error_returns_400_with_errors() -> None:
+    tree = build_form_tree(_WithFragileExcludeIf)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post("/api/submit")
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["ok"] is False
+    assert any(
+        "'>' not supported" in error["message"]
+        for error in body["errors"]
+    )
+    assert server.submitted is False
+
+
 def test_api_submit_after_cancel_returns_conflict_without_changing_outcome() -> None:
     server, client = _server_and_client({"name": "alpha", "workers": 4})
     assert client.post("/api/cancel").status_code == 200
