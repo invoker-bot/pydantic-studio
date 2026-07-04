@@ -32,6 +32,21 @@ class AnnotatedItemListHost(BaseModel):
     values: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list)
 
 
+class WithAnySet(BaseModel):
+    values: set[Any] = Field(default_factory=set)
+
+
+class ExplodingEqItem:
+    def __hash__(self) -> int:
+        return 42
+
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("comparison exploded")
+
+    def __repr__(self) -> str:
+        return "ExplodingEqItem()"
+
+
 def _reject_empty_sequence(value: Any) -> list[int]:
     if value == []:
         raise ValueError("empty sequence blocked")
@@ -369,6 +384,23 @@ def test_add_item_rejects_duplicate_set_item_without_mutating() -> None:
     assert tree.snapshots == []
 
 
+def test_add_item_rejects_incomparable_set_item_without_mutating() -> None:
+    item = ExplodingEqItem()
+    tree = build_form_tree(WithAnySet, existing={"values": {item}})
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+
+    result = tree.add_item("values", ExplodingEqItem())
+
+    assert result.ok is False
+    assert result.errors == (
+        "could not compare set item ExplodingEqItem(): comparison exploded",
+    )
+    assert len(values.items) == 1
+    assert values.items[0].to_python() is item
+    assert tree.snapshots == []
+
+
 def test_set_value_rejects_duplicate_set_items_without_mutating() -> None:
     tree = build_form_tree(WithSet, existing={"flags": {"a"}})
     flags = tree.root.find("flags")
@@ -382,6 +414,23 @@ def test_set_value_rejects_duplicate_set_items_without_mutating() -> None:
     assert isinstance(flags, SequenceNode)
     assert [cast("StringNode", item).value for item in flags.items] == ["a"]
     assert tree.to_python()["flags"] == {"a"}
+    assert tree.snapshots == []
+
+
+def test_set_value_rejects_incomparable_set_items_without_mutating() -> None:
+    original = ExplodingEqItem()
+    tree = build_form_tree(WithAnySet, existing={"values": {original}})
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+
+    result = tree.set_value("values", [ExplodingEqItem(), ExplodingEqItem()])
+
+    assert result.ok is False
+    assert result.errors == (
+        "could not compare set item ExplodingEqItem(): comparison exploded",
+    )
+    assert len(values.items) == 1
+    assert values.items[0].to_python() is original
     assert tree.snapshots == []
 
 

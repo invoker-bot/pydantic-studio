@@ -2051,15 +2051,20 @@ def _validate_set_sequence_unique_items(
 ) -> list[str]:
     if seq.origin != "set":
         return []
-    seen: set[Any] = set()
+    seen: list[Any] = []
     for item in items:
         value = item.to_python()
         try:
-            if value in seen:
-                return [f"duplicate set item {value!r}"]
-            seen.add(value)
+            hash(value)
         except TypeError:
             return [f"set item {value!r} is not hashable"]
+        try:
+            duplicate = any(existing == value for existing in seen)
+        except Exception as exc:
+            return [f"could not compare set item {value!r}: {exc}"]
+        if duplicate:
+            return [f"duplicate set item {value!r}"]
+        seen.append(value)
     return []
 
 
