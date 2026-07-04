@@ -576,9 +576,14 @@ def _mapping_value_template(tree: FormTree, path: str) -> Any:
 
 
 def _mapping_key_arg(tree: FormTree, mutation: dict[str, Any], key: str) -> Any:
+    from pydantic_studio.exceptions import PydanticStudioError
+
     path = _path_arg(mutation)
     value = _required_arg(mutation, key)
-    key_node = _mapping_key_template(tree, path)
+    try:
+        key_node = _mapping_key_template(tree, path)
+    except PydanticStudioError:
+        return value
     if key_node.kind == "string" and not isinstance(value, str):
         msg = f"{key} must be a string"
         raise TypeError(msg)
@@ -586,7 +591,12 @@ def _mapping_key_arg(tree: FormTree, mutation: dict[str, Any], key: str) -> Any:
 
 
 def _mapping_value_arg(tree: FormTree, path: str, value: Any) -> Any:
-    value_node = _mapping_value_template(tree, path)
+    from pydantic_studio.exceptions import PydanticStudioError
+
+    try:
+        value_node = _mapping_value_template(tree, path)
+    except PydanticStudioError:
+        return value
     return _maybe_coerce_wire_seed_for_node(value_node, value)
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated, Any, cast
 
 import pytest
@@ -30,6 +31,10 @@ class OptionalGroupListHost(BaseModel):
 
 class AnnotatedItemListHost(BaseModel):
     values: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list)
+
+
+class RequiredUnsupportedItemListHost(BaseModel):
+    callbacks: list[Callable[[], None]]
 
 
 class WithAnySet(BaseModel):
@@ -339,6 +344,19 @@ def test_add_item_rejects_invalid_typed_value_without_mutating() -> None:
     counts = tree.root.find("counts")
     assert isinstance(counts, SequenceNode)
     assert counts.items == []
+    assert tree.snapshots == []
+
+
+def test_add_item_rejects_unsupported_required_item_type_without_mutating() -> None:
+    tree = build_form_tree(RequiredUnsupportedItemListHost)
+    callbacks = tree.root.find("callbacks")
+    assert isinstance(callbacks, SequenceNode)
+
+    result = tree.add_item("callbacks")
+
+    assert result.ok is False
+    assert any("No NodeBuilder registered" in error for error in result.errors)
+    assert callbacks.items == []
     assert tree.snapshots == []
 
 
@@ -657,6 +675,19 @@ def test_set_value_rejects_invalid_sequence_item_without_mutating() -> None:
     assert result.errors == ("[0]: expected int, got str",)
     assert [cast("IntNode", item).value for item in counts.items] == [1, 2]
     assert [item.name for item in counts.items] == ["0", "1"]
+    assert tree.snapshots == []
+
+
+def test_set_value_rejects_unsupported_sequence_item_type_without_mutating() -> None:
+    tree = build_form_tree(RequiredUnsupportedItemListHost)
+    callbacks = tree.root.find("callbacks")
+    assert isinstance(callbacks, SequenceNode)
+
+    result = tree.set_value("callbacks", [lambda: None])
+
+    assert result.ok is False
+    assert any("No NodeBuilder registered" in error for error in result.errors)
+    assert callbacks.items == []
     assert tree.snapshots == []
 
 

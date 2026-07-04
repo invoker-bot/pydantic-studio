@@ -4211,6 +4211,18 @@ class FormTree(BaseModel):
             return ValidationResult.fail([f"{name} must be an integer"])
         return ValidationResult.ok()
 
+    @staticmethod
+    def _find_node_builder(
+        registry: Any,
+        type_: Any,
+    ) -> tuple[ValidationResult, Any | None]:
+        from pydantic_studio.exceptions import NoBuilderError
+
+        try:
+            return ValidationResult.ok(), registry.find(type_)
+        except NoBuilderError as exc:
+            return ValidationResult.fail([str(exc)]), None
+
     def _build_union_variant_for_value(
         self,
         union: UnionNode,
@@ -4301,7 +4313,10 @@ class FormTree(BaseModel):
             if item_type is None:
                 return ValidationResult.fail(["sequence has no item_type_name"]), []
             item_field = field_info_from_annotation(item_type)
-            item_builder = reg.find(item_type)
+            item_builder_result, item_builder = self._find_node_builder(reg, item_type)
+            if not item_builder_result.ok:
+                return item_builder_result, []
+            assert item_builder is not None
             try:
                 probe = item_builder.build(item_type, item_field, None)
             except ValidationError as exc:
@@ -4358,7 +4373,10 @@ class FormTree(BaseModel):
             return length_result
         # Resolve + build BEFORE snapshotting — failure here must not pollute
         # the undo history (mirrors the validate-first contract of set_value).
-        builder = default_registry().find(item_type)
+        builder_result, builder = self._find_node_builder(default_registry(), item_type)
+        if not builder_result.ok:
+            return builder_result
+        assert builder is not None
         item_field = field_info_from_annotation(item_type)
         child, errors = _build_seeded_node(builder, item_type, item_field, value)
         if errors:
@@ -4457,7 +4475,10 @@ class FormTree(BaseModel):
         length_result = self._validate_sequence_length(seq, len(seq.items) + 1)
         if not length_result.ok:
             return length_result
-        builder = default_registry().find(item_type)
+        builder_result, builder = self._find_node_builder(default_registry(), item_type)
+        if not builder_result.ok:
+            return builder_result
+        assert builder is not None
         item_field = field_info_from_annotation(item_type)
         child, errors = _build_seeded_node(builder, item_type, item_field, value)
         if errors:
@@ -4609,14 +4630,27 @@ class FormTree(BaseModel):
         reg = default_registry()
         key_type = _mapping_key_annotation(mp)
         value_type = _mapping_value_annotation(mp)
-        key_builder = reg.find(key_type)
-        value_builder = reg.find(value_type)
+        key_builder: Any | None = None
+        value_builder: Any | None = None
         key_field = field_info_from_annotation(key_type)
         value_field = field_info_from_annotation(value_type)
 
         entries: list[tuple[AnyNode, AnyNode]] = []
         normalized_keys: list[Any] = []
         for raw_key, raw_value in value.items():
+            if key_builder is None:
+                key_builder_result, key_builder = self._find_node_builder(reg, key_type)
+                if not key_builder_result.ok:
+                    return key_builder_result, []
+                assert key_builder is not None
+            if value_builder is None:
+                value_builder_result, value_builder = self._find_node_builder(
+                    reg,
+                    value_type,
+                )
+                if not value_builder_result.ok:
+                    return value_builder_result, []
+                assert value_builder is not None
             key_probe = key_builder.build(key_type, key_field, None)
             _attach_runtime_annotations_to_node(key_probe, key_type, key_field)
             key_errors = _validate_seed_against_node(
@@ -4696,8 +4730,14 @@ class FormTree(BaseModel):
         key_type = _mapping_key_annotation(mp)
         value_type = _mapping_value_annotation(mp)
         reg = default_registry()
-        k_builder = reg.find(key_type)
-        v_builder = reg.find(value_type)
+        key_builder_result, k_builder = self._find_node_builder(reg, key_type)
+        if not key_builder_result.ok:
+            return key_builder_result
+        assert k_builder is not None
+        value_builder_result, v_builder = self._find_node_builder(reg, value_type)
+        if not value_builder_result.ok:
+            return value_builder_result
+        assert v_builder is not None
         key_field = field_info_from_annotation(key_type)
         k_node, key_errors = _build_seeded_node(k_builder, key_type, key_field, key)
         if key_errors:
@@ -4799,7 +4839,13 @@ class FormTree(BaseModel):
         _old_key_node, value_node = mp.entries[index]
         key_type = _mapping_key_annotation(mp)
         key_field = field_info_from_annotation(key_type)
-        key_builder = default_registry().find(key_type)
+        key_builder_result, key_builder = self._find_node_builder(
+            default_registry(),
+            key_type,
+        )
+        if not key_builder_result.ok:
+            return key_builder_result
+        assert key_builder is not None
         candidate_key, errors = _build_seeded_node(
             key_builder, key_type, key_field, new_key
         )

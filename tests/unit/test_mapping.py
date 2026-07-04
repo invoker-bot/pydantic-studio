@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -64,6 +65,10 @@ class AnnotatedMappingHost(BaseModel):
         Annotated[str, Field(min_length=2)],
         Annotated[int, Field(gt=0)],
     ] = Field(default_factory=dict)
+
+
+class RequiredUnsupportedValueDictHost(BaseModel):
+    callbacks: dict[str, Callable[[], None]]
 
 
 def _reject_empty_mapping(value: Any) -> dict[str, int]:
@@ -234,6 +239,19 @@ def test_add_entry_rejects_invalid_typed_value_without_mutating() -> None:
     settings = tree.root.find("settings")
     assert isinstance(settings, MappingNode)
     assert settings.entries == []
+    assert tree.snapshots == []
+
+
+def test_add_entry_rejects_unsupported_required_value_type_without_mutating() -> None:
+    tree = build_form_tree(RequiredUnsupportedValueDictHost)
+    callbacks = tree.root.find("callbacks")
+    assert isinstance(callbacks, MappingNode)
+
+    result = tree.add_entry("callbacks", "startup")
+
+    assert result.ok is False
+    assert any("No NodeBuilder registered" in error for error in result.errors)
+    assert callbacks.entries == []
     assert tree.snapshots == []
 
 
@@ -579,6 +597,19 @@ def test_set_value_rejects_invalid_mapping_value_without_mutating() -> None:
     assert result.ok is False
     assert result.errors == ("['timeout']: expected int, got str",)
     assert settings.to_python() == {"old": 1}
+    assert tree.snapshots == []
+
+
+def test_set_value_rejects_unsupported_mapping_value_type_without_mutating() -> None:
+    tree = build_form_tree(RequiredUnsupportedValueDictHost)
+    callbacks = tree.root.find("callbacks")
+    assert isinstance(callbacks, MappingNode)
+
+    result = tree.set_value("callbacks", {"startup": lambda: None})
+
+    assert result.ok is False
+    assert any("No NodeBuilder registered" in error for error in result.errors)
+    assert callbacks.entries == []
     assert tree.snapshots == []
 
 

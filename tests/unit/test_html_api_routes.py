@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time as _time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from fastapi.testclient import TestClient
@@ -54,6 +55,10 @@ class _WithNonFiniteFloat(BaseModel):
 
 class _WithAnyPayload(BaseModel):
     payload: Any = None
+
+
+class _WithUnsupportedCallbacks(BaseModel):
+    callbacks: dict[str, Callable[[], None]]
 
 
 def _client(existing: dict | None = None) -> TestClient:
@@ -312,6 +317,33 @@ def test_api_mutations_missing_set_value_payload_returns_400() -> None:
 
     assert response.status_code == 400
     assert "value is required" in response.json()["detail"]
+
+
+def test_api_mutations_add_entry_with_unsupported_value_type_returns_validation_error() -> None:
+    tree = build_form_tree(_WithUnsupportedCallbacks)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/mutations",
+        json={
+            "op": "add_entry",
+            "path": "callbacks",
+            "key": "startup",
+            "value": "noop",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"]["ok"] is False
+    assert any(
+        "No NodeBuilder registered" in error
+        for error in body["mutation_result"]["errors"]
+    )
+    callbacks = server.tree.root.find("callbacks")
+    assert callbacks is not None
+    assert callbacks.entries == []
 
 
 def test_api_submit_marks_server_submitted_and_returns_ok() -> None:
