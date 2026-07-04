@@ -6,7 +6,7 @@ import tomllib
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import BaseModel, Field, SecretBytes, SecretStr, computed_field
+from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr, computed_field
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server, WithOptional
@@ -305,6 +305,41 @@ class TestSaveToml:
         tree = build_form_tree(MappingHost, existing={"items": {"one": {"name": None}}})
 
         with pytest.raises(ValueError, match=r"cannot represent explicit null at items\.one\.name"):
+            save_toml(tree, out)
+
+        assert not out.exists()
+
+    def test_save_rejects_mapping_none_values_that_would_drop_keys(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class MappingHost(BaseModel):
+            values: dict[str, str | None] = {"one": None, "two": "kept"}
+
+        out = tmp_path / "mapping-null-value.toml"
+        tree = build_form_tree(MappingHost)
+
+        with pytest.raises(ValueError, match=r"cannot represent explicit null at values\.one"):
+            save_toml(tree, out)
+
+        assert not out.exists()
+
+    def test_save_rejects_root_model_mapping_explicit_none_that_reloads_as_default(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class Item(BaseModel):
+            name: str | None = "default"
+
+        class RootItems(RootModel[dict[str, Item]]):
+            root: dict[str, Item]
+
+        out = tmp_path / "root-model-mapping-explicit-null.toml"
+        tree = build_form_tree(RootItems, existing={"one": {"name": None}})
+
+        with pytest.raises(ValueError, match=r"cannot represent explicit null at one\.name"):
             save_toml(tree, out)
 
         assert not out.exists()

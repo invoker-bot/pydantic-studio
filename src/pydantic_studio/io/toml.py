@@ -111,6 +111,15 @@ def _reject_unroundtrippable_toml_nulls(
     schema: type[BaseModel],
     prefix: str = "",
 ) -> None:
+    root_field_info = _root_model_field_info(schema)
+    if root_field_info is not None:
+        _reject_unroundtrippable_toml_nulls_for_field_value(
+            data,
+            root_field_info,
+            prefix.rstrip("."),
+        )
+        return
+
     field_by_output_key = {
         _output_key_for_field(field_name, field_info): field_info
         for field_name, field_info in schema.model_fields.items()
@@ -119,37 +128,73 @@ def _reject_unroundtrippable_toml_nulls(
         field_info = field_by_output_key.get(output_key)
         path = f"{prefix}{output_key}"
         if field_info is None:
-            if value is None:
-                _raise_unrepresentable_toml_null(path)
+            _reject_unroundtrippable_toml_nulls_for_unknown_value(value, path)
             continue
-        if value is None:
-            if not _field_omission_reloads_as_none(field_info):
-                _raise_unrepresentable_toml_null(path)
-            continue
-        nested_schema = _nested_schema_class(field_info)
-        if isinstance(value, dict) and nested_schema is not None:
-            _reject_unroundtrippable_toml_nulls(value, nested_schema, f"{path}.")
-        sequence_item_schema = _sequence_item_schema_class(field_info)
-        if (
-            isinstance(value, (list, tuple))
-            and sequence_item_schema is not None
-        ):
-            for index, item in enumerate(value):
-                if isinstance(item, dict):
-                    _reject_unroundtrippable_toml_nulls(
-                        item,
-                        sequence_item_schema,
-                        f"{path}.{index}.",
-                    )
-        mapping_value_schema = _mapping_value_schema_class(field_info)
-        if isinstance(value, dict) and mapping_value_schema is not None:
-            for key, item in value.items():
-                if isinstance(item, dict):
-                    _reject_unroundtrippable_toml_nulls(
-                        item,
-                        mapping_value_schema,
-                        f"{path}.{key}.",
-                    )
+        _reject_unroundtrippable_toml_nulls_for_field_value(value, field_info, path)
+
+
+def _reject_unroundtrippable_toml_nulls_for_field_value(
+    value: Any,
+    field_info: FieldInfo,
+    path: str,
+) -> None:
+    if value is None:
+        if not _field_omission_reloads_as_none(field_info):
+            _raise_unrepresentable_toml_null(path)
+        return
+
+    nested_schema = _nested_schema_class(field_info)
+    if isinstance(value, dict) and nested_schema is not None:
+        _reject_unroundtrippable_toml_nulls(value, nested_schema, _toml_child_prefix(path))
+        return
+
+    sequence_item_schema = _sequence_item_schema_class(field_info)
+    if isinstance(value, (list, tuple)) and sequence_item_schema is not None:
+        for index, item in enumerate(value):
+            if isinstance(item, dict):
+                _reject_unroundtrippable_toml_nulls(
+                    item,
+                    sequence_item_schema,
+                    _toml_child_prefix(_toml_child_path(path, index)),
+                )
+
+    mapping_value_schema = _mapping_value_schema_class(field_info)
+    if isinstance(value, dict):
+        for key, item in value.items():
+            item_path = _toml_child_path(path, key)
+            if item is None:
+                _raise_unrepresentable_toml_null(item_path)
+            elif mapping_value_schema is not None and isinstance(item, dict):
+                _reject_unroundtrippable_toml_nulls(
+                    item,
+                    mapping_value_schema,
+                    _toml_child_prefix(item_path),
+                )
+            elif mapping_value_schema is None:
+                _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
+
+
+def _reject_unroundtrippable_toml_nulls_for_unknown_value(
+    value: Any,
+    path: str,
+) -> None:
+    if value is None:
+        _raise_unrepresentable_toml_null(path)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _reject_unroundtrippable_toml_nulls_for_unknown_value(
+                item,
+                _toml_child_path(path, key),
+            )
+
+
+def _toml_child_path(parent: str, child: Any) -> str:
+    return f"{parent}.{child}" if parent else str(child)
+
+
+def _toml_child_prefix(path: str) -> str:
+    return f"{path}." if path else ""
 
 
 def _field_omission_reloads_as_none(field_info: FieldInfo) -> bool:
@@ -204,6 +249,12 @@ def _output_key_for_field(field_name: str, field_info: FieldInfo) -> str:
 
 def _nested_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
     return _schema_class_from_annotation(field_info.annotation)
+
+
+def _root_model_field_info(schema: type[BaseModel]) -> FieldInfo | None:
+    if not getattr(schema, "__pydantic_root_model__", False):
+        return None
+    return schema.model_fields.get("root")
 
 
 def _sequence_item_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
