@@ -162,6 +162,20 @@ class TestSaveJson:
         assert '"api-key": "secret"' in content
         assert "api_key" not in content
 
+    def test_save_rejects_duplicate_field_output_aliases(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import save_json
+
+        class AliasCollisionConfig(BaseModel):
+            first: str = Field(default="one", serialization_alias="dup")
+            second: str = Field(default="two", serialization_alias="dup")
+
+        out = tmp_path / "out.json"
+
+        with pytest.raises(ValueError, match="duplicate output key 'dup'"):
+            save_json(build_form_tree(AliasCollisionConfig), out)
+
+        assert not out.exists()
+
     def test_save_preserves_edited_alias_field_value(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import save_json
 

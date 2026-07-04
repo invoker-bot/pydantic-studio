@@ -68,6 +68,23 @@ def test_save_draft_yaml_uses_aliases_without_validating_required_fields(
     assert "api_key" not in content
 
 
+def test_save_draft_yaml_rejects_duplicate_field_output_aliases(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class AliasCollisionDraft(BaseModel):
+        first: str = Field(default="one", serialization_alias="dup")
+        second: str = Field(default="two", serialization_alias="dup")
+
+    out = tmp_path / "draft.yaml"
+
+    with pytest.raises(ValueError, match="duplicate output key 'dup'"):
+        save_draft_yaml(build_form_tree(AliasCollisionDraft), out)
+
+    assert not out.exists()
+
+
 def test_save_draft_yaml_uses_aliases_inside_selected_union_branch(
     tmp_path: Path,
 ) -> None:

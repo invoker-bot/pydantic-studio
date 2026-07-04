@@ -2408,23 +2408,39 @@ def _reject_duplicate_mapping_output_keys(node: MappingNode) -> None:
         seen.add(output_key)
 
 
-def _reject_duplicate_mapping_output_keys_in_tree(node: Any) -> None:
+def _reject_duplicate_group_output_keys(node: GroupNode, *, by_alias: bool) -> None:
+    seen: set[str] = set()
+    for child in node.fields:
+        field_info = node.schema_class.model_fields.get(child.name)
+        output_key = (
+            _field_output_key(child.name, field_info, by_alias=by_alias)
+            if field_info is not None
+            else child.name
+        )
+        if output_key in seen:
+            msg = f"duplicate output key {output_key!r} after field alias normalization"
+            raise ValueError(msg)
+        seen.add(output_key)
+
+
+def _reject_duplicate_output_keys_in_tree(node: Any, *, by_alias: bool) -> None:
     if isinstance(node, GroupNode):
+        _reject_duplicate_group_output_keys(node, by_alias=by_alias)
         for child in node.fields:
-            _reject_duplicate_mapping_output_keys_in_tree(child)
+            _reject_duplicate_output_keys_in_tree(child, by_alias=by_alias)
         return
     if isinstance(node, SequenceNode):
         for item in node.items:
-            _reject_duplicate_mapping_output_keys_in_tree(item)
+            _reject_duplicate_output_keys_in_tree(item, by_alias=by_alias)
         return
     if isinstance(node, MappingNode):
         _reject_duplicate_mapping_output_keys(node)
         for key_node, value_node in node.entries:
-            _reject_duplicate_mapping_output_keys_in_tree(key_node)
-            _reject_duplicate_mapping_output_keys_in_tree(value_node)
+            _reject_duplicate_output_keys_in_tree(key_node, by_alias=by_alias)
+            _reject_duplicate_output_keys_in_tree(value_node, by_alias=by_alias)
         return
     if isinstance(node, UnionNode) and node.selected is not None:
-        _reject_duplicate_mapping_output_keys_in_tree(node.selected)
+        _reject_duplicate_output_keys_in_tree(node.selected, by_alias=by_alias)
 
 
 def _mapping_output_key(key_node: Any, key_annotation: Any) -> Any:
@@ -2650,7 +2666,7 @@ class FormTree(BaseModel):
     ) -> dict[str, Any]:
         """Materialize and dump tree values, including configured variant metadata."""
         instance = self.to_instance()
-        _reject_duplicate_mapping_output_keys_in_tree(self.root)
+        _reject_duplicate_output_keys_in_tree(self.root, by_alias=by_alias)
         data = _model_dump_json_with_bytes_fallback(instance, by_alias=by_alias)
         data = _overlay_bytes_output_values(data, self.root, by_alias=by_alias)
         data = _overlay_plain_secret_output_values(

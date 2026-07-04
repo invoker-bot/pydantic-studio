@@ -84,9 +84,21 @@ def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
                 continue
         field_info = group.schema_class.model_fields.get(child.name)
         if field_info is None:
+            if child.name in out:
+                msg = (
+                    f"duplicate output key {child.name!r} "
+                    "after field alias normalization"
+                )
+                raise ValueError(msg)
             out[child.name] = _to_draft_output_value(child, value)
             continue
         output_key = _output_key_for_field(child.name, field_info)
+        if output_key in out:
+            msg = (
+                f"duplicate output key {output_key!r} "
+                "after field alias normalization"
+            )
+            raise ValueError(msg)
         out[output_key] = _to_draft_output_value(child, value)
     if not out and not group.required:
         return None

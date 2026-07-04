@@ -156,10 +156,17 @@ def _stub_value(node: Any) -> Any:
     if isinstance(node, GroupNode):
         if node.omitted and not node.required:
             return None
-        return {
-            _stub_output_key_for_child(node, child): _stub_value(child)
-            for child in node.fields
-        }
+        group_out: dict[str, Any] = {}
+        for child in node.fields:
+            output_key = _stub_output_key_for_child(node, child)
+            if output_key in group_out:
+                msg = (
+                    f"duplicate output key {output_key!r} "
+                    "after field alias normalization"
+                )
+                raise ValueError(msg)
+            group_out[output_key] = _stub_value(child)
+        return group_out
     if isinstance(node, SequenceNode):
         return [_stub_value(item) for item in node.items]
     if isinstance(node, MappingNode):
