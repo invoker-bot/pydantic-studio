@@ -17,6 +17,7 @@ from pydantic_studio.types.aliases import (
 from pydantic_studio.types.annotated import is_literal_type, is_optional_type, strip_annotated
 from pydantic_studio.types.transforms import (
     parse_existing_if_transforming,
+    validate_existing,
 )
 from pydantic_studio.types.utils import field_default
 
@@ -85,6 +86,11 @@ def _field_validator_fields(model_type: type[BaseModel]) -> set[str]:
     return fields
 
 
+def _has_model_validators(model_type: type[BaseModel]) -> bool:
+    decorators = getattr(model_type, "__pydantic_decorators__", None)
+    return bool(getattr(decorators, "model_validators", {}))
+
+
 def _canonical_existing_input(
     model_type: type[BaseModel],
     existing_dict: dict[str, Any],
@@ -95,6 +101,42 @@ def _canonical_existing_input(
         if not is_missing_input_value(value):
             canonical[fname] = value
     return canonical
+
+
+def _field_validated_or_raw(field_info: FieldInfo, raw: Any) -> Any:
+    try:
+        return validate_existing(field_info, raw)
+    except Exception:
+        return raw
+
+
+def _values_differ(left: Any, right: Any) -> bool:
+    try:
+        result = left != right
+    except Exception:
+        return left is not right
+    if isinstance(result, bool):
+        return result
+    try:
+        return bool(result)
+    except Exception:
+        return True
+
+
+def _model_validator_changed_fields(
+    model_type: type[BaseModel],
+    existing_dict: dict[str, Any],
+    validated_seed: BaseModel,
+) -> set[str]:
+    fields: set[str] = set()
+    for fname, finfo in model_type.model_fields.items():
+        raw = input_value_or_missing_for_field(existing_dict, fname, finfo)
+        if is_missing_input_value(raw):
+            raw = field_default(finfo)
+        field_validated = _field_validated_or_raw(finfo, raw)
+        if _values_differ(getattr(validated_seed, fname), field_validated):
+            fields.add(fname)
+    return fields
 
 
 class GroupBuilder:
@@ -138,12 +180,13 @@ class GroupBuilder:
         else:
             existing_dict = {}
 
-        validator_fields = (
+        validator_fields: set[str] = (
             _field_validator_fields(model_type)
             if existing is not None
             else set()
         )
-        if validator_fields:
+        has_model_validators = existing is not None and _has_model_validators(model_type)
+        if validator_fields or has_model_validators:
             validation_seed = (
                 seed
                 if _is_root_model(model_type)
@@ -152,6 +195,12 @@ class GroupBuilder:
             validated_seed = _validated_existing_model(model_type, validation_seed)
         else:
             validated_seed = None
+        if has_model_validators and validated_seed is not None:
+            validator_fields |= _model_validator_changed_fields(
+                model_type,
+                existing_dict,
+                validated_seed,
+            )
 
         children: list[Any] = []
         for fname, finfo in model_type.model_fields.items():

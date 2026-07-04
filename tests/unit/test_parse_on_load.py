@@ -15,7 +15,7 @@ WrapValidator; saving re-applies the serializer exactly once.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 
 import pytest
 from pydantic import (
@@ -26,6 +26,7 @@ from pydantic import (
     SecretStr,
     field_serializer,
     field_validator,
+    model_validator,
 )
 
 from pydantic_studio import build_form_tree, load_yaml, save_yaml
@@ -219,6 +220,16 @@ class _FieldValidatorNormalizing(BaseModel):
         return _normalize(value)
 
 
+class _ModelValidatorNormalizing(BaseModel):
+    tag: str = "<default>"
+    leverage: int = 1
+
+    @model_validator(mode="after")
+    def normalize_tag(self) -> Self:
+        self.tag = _normalize(self.tag)
+        return self
+
+
 def test_existing_wire_value_is_parsed_into_runtime_form() -> None:
     tree = build_form_tree(_Vault, existing={"api_key": "ENC[real]"})
     assert tree._resolve_path("api_key").value == "real"
@@ -406,6 +417,17 @@ def test_after_validator_transform_applies_to_existing_values() -> None:
 def test_field_validator_transform_applies_to_existing_values() -> None:
     tree = build_form_tree(
         _FieldValidatorNormalizing,
+        existing={"tag": "raw", "leverage": 2},
+    )
+
+    assert tree._resolve_path("tag").value == "<raw>"
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True) == {"tag": "<raw>", "leverage": 5}
+
+
+def test_model_validator_transform_applies_to_existing_values() -> None:
+    tree = build_form_tree(
+        _ModelValidatorNormalizing,
         existing={"tag": "raw", "leverage": 2},
     )
 

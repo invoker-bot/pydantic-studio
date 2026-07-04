@@ -7,7 +7,7 @@ Textual TUI, and a React-backed local web app.
 
 [![status](https://img.shields.io/badge/status-alpha-blue)](#status)
 [![python](https://img.shields.io/badge/python-3.11%2B-blue)](#install)
-[![tests](https://img.shields.io/badge/tests-1562%20passing-brightgreen)](#development)
+[![tests](https://img.shields.io/badge/tests-1563%20passing-brightgreen)](#development)
 
 ---
 
@@ -77,10 +77,10 @@ your hand-written comments.
 
 **v0.4.0 — Alpha.** All 9 implementation phases plus the task-oriented
 TUI overhaul are merged on master. Production code paths are exercised
-by 1562 tests: 1509 default unit/integration/TUI/web smoke tests plus 53
+by 1563 tests: 1510 default unit/integration/TUI/web smoke tests plus 53
 explicit Playwright browser e2e tests. The editing session now has an
 explicit submit/cancel contract (`run_app` returns `EditOutcome`), and
-loading is symmetric with saving (existing values run through field validators — see
+loading is symmetric with saving (existing values run through field/model validators — see
 `docs/superpowers/specs/2026-06-11-task-oriented-editing-design.md`).
 CI runs the default suite on Python 3.11, 3.12, 3.13, and 3.14; the
 browser, frontend bundle, wheel and sdist install smoke gates, and
@@ -411,7 +411,7 @@ cd pydantic-studio
 uv sync
 
 # Tests
-uv run pytest -q                          # 1509 default tests; skips tests/e2e/
+uv run pytest -q                          # 1510 default tests; skips tests/e2e/
 uv run pytest tests/unit/test_yaml_io.py  # focused
 
 # Lint

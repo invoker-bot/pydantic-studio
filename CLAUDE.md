@@ -11,8 +11,8 @@ immediately.
   YAML / TOML / JSON config files against a strongly-typed schema.
 - **Status**: v0.4.0 alpha — all 9 implementation phases, the
   task-oriented overhaul, TUI form mode, the React-backed web app, and
-root model variants are merged on master. Current local gate: 1562
-tests: 1509 default tests plus 53 explicit Playwright browser e2e tests, ruff
+root model variants are merged on master. Current local gate: 1563
+tests: 1510 default tests plus 53 explicit Playwright browser e2e tests, ruff
   clean, pyright clean for production code, `mkdocs build --strict`
   clean, frontend bundle build clean, `uv build` clean, `twine check`
   clean, and wheel/sdist install smoke clean. CI runs the default suite
@@ -163,7 +163,10 @@ serializers, so the tree has to hold *post-validator* (runtime) values:
 ``GroupBuilder`` runs existing values of fields whose ``Annotated``
 metadata carries a transforming validator (``PlainValidator`` /
 ``BeforeValidator`` / ``WrapValidator``) through
-``TypeAdapter(...).validate_python`` before node construction.
+``TypeAdapter(...).validate_python`` before node construction. It also
+uses successful model validation to seed fields transformed by
+``@field_validator`` or ``@model_validator`` while leaving ordinary type
+coercions on the raw edit path.
 ``ValidationError`` falls back to the raw value (file-repair UX); any
 other exception propagates. Breaking this re-introduces the
 double-encryption bug (HFT field report, 2026-06-11): every load→save
@@ -250,7 +253,7 @@ ruff knows the rule and won't complain.
 
 ## Test patterns
 
-- **`uv run pytest -q`** runs the default suite (1509 tests currently).
+- **`uv run pytest -q`** runs the default suite (1510 tests currently).
   This intentionally skips `tests/e2e/` and disables the pytest-playwright
   plugin because plugin registration interferes with Textual
   `App.run_test()` under `asyncio_mode="auto"`.
