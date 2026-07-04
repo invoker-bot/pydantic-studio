@@ -203,6 +203,17 @@ class UnionBuilder:
         for i, v_type in enumerate(variants):
             variant_field_info = field_info_from_annotation(v_type)
             try:
+                parsed = validate_existing(variant_field_info, candidate)
+            except Exception:
+                continue
+            if not _same_validated_value(parsed, validated):
+                continue
+            v_builder = self._registry.find(v_type)
+            selected = v_builder.build(v_type, variant_field_info, parsed)
+            return i, selected
+        for i, v_type in enumerate(variants):
+            variant_field_info = field_info_from_annotation(v_type)
+            try:
                 parsed = validate_existing(variant_field_info, validated)
             except Exception:
                 continue
@@ -210,6 +221,52 @@ class UnionBuilder:
             selected = v_builder.build(v_type, variant_field_info, parsed)
             return i, selected
         return None
+
+
+def _same_validated_value(left: Any, right: Any) -> bool:
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, BaseModel):
+        return left == right
+    if isinstance(left, list | tuple):
+        return len(left) == len(right) and all(
+            _same_validated_value(left_item, right_item)
+            for left_item, right_item in zip(left, right, strict=True)
+        )
+    if isinstance(left, dict):
+        if len(left) != len(right):
+            return False
+        matched_right_indexes: set[int] = set()
+        right_items = list(right.items())
+        for left_key, left_value in left.items():
+            matched_index = None
+            matched_value = None
+            for right_index, (right_key, right_value) in enumerate(right_items):
+                if right_index in matched_right_indexes:
+                    continue
+                if _same_validated_value(left_key, right_key):
+                    matched_index = right_index
+                    matched_value = right_value
+                    break
+            if matched_index is None or not _same_validated_value(
+                left_value, matched_value
+            ):
+                return False
+            matched_right_indexes.add(matched_index)
+        return True
+    if isinstance(left, set | frozenset):
+        if len(left) != len(right):
+            return False
+        unmatched = list(right)
+        for left_item in left:
+            for index, right_item in enumerate(unmatched):
+                if _same_validated_value(left_item, right_item):
+                    unmatched.pop(index)
+                    break
+            else:
+                return False
+        return True
+    return left == right
 
 
 def _union_annotation(variants: list[Any]) -> Any:

@@ -102,6 +102,10 @@ class _SmartModelUnionHolder(BaseModel):
     value: _GeneralPayload | _SpecificPayload
 
 
+class _SmartGenericListUnionHolder(BaseModel):
+    value: list[int] | list[str]
+
+
 class _AnnotatedUnionHolder(BaseModel):
     value: Annotated[int, Field(gt=0)] | Annotated[str, Field(min_length=2)]
 
@@ -361,6 +365,21 @@ def test_union_preselect_keeps_more_specific_model_payload_fields() -> None:
     instance_value = tree.to_instance().value
     assert isinstance(instance_value, _SpecificPayload)
     assert instance_value.model_dump() == {"x": 1, "y": 2}
+
+
+def test_union_preselect_preserves_smart_generic_list_choice() -> None:
+    tree = build_form_tree(
+        _SmartGenericListUnionHolder,
+        existing={"value": ["1", "2"]},
+    )
+
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 1
+    assert val.to_python() == ["1", "2"]
+    instance_value = tree.to_instance().value
+    assert instance_value == ["1", "2"]
+    assert all(isinstance(item, str) for item in instance_value)
 
 
 def test_union_to_python_returns_inner_value() -> None:
