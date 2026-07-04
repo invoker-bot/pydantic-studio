@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic_studio.io._json_strict import load_strict_json
-from pydantic_studio.io._shape import require_mapping_output
+from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 
 if TYPE_CHECKING:
@@ -28,12 +28,12 @@ def load_json(path: str | Path, schema: type[BaseModel]) -> FormTree:
     Raises:
         FileNotFoundError: if ``path`` does not exist.
         json.JSONDecodeError: if the file is malformed.
-        ValueError: if the JSON top-level value isn't an object.
+        ValueError: if a non-RootModel schema receives a non-object top-level value.
     """
     path = Path(path)
     with path.open("r", encoding="utf-8") as f:
         data = load_strict_json(f)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) and not is_root_model_schema(schema):
         msg = f"expected JSON object at top level, got {type(data).__name__}"
         raise ValueError(msg)
     return build_form_tree(schema, existing=data)
@@ -48,10 +48,9 @@ def save_json(tree: FormTree, path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    data = require_mapping_output(
-        tree.to_output_python(by_alias=True),
-        kind="JSON object",
-    )
+    data = tree.to_output_python(by_alias=True)
+    if not is_root_model_schema(tree.schema_class):
+        data = require_mapping_output(data, kind="JSON object")
     payload = json.dumps(
         data,
         indent=2,

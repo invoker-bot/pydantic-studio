@@ -10,6 +10,7 @@ from pydantic import (
     AliasPath,
     BaseModel,
     Field,
+    RootModel,
     SecretBytes,
     SecretStr,
     computed_field,
@@ -58,6 +59,18 @@ class TestLoadYaml:
 
             with pytest.raises(ValueError, match="expected YAML mapping at top level"):
                 load_yaml(src, Server)
+
+    def test_load_top_level_root_model_list(self, tmp_path: Path) -> None:
+        class Tags(RootModel[list[str]]):
+            pass
+
+        src = tmp_path / "tags.yaml"
+        src.write_text("- alpha\n", encoding="utf-8")
+
+        tree = load_yaml(src, Tags)
+
+        assert tree.to_python() == ["alpha"]
+        assert tree.to_instance() == Tags(["alpha"])
 
     def test_load_preserves_source_for_round_trip(self, tmp_path: Path) -> None:
         src = tmp_path / "config.yaml"
@@ -391,6 +404,21 @@ class TestSaveYamlNewFile:
         instance = reloaded.to_instance()
         assert instance.port == 9999
         assert instance.name == "prod"  # default unchanged
+
+    def test_save_round_trips_top_level_root_model_list(self, tmp_path: Path) -> None:
+        from ruamel.yaml import YAML
+
+        from pydantic_studio import save_yaml
+
+        class Tags(RootModel[list[str]]):
+            root: list[str] = Field(default_factory=lambda: ["alpha"])
+
+        out = tmp_path / "tags.yaml"
+
+        save_yaml(build_form_tree(Tags), out)
+
+        assert YAML(typ="safe").load(out.read_text(encoding="utf-8")) == ["alpha"]
+        assert load_yaml(out, Tags).to_instance() == Tags(["alpha"])
 
     def test_save_round_trips_binary_secret_bytes_as_hex(self, tmp_path: Path) -> None:
         from pydantic import SecretBytes

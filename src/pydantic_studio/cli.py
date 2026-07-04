@@ -23,6 +23,7 @@ from rich.console import Console
 from rich.tree import Tree
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.nodes import (
     AnyValueNode,
     GroupNode,
@@ -226,10 +227,10 @@ def _stub_mapping_key(mapping: MappingNode, key_node: Any) -> Any:
     return normalized if isinstance(normalized, Hashable) else str(normalized)
 
 
-def _fill_stub_data(tree: Any) -> dict[str, Any]:
+def _fill_stub_data(tree: Any) -> Any:
     """Build root stub data without requiring a complete valid model instance."""
     data = _stub_value(tree.root)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) and not is_root_model_schema(tree.schema_class):
         msg = f"expected root stub to be a dict, got {type(data).__name__}"
         raise ValueError(msg)
     return data
@@ -255,8 +256,16 @@ def _fill_yaml_payload(tree: Any) -> str:
     if schema_class is None:
         msg = "FormTree.schema_class is None; cannot render YAML"
         raise ValueError(msg)
-    cm = _build_commented_map(_fill_stub_data(tree), schema_class, None)
+    data = _fill_stub_data(tree)
     buf = io.StringIO()
+    if is_root_model_schema(schema_class) and not isinstance(data, dict):
+        _yaml().dump(data, buf)
+        return buf.getvalue()
+    cm = _build_commented_map(
+        require_mapping_output(data, kind="YAML mapping"),
+        schema_class,
+        None,
+    )
     _yaml().dump(cm, buf)
     return buf.getvalue()
 
@@ -271,7 +280,8 @@ def _fill_toml_payload(tree: Any) -> str:
     if schema_class is None:
         msg = "FormTree.schema_class is None; cannot render TOML"
         raise ValueError(msg)
-    return tomlkit.dumps(_build_document(_fill_stub_data(tree), schema_class))
+    data = require_mapping_output(_fill_stub_data(tree), kind="TOML table")
+    return tomlkit.dumps(_build_document(data, schema_class))
 
 
 def _fill_json_payload(tree: Any) -> str:

@@ -6,7 +6,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import BaseModel, Field, SecretBytes, SecretStr, computed_field
+from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr, computed_field
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server
@@ -56,6 +56,20 @@ class TestLoadJson:
         )
         tree = load_json(src, Server)
         assert {f.name for f in tree.root.fields} == {"name", "port", "debug"}
+
+    def test_load_top_level_root_model_list(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json
+
+        class Tags(RootModel[list[str]]):
+            pass
+
+        src = tmp_path / "tags.json"
+        src.write_text('["alpha"]\n', encoding="utf-8")
+
+        tree = load_json(src, Tags)
+
+        assert tree.to_python() == ["alpha"]
+        assert tree.to_instance() == Tags(["alpha"])
 
     def test_load_rejects_non_finite_numbers(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import load_json
@@ -110,6 +124,19 @@ class TestSaveJson:
         reloaded = load_json(out, Server)
         instance = reloaded.to_instance()
         assert instance.port == 9090
+
+    def test_save_round_trips_top_level_root_model_list(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class Tags(RootModel[list[str]]):
+            root: list[str] = Field(default_factory=lambda: ["alpha"])
+
+        out = tmp_path / "tags.json"
+
+        save_json(build_form_tree(Tags), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == ["alpha"]
+        assert load_json(out, Tags).to_instance() == Tags(["alpha"])
 
     def test_save_uses_indent_two(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import save_json

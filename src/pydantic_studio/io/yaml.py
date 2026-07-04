@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
-from pydantic_studio.io._shape import require_mapping_output
+from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.types.aliases import InputPath, field_input_paths, top_level_input_keys
 from pydantic_studio.types.annotated import get_union_args, is_optional_type, strip_annotated
@@ -67,6 +67,10 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
         cm: Any = yaml.load(f)
     if cm is None:  # empty file
         cm = {}
+    if is_root_model_schema(schema):
+        tree = build_form_tree(schema, existing=dict(cm) if isinstance(cm, Mapping) else cm)
+        tree.yaml_source = cm
+        return tree
     if not isinstance(cm, Mapping):
         msg = f"expected YAML mapping at top level, got {type(cm).__name__}"
         raise ValueError(msg)
@@ -133,13 +137,23 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
 
     # Run through validation so schema defaults are resolved into concrete
     # values, with root-variant output metadata injected when configured.
-    data = require_mapping_output(
-        tree.to_output_python(by_alias=True),
-        kind="YAML mapping",
-    )
+    data = tree.to_output_python(by_alias=True)
+    yaml = _yaml()
+
+    if is_root_model_schema(schema) and not isinstance(data, Mapping):
+        fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                yaml.dump(data, f)
+            os.replace(tmp, path)
+        except Exception:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return
+
+    data = require_mapping_output(data, kind="YAML mapping")
     _warn_unknown_yaml_fields(_dropped_source_key_paths(source, data, schema))
     cm = _build_commented_map(data, schema, source)
-    yaml = _yaml()
 
     fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-", dir=str(path.parent))
     try:

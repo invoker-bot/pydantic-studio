@@ -57,6 +57,10 @@ class FillRootModelOuter(BaseModel):
     tags: FillTagsRoot = FillTagsRoot(["alpha"])
 
 
+class FillTopLevelTagsRoot(RootModel[list[str]]):
+    root: list[str] = Field(default_factory=lambda: ["alpha"])
+
+
 class FillBytesSchema(BaseModel):
     blob: bytes = b"\xde\xad\xbe\xef"
 
@@ -275,6 +279,47 @@ class TestFill:
 
             assert result.exit_code == 0
             assert loader(out.read_text(encoding="utf-8")) == {"tags": ["alpha"]}
+
+    def test_fill_writes_top_level_root_model_values_to_yaml_and_json(
+        self,
+        tmp_path,
+    ) -> None:
+        stdout_result = runner.invoke(
+            app,
+            ["fill", "tests.unit.test_cli:FillTopLevelTagsRoot"],
+        )
+
+        assert stdout_result.exit_code == 0
+        assert yaml.load(stdout_result.output) == ["alpha"]
+
+        loaders = {
+            ".yaml": lambda text: yaml.load(text),
+            ".json": json.loads,
+        }
+        for suffix, loader in loaders.items():
+            out = tmp_path / f"top-level-root-model{suffix}"
+            result = runner.invoke(
+                app,
+                ["fill", "tests.unit.test_cli:FillTopLevelTagsRoot", "--out", str(out)],
+            )
+
+            assert result.exit_code == 0
+            assert loader(out.read_text(encoding="utf-8")) == ["alpha"]
+
+    def test_fill_top_level_root_model_list_reports_toml_shape_error(
+        self,
+        tmp_path,
+    ) -> None:
+        out = tmp_path / "top-level-root-model.toml"
+
+        result = runner.invoke(
+            app,
+            ["fill", "tests.unit.test_cli:FillTopLevelTagsRoot", "--out", str(out)],
+        )
+
+        assert result.exit_code == 1
+        assert "expected TOML table at top level, got list" in result.output
+        assert not out.exists()
 
     def test_fill_writes_non_utf8_bytes_defaults_as_hex(self, tmp_path) -> None:
         loaders = {
