@@ -9,6 +9,7 @@ import pytest
 from pydantic import BaseModel, Field, PlainValidator
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.exceptions import ValidationFailedError
 from pydantic_studio.tree.nodes import IntNode, MappingNode, StringNode
 from tests.fixtures.schemas import WithDict
 
@@ -533,6 +534,25 @@ def test_set_value_rejects_normalized_duplicate_mapping_keys_without_mutating() 
     assert result.errors == ("duplicate key PosixPath('existing.yaml')",)
     assert paths.to_python() == {Path("old.yaml"): 1}
     assert tree.snapshots == []
+
+
+def test_to_instance_rejects_existing_normalized_duplicate_mapping_keys() -> None:
+    tree = build_form_tree(
+        WithPathDict,
+        existing={"paths": {Path("same.yaml"): 1, "same.yaml": 2}},
+    )
+    paths = tree.root.find("paths")
+    assert isinstance(paths, MappingNode)
+    assert [(key.to_python(), value.to_python()) for key, value in paths.entries] == [
+        (Path("same.yaml"), 1),
+        (Path("same.yaml"), 2),
+    ]
+
+    with pytest.raises(ValidationFailedError) as exc_info:
+        tree.to_instance()
+
+    assert exc_info.value.errors == ["paths: duplicate key PosixPath('same.yaml')"]
+    assert exc_info.value.paths == ["paths"]
 
 
 def test_to_output_python_rejects_mapping_keys_that_collapse_after_dump() -> None:

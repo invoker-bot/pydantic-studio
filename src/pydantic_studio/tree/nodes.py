@@ -1744,6 +1744,80 @@ def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
         out.append(base)
 
 
+def _collect_mapping_key_validation_errors(
+    node: Any,
+    base: str,
+    errors: list[str],
+    paths: list[str],
+) -> None:
+    if isinstance(node, GroupNode):
+        if node.emit_null or (node.omitted and not node.required):
+            return
+        for child in node.fields:
+            _collect_mapping_key_validation_errors(
+                child,
+                _join_validation_path(base, child.name),
+                errors,
+                paths,
+            )
+        return
+    if isinstance(node, SequenceNode):
+        if node.emit_null or (node.omitted and not node.required):
+            return
+        for index, item in enumerate(node.items):
+            _collect_mapping_key_validation_errors(
+                item,
+                _join_validation_path(base, index),
+                errors,
+                paths,
+            )
+        return
+    if isinstance(node, MappingNode):
+        if node.emit_null or (node.omitted and not node.required):
+            return
+        seen: list[Any] = []
+        for key_node, value_node in node.entries:
+            key = key_node.to_python()
+            try:
+                hash(key)
+            except TypeError:
+                errors.append(f"{base}: mapping key {key!r} is not hashable")
+                paths.append(base)
+                continue
+            try:
+                duplicate = any(existing == key for existing in seen)
+            except Exception as exc:
+                errors.append(f"{base}: could not compare mapping key {key!r}: {exc}")
+                paths.append(base)
+                continue
+            if duplicate:
+                errors.append(f"{base}: duplicate key {key!r}")
+                paths.append(base)
+                continue
+            seen.append(key)
+            _collect_mapping_key_validation_errors(
+                key_node,
+                _join_validation_path(base, "key"),
+                errors,
+                paths,
+            )
+            _collect_mapping_key_validation_errors(
+                value_node,
+                _join_validation_path(base, key),
+                errors,
+                paths,
+            )
+        return
+    if isinstance(node, UnionNode) and node.selected is not None:
+        _collect_mapping_key_validation_errors(node.selected, base, errors, paths)
+
+
+def _join_validation_path(base: str, segment: Any) -> str:
+    if not base:
+        return str(segment)
+    return f"{base}.{segment}"
+
+
 def _field_output_key(field_name: str, field_info: Any, *, by_alias: bool) -> str:
     if not by_alias:
         return field_name
@@ -3245,6 +3319,19 @@ class FormTree(BaseModel):
         if self.schema_class is None:
             msg = "FormTree.schema_class is not set"
             raise RuntimeError(msg)
+        mapping_key_errors: list[str] = []
+        mapping_key_paths: list[str] = []
+        _collect_mapping_key_validation_errors(
+            self.root,
+            "",
+            mapping_key_errors,
+            mapping_key_paths,
+        )
+        if mapping_key_errors:
+            raise ValidationFailedError(
+                mapping_key_errors,
+                paths=mapping_key_paths,
+            )
         # GroupNode.to_python now filters None at every depth, so no
         # additional top-level filtering is needed here.
         data = self.to_python()
