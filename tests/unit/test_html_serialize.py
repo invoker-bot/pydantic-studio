@@ -1928,6 +1928,22 @@ def test_dispatch_set_value_literal_int() -> None:
     assert tree.root.find("level").value == 2
 
 
+def test_dispatch_set_value_literal_choice_index_distinguishes_same_display_text() -> None:
+    from pydantic import BaseModel
+
+    class M(BaseModel):
+        choice: Literal[1, "1"] = 1
+
+    tree = build_form_tree(M, existing={"choice": 1})
+    result = dispatch_mutation(
+        tree,
+        {"op": "set_value", "path": "choice", "value": 1, "choice_index": 1},
+    )
+
+    assert result.ok is True
+    assert tree.root.find("choice").value == "1"
+
+
 def test_dispatch_set_value_bool() -> None:
     """BoolField sends raw true/false; trivial round-trip."""
     from pydantic import BaseModel

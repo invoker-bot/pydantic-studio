@@ -45,6 +45,7 @@ export type Mutation =
       path: string;
       value: unknown;
       value_encoding?: "int-string";
+      choice_index?: number;
     }
   | { op: "undo" }
   | { op: "redo" }

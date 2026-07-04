@@ -27,16 +27,20 @@ function isUnsafeIntegerString(value: string): boolean {
   return !Number.isSafeInteger(Number(value));
 }
 
+function choiceIndexValue(node: LiteralNode): string {
+  const index = node.choices.findIndex((choice) => Object.is(choice, node.value));
+  return index >= 0 ? String(index) : "";
+}
+
 export function LiteralField({ node, path }: { node: LiteralNode; path: string }) {
   const mutation = useApplyMutation();
-  const currentStr = node.value === null || node.value === undefined ? "" : String(node.value);
-  const [local, setLocal] = useState<string>(currentStr);
+  const [local, setLocal] = useState<string>(choiceIndexValue(node));
   const [error, setError] = useState<string | null>(node.error);
 
   useEffect(() => {
-    setLocal(node.value === null || node.value === undefined ? "" : String(node.value));
+    setLocal(choiceIndexValue(node));
     setError(node.error);
-  }, [node.value, node.error]);
+  }, [node.value, node.error, node.choices]);
 
   return (
     <FieldRow>
@@ -53,17 +57,22 @@ export function LiteralField({ node, path }: { node: LiteralNode; path: string }
         onValueChange={(picked) => {
           setLocal(picked);
           clearFieldError(error, setError);
-          // Send the raw choice value; the server matches against the
-          // original literal choices via __eq__.
-          const matchedChoice = node.choices.find((c) => String(c) === picked);
-          const valueToSend = matchedChoice ?? picked;
-          const valueEncoding = isUnsafeIntegerString(picked) ? "int-string" : undefined;
+          const choiceIndex = Number(picked);
+          const hasChoiceIndex =
+            Number.isInteger(choiceIndex) &&
+            choiceIndex >= 0 &&
+            choiceIndex < node.choices.length;
+          const valueToSend = hasChoiceIndex ? node.choices[choiceIndex] : picked;
+          const valueEncoding = isUnsafeIntegerString(String(valueToSend))
+            ? "int-string"
+            : undefined;
           mutation.mutate(
             {
               op: "set_value",
               path,
               value: valueToSend,
               ...(valueEncoding ? { value_encoding: valueEncoding } : {}),
+              ...(hasChoiceIndex ? { choice_index: choiceIndex } : {}),
             },
             { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
           );
@@ -77,9 +86,9 @@ export function LiteralField({ node, path }: { node: LiteralNode; path: string }
           <SelectValue placeholder="Select..." />
         </SelectTrigger>
         <SelectContent>
-          {node.choices.map((choice) => {
+          {node.choices.map((choice, index) => {
             const str = String(choice);
-            return <SelectItem key={str} value={str}>{str}</SelectItem>;
+            return <SelectItem key={`${index}:${str}`} value={String(index)}>{str}</SelectItem>;
           })}
         </SelectContent>
       </Select>

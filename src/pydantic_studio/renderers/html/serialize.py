@@ -263,6 +263,29 @@ def _maybe_decode_encoded_set_value(
     return int(value)
 
 
+def _maybe_decode_literal_choice_index(
+    tree: FormTree,
+    path: str,
+    value: Any,
+    mutation: Mapping[str, Any],
+) -> Any:
+    choice_index = mutation.get("choice_index")
+    if type(choice_index) is not int:
+        return value
+    try:
+        node = _resolve(tree, path)
+    except Exception:
+        return value
+
+    from pydantic_studio.tree.nodes import LiteralNode
+
+    if not isinstance(node, LiteralNode):
+        return value
+    if choice_index < 0 or choice_index >= len(node.choices):
+        return value
+    return node.choices[choice_index]
+
+
 def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> Any:
     from pydantic.fields import FieldInfo
 
@@ -727,6 +750,7 @@ def dispatch_mutation(tree: FormTree, mutation: dict[str, Any]) -> ValidationRes
         if op == "set_value":
             path = _path_arg(mutation)
             value = _required_arg(mutation, "value")
+            value = _maybe_decode_literal_choice_index(tree, path, value, mutation)
             value = _maybe_decode_encoded_set_value(tree, path, value, mutation)
             try:
                 value = _maybe_coerce_typed_value(tree, path, value)
