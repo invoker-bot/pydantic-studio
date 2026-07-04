@@ -348,6 +348,9 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
     )
 
     if isinstance(node, GroupNode):
+        if getattr(node.schema_class, "__pydantic_root_model__", False):
+            root = node.find("root")
+            return seed if root is None else _maybe_coerce_wire_seed_for_node(root, seed)
         if not isinstance(seed, dict):
             return seed
         from pydantic_studio.types.aliases import (

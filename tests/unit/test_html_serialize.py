@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasPath, BaseModel, ConfigDict, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, RootModel
 
 from pydantic_studio import build_form_tree, load_yaml
 from pydantic_studio.renderers.html.serialize import (
@@ -194,6 +194,10 @@ class _VariantSlack(BaseModel):
 class _VariantPort(BaseModel):
     port: int = 443
     replicas: list[int] = Field(default_factory=list)
+
+
+class _VariantPortsRoot(RootModel[dict[int, int]]):
+    root: dict[int, int] = Field(default_factory=dict)
 
 
 class _ForbidExtraVariantPort(BaseModel):
@@ -1539,6 +1543,31 @@ def test_dispatch_select_root_variant_coerces_structured_seed_values() -> None:
     assert tree.schema_class is _VariantPort
     assert tree.root.find("port").value == 8443
     assert [item.value for item in tree.root.find("replicas").items] == [1, 2]
+
+
+def test_dispatch_select_root_variant_coerces_root_model_mapping_seed() -> None:
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=_VariantEmail),
+                VariantSpec(id="ports", model=_VariantPortsRoot),
+            ]
+        ),
+        selected_id="email",
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "select_root_variant",
+            "variant_id": "ports",
+            "seed": {"1": "443"},
+        },
+    )
+
+    assert result.ok is True
+    assert tree.schema_class is _VariantPortsRoot
+    assert tree.to_python() == {1: 443}
 
 
 def test_dispatch_select_root_variant_coerces_seed_for_local_model_classes() -> None:
