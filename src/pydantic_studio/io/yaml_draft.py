@@ -107,7 +107,10 @@ def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
         return None
 
     if _schema_has_model_serializer(group.schema_class):
-        serialized = _schema_model_serialized_draft_value(group)
+        serialized = _schema_model_serialized_draft_value(
+            group,
+            allow_non_mapping=False,
+        )
         if serialized is not _NO_SCHEMA_SERIALIZER:
             return serialized
 
@@ -151,7 +154,11 @@ def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
     return out
 
 
-def _schema_model_serialized_draft_value(group: GroupNode) -> Any:
+def _schema_model_serialized_draft_value(
+    group: GroupNode,
+    *,
+    allow_non_mapping: bool,
+) -> Any:
     try:
         data = group.to_python()
         if not isinstance(data, Mapping):
@@ -172,10 +179,11 @@ def _schema_model_serialized_draft_value(group: GroupNode) -> Any:
     except Exception:
         return _NO_SCHEMA_SERIALIZER
 
+    _reject_duplicate_pydantic_json_keys(python_dump)
     if not isinstance(json_dump, Mapping):
+        if allow_non_mapping:
+            return json_dump
         return _NO_SCHEMA_SERIALIZER
-    if isinstance(python_dump, Mapping):
-        _reject_duplicate_pydantic_json_keys(python_dump)
     return dict(json_dump)
 
 
@@ -252,6 +260,13 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
         return serialized
 
     if isinstance(node, GroupNode):
+        if _schema_has_model_serializer(node.schema_class):
+            serialized = _schema_model_serialized_draft_value(
+                node,
+                allow_non_mapping=True,
+            )
+            if serialized is not _NO_SCHEMA_SERIALIZER:
+                return serialized
         if getattr(node.schema_class, "__pydantic_root_model__", False):
             root = node.find("root")
             return None if root is None else _to_draft_output_value(root, root.to_python())
