@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pydantic_studio.tree.nodes import GroupNode, MappingNode, SequenceNode, UnionNode
 from pydantic_studio.types.annotated import (
@@ -112,6 +112,9 @@ class UnionBuilder:
         exact = self._preselect_exact_type(variants, candidate)
         if exact is not None:
             return exact
+        validated_union = self._preselect_validated_union(variants, candidate)
+        if validated_union is not None:
+            return validated_union
         transform_fallback: tuple[int, Any] | None = None
         for i, v_type in enumerate(variants):
             variant_field_info = field_info_from_annotation(v_type)
@@ -184,3 +187,33 @@ class UnionBuilder:
             selected = v_builder.build(v_type, variant_field_info, candidate)
             return i, selected
         return None
+
+    def _preselect_validated_union(
+        self,
+        variants: list[Any],
+        candidate: Any,
+    ) -> tuple[int, Any] | None:
+        try:
+            validated = TypeAdapter(_union_annotation(variants)).validate_python(candidate)
+        except Exception:
+            return None
+        exact = self._preselect_exact_type(variants, validated)
+        if exact is not None:
+            return exact
+        for i, v_type in enumerate(variants):
+            variant_field_info = field_info_from_annotation(v_type)
+            try:
+                parsed = validate_existing(variant_field_info, validated)
+            except Exception:
+                continue
+            v_builder = self._registry.find(v_type)
+            selected = v_builder.build(v_type, variant_field_info, parsed)
+            return i, selected
+        return None
+
+
+def _union_annotation(variants: list[Any]) -> Any:
+    annotation = variants[0]
+    for variant in variants[1:]:
+        annotation = annotation | variant
+    return annotation

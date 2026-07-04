@@ -89,6 +89,19 @@ class _RequiredFloatIntUnionHolder(BaseModel):
     value: float | int
 
 
+class _GeneralPayload(BaseModel):
+    x: int
+
+
+class _SpecificPayload(BaseModel):
+    x: int
+    y: int
+
+
+class _SmartModelUnionHolder(BaseModel):
+    value: _GeneralPayload | _SpecificPayload
+
+
 class _AnnotatedUnionHolder(BaseModel):
     value: Annotated[int, Field(gt=0)] | Annotated[str, Field(min_length=2)]
 
@@ -334,6 +347,20 @@ def test_union_preselect_parses_existing_wire_values_before_required_check(
     assert isinstance(val.selected, node_type)
     assert val.selected.value == expected
     assert tree.to_instance().value == expected
+
+
+def test_union_preselect_keeps_more_specific_model_payload_fields() -> None:
+    tree = build_form_tree(
+        _SmartModelUnionHolder,
+        existing={"value": {"x": "1", "y": "2"}},
+    )
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 1
+    assert val.to_python() == {"x": 1, "y": 2}
+    instance_value = tree.to_instance().value
+    assert isinstance(instance_value, _SpecificPayload)
+    assert instance_value.model_dump() == {"x": 1, "y": 2}
 
 
 def test_union_to_python_returns_inner_value() -> None:
