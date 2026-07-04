@@ -19,6 +19,7 @@ from typing import Annotated, Any
 
 import pytest
 from pydantic import (
+    AfterValidator,
     BaseModel,
     PlainSerializer,
     PlainValidator,
@@ -199,6 +200,14 @@ class _Normalizing(BaseModel):
     tag: _NormalizedStr = "<default>"
 
 
+_AfterNormalizedStr = Annotated[str, AfterValidator(_normalize)]
+
+
+class _AfterNormalizing(BaseModel):
+    tag: _AfterNormalizedStr = "<default>"
+    leverage: int = 1
+
+
 def test_existing_wire_value_is_parsed_into_runtime_form() -> None:
     tree = build_form_tree(_Vault, existing={"api_key": "ENC[real]"})
     assert tree._resolve_path("api_key").value == "real"
@@ -370,6 +379,17 @@ def test_union_model_preselect_preserves_serializer_runtime_values() -> None:
 def test_plain_validator_transform_applies_to_non_secret_types() -> None:
     tree = build_form_tree(_Normalizing, existing={"tag": "raw"})
     assert tree._resolve_path("tag").value == "<raw>"
+
+
+def test_after_validator_transform_applies_to_existing_values() -> None:
+    tree = build_form_tree(
+        _AfterNormalizing,
+        existing={"tag": "raw", "leverage": 2},
+    )
+
+    assert tree._resolve_path("tag").value == "<raw>"
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True) == {"tag": "<raw>", "leverage": 5}
 
 
 def test_transforming_bytes_output_preserves_schema_serializer() -> None:

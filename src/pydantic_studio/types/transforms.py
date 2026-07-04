@@ -4,10 +4,22 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from pydantic import BeforeValidator, PlainValidator, TypeAdapter, ValidationError, WrapValidator
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    PlainValidator,
+    TypeAdapter,
+    ValidationError,
+    WrapValidator,
+)
 from pydantic.fields import FieldInfo
 
-_TRANSFORMING_VALIDATORS = (PlainValidator, BeforeValidator, WrapValidator)
+_TRANSFORMING_VALIDATORS = (
+    PlainValidator,
+    BeforeValidator,
+    AfterValidator,
+    WrapValidator,
+)
 
 
 def field_info_from_annotation(annotation: Any) -> FieldInfo:
