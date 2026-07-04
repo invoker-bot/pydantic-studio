@@ -236,6 +236,41 @@ class TestSaveToml:
         assert reloaded.nickname is None
         assert reloaded.age is None
 
+    def test_save_rejects_explicit_none_that_would_reload_as_non_none_default(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class OptionalDefault(BaseModel):
+            name: str | None = "default"
+
+        out = tmp_path / "explicit-null.toml"
+        tree = build_form_tree(OptionalDefault, existing={"name": None})
+
+        with pytest.raises(ValueError, match="cannot represent explicit null at name"):
+            save_toml(tree, out)
+
+        assert not out.exists()
+
+    def test_save_rejects_nested_explicit_none_that_would_reload_as_non_none_default(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class Inner(BaseModel):
+            name: str | None = "default"
+
+        class Outer(BaseModel):
+            inner: Inner = Field(default_factory=Inner)
+
+        out = tmp_path / "nested-explicit-null.toml"
+        tree = build_form_tree(Outer, existing={"inner": {"name": None}})
+
+        with pytest.raises(ValueError, match=r"cannot represent explicit null at inner\.name"):
+            save_toml(tree, out)
+
+        assert not out.exists()
+
     def test_save_omits_none_values_inside_optional_nested_model(
         self, tmp_path: Path
     ) -> None:

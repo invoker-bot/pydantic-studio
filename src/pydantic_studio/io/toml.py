@@ -62,6 +62,7 @@ def save_toml(tree: FormTree, path: str | Path) -> None:
         tree.to_output_python(by_alias=True),
         kind="TOML table",
     )
+    _reject_unroundtrippable_toml_nulls(data, schema)
     doc = _build_document(data, schema)
 
     fd, tmp = tempfile.mkstemp(prefix=".tmp-toml-", dir=str(path.parent))
@@ -102,6 +103,45 @@ def _build_document(data: dict[str, Any], schema: type[BaseModel]) -> Any:
                 doc.add(comment(field_info.description))
             doc.add(output_key, _omit_toml_none_mapping_values(value))
     return doc
+
+
+def _reject_unroundtrippable_toml_nulls(
+    data: dict[str, Any],
+    schema: type[BaseModel],
+    prefix: str = "",
+) -> None:
+    field_by_output_key = {
+        _output_key_for_field(field_name, field_info): field_info
+        for field_name, field_info in schema.model_fields.items()
+    }
+    for output_key, value in data.items():
+        field_info = field_by_output_key.get(output_key)
+        path = f"{prefix}{output_key}"
+        if field_info is None:
+            if value is None:
+                _raise_unrepresentable_toml_null(path)
+            continue
+        if value is None:
+            if not _field_omission_reloads_as_none(field_info):
+                _raise_unrepresentable_toml_null(path)
+            continue
+        nested_schema = _nested_schema_class(field_info)
+        if isinstance(value, dict) and nested_schema is not None:
+            _reject_unroundtrippable_toml_nulls(value, nested_schema, f"{path}.")
+
+
+def _field_omission_reloads_as_none(field_info: FieldInfo) -> bool:
+    return (not field_info.is_required()) and (
+        field_info.get_default(call_default_factory=True) is None
+    )
+
+
+def _raise_unrepresentable_toml_null(path: str) -> None:
+    msg = (
+        f"TOML cannot represent explicit null at {path}; "
+        "saving would reload the field as its default"
+    )
+    raise ValueError(msg)
 
 
 def _omit_toml_none_mapping_values(value: Any) -> Any:
