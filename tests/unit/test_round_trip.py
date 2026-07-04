@@ -156,6 +156,208 @@ def test_set_value_syncs_sibling_field_back_to_alias_path_value():
     assert instance.profile.port == 25432
 
 
+def test_set_value_syncs_mapping_replacement_into_alias_path_sibling():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(validation_alias=AliasPath("auth", "port"))
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(AppConfig, existing={"profile": {"auth": {}}})
+
+    result = tree.set_value("profile.auth", {"port": 25432})
+
+    assert result.ok is True
+    profile = tree.root.find("profile")
+    assert profile.find("port").value == 25432
+    instance = tree.to_instance()
+    assert instance.profile.auth == {"port": 25432}
+    assert instance.profile.port == 25432
+
+
+def test_add_entry_syncs_alias_path_value_into_sibling_field():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(validation_alias=AliasPath("auth", "port"))
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(AppConfig, existing={"profile": {"auth": {}}})
+
+    result = tree.add_entry("profile.auth", "port", 25432)
+
+    assert result.ok is True
+    profile = tree.root.find("profile")
+    assert profile.find("port").value == 25432
+    instance = tree.to_instance()
+    assert instance.profile.auth == {"port": 25432}
+    assert instance.profile.port == 25432
+
+
+def test_set_value_syncs_sequence_replacement_into_alias_path_sibling():
+    class PortsConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        ports: list[int] = Field(default_factory=list)
+        first: int = Field(validation_alias=AliasPath("ports", 0))
+
+    tree = build_form_tree(PortsConfig, existing={"ports": []})
+
+    result = tree.set_value("ports", [25432])
+
+    assert result.ok is True
+    assert tree.root.find("first").value == 25432
+    instance = tree.to_instance()
+    assert instance.ports == [25432]
+    assert instance.first == 25432
+
+
+def test_add_item_syncs_alias_path_value_into_sibling_field():
+    class PortsConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        ports: list[int] = Field(default_factory=list)
+        first: int = Field(validation_alias=AliasPath("ports", 0))
+
+    tree = build_form_tree(PortsConfig, existing={"ports": []})
+
+    result = tree.add_item("ports", 25432)
+
+    assert result.ok is True
+    assert tree.root.find("first").value == 25432
+    instance = tree.to_instance()
+    assert instance.ports == [25432]
+    assert instance.first == 25432
+
+
+def test_set_value_syncs_group_replacement_into_alias_path_sibling():
+    class AuthConfig(BaseModel):
+        port: int | None = None
+
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: AuthConfig = Field(default_factory=AuthConfig)
+        port: int = Field(validation_alias=AliasPath("auth", "port"))
+
+    tree = build_form_tree(PortConfig, existing={"auth": {}})
+
+    result = tree.set_value("auth", {"port": 25432})
+
+    assert result.ok is True
+    assert tree.root.find("port").value == 25432
+    instance = tree.to_instance()
+    assert instance.auth.port == 25432
+    assert instance.port == 25432
+
+
+def test_sequence_structure_rejects_required_alias_path_removal_without_mutating():
+    class PortsConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        ports: list[int] = Field(default_factory=list)
+        first: int = Field(validation_alias=AliasPath("ports", 0))
+
+    tree = build_form_tree(PortsConfig, existing={"ports": ["15432"]})
+    ports = tree.root.find("ports")
+    items_before = list(ports.items)
+    snapshots_before = list(tree.snapshots)
+    cursor_before = tree.cursor
+
+    result = tree.set_value("ports", [])
+
+    assert result.ok is False
+    assert result.errors == ("value is required",)
+    ports = tree.root.find("ports")
+    assert ports.items == items_before
+    assert ports.to_python() == [15432]
+    assert tree.root.find("first").value == 15432
+    assert tree.to_instance().first == 15432
+    assert tree.snapshots == snapshots_before
+    assert tree.cursor == cursor_before
+
+
+def test_group_structure_rejects_required_alias_path_removal_without_mutating():
+    class AuthConfig(BaseModel):
+        port: int | None = None
+
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: AuthConfig = Field(default_factory=AuthConfig)
+        port: int = Field(validation_alias=AliasPath("auth", "port"))
+
+    tree = build_form_tree(PortConfig, existing={"auth": {"port": "15432"}})
+    auth = tree.root.find("auth")
+    fields_before = list(auth.fields)
+    snapshots_before = list(tree.snapshots)
+    cursor_before = tree.cursor
+
+    result = tree.set_value("auth", {})
+
+    assert result.ok is False
+    assert result.errors == ("value is required",)
+    auth = tree.root.find("auth")
+    assert auth.fields == fields_before
+    assert auth.to_python() == {"port": 15432}
+    assert tree.root.find("port").value == 15432
+    assert tree.to_instance().port == 15432
+    assert tree.snapshots == snapshots_before
+    assert tree.cursor == cursor_before
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda tree: tree.set_value("profile.auth", {"db_port": 25432}),
+        lambda tree: tree.rename_key("profile.auth", 0, "db_port"),
+        lambda tree: tree.remove_entry("profile.auth", 0),
+    ],
+)
+def test_mapping_structure_rejects_required_alias_path_removal_without_mutating(
+    operation,
+):
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(validation_alias=AliasPath("auth", "port"))
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(
+        AppConfig,
+        existing={"profile": {"auth": {"port": "15432"}}},
+    )
+    profile = tree.root.find("profile")
+    auth = profile.find("auth")
+    entries_before = list(auth.entries)
+    snapshots_before = list(tree.snapshots)
+    cursor_before = tree.cursor
+
+    result = operation(tree)
+
+    assert result.ok is False
+    assert result.errors == ("value is required",)
+    profile = tree.root.find("profile")
+    auth = profile.find("auth")
+    assert auth.entries == entries_before
+    assert [(key.value, value.value) for key, value in auth.entries] == [
+        ("port", 15432)
+    ]
+    assert profile.find("port").value == 15432
+    assert tree.to_instance().profile.port == 15432
+    assert tree.snapshots == snapshots_before
+    assert tree.cursor == cursor_before
+
+
 def test_saved_serialization_aliases_reload_across_formats(tmp_path: Path) -> None:
     from pydantic_studio import load_config, save_config
 

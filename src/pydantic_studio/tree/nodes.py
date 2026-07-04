@@ -2125,13 +2125,12 @@ def _collect_alias_path_descendant_sync_actions(
                     value,
                     child_path[len(path) :],
                 )
-                if found:
-                    _append_alias_path_sync_action(
-                        actions,
-                        child,
-                        child_value,
-                        source_node,
-                    )
+                _append_alias_path_sync_action(
+                    actions,
+                    child,
+                    child_value if found else None,
+                    source_node,
+                )
         return
     if isinstance(node, SequenceNode) and isinstance(segment, int):
         if 0 <= segment < len(node.items):
@@ -2198,13 +2197,12 @@ def _alias_path_sync_actions(
                     source_value,
                     child_path[len(source_path) :],
                 )
-                if found:
-                    _append_alias_path_sync_action(
-                        actions,
-                        child,
-                        child_value,
-                        source_node,
-                    )
+                _append_alias_path_sync_action(
+                    actions,
+                    child,
+                    child_value if found else None,
+                    source_node,
+                )
     return actions
 
 
@@ -4049,6 +4047,16 @@ class FormTree(BaseModel):
                 target.error = union_errors[0]
                 return ValidationResult.fail(union_errors)
 
+            alias_sync_actions = _alias_path_sync_actions(
+                walked_groups,
+                target,
+                candidate_target.to_python(),
+            )
+            sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+            if sync_errors:
+                target.error = sync_errors[0]
+                return ValidationResult.fail(sync_errors)
+
             snapshot_result = self._push_current_snapshot()
             if not snapshot_result.ok:
                 return snapshot_result
@@ -4056,6 +4064,7 @@ class FormTree(BaseModel):
             target.omitted = False
             target.emit_null = False
             target.error = None
+            _apply_alias_path_sync_actions(alias_sync_actions)
             for group in walked_groups:
                 if group.omitted:
                     group.omitted = False
@@ -4205,6 +4214,17 @@ class FormTree(BaseModel):
                         target.error = union_errors[0]
                         return ValidationResult.fail(union_errors)
 
+                alias_sync_actions = _alias_path_sync_actions(
+                    walked_groups,
+                    write_target,
+                    candidate_selected.to_python(),
+                )
+                sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+                if sync_errors:
+                    write_target.error = sync_errors[0]
+                    target.error = sync_errors[0]
+                    return ValidationResult.fail(sync_errors)
+
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
                     return snapshot_result
@@ -4212,6 +4232,7 @@ class FormTree(BaseModel):
                 write_target.omitted = False
                 write_target.emit_null = False
                 write_target.error = None
+                _apply_alias_path_sync_actions(alias_sync_actions)
             for group in walked_groups:
                 if group.omitted:
                     group.omitted = False
@@ -4297,6 +4318,17 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
+            alias_sync_actions = _alias_path_sync_actions(
+                walked_groups,
+                write_target,
+                candidate_selected.to_python(),
+            )
+            sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+            if sync_errors:
+                write_target.error = sync_errors[0]
+                target.error = sync_errors[0]
+                return ValidationResult.fail(sync_errors)
+
             snapshot_result = self._push_current_snapshot()
             if not snapshot_result.ok:
                 return snapshot_result
@@ -4304,6 +4336,7 @@ class FormTree(BaseModel):
             write_target.omitted = False
             write_target.emit_null = False
             write_target.error = None
+            _apply_alias_path_sync_actions(alias_sync_actions)
             for group in walked_groups:
                 if group.omitted:
                     group.omitted = False
@@ -4389,6 +4422,17 @@ class FormTree(BaseModel):
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
 
+            alias_sync_actions = _alias_path_sync_actions(
+                walked_groups,
+                write_target,
+                candidate_selected.to_python(),
+            )
+            sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+            if sync_errors:
+                write_target.error = sync_errors[0]
+                target.error = sync_errors[0]
+                return ValidationResult.fail(sync_errors)
+
             snapshot_result = self._push_current_snapshot()
             if not snapshot_result.ok:
                 return snapshot_result
@@ -4396,6 +4440,7 @@ class FormTree(BaseModel):
             write_target.omitted = False
             write_target.emit_null = False
             write_target.error = None
+            _apply_alias_path_sync_actions(alias_sync_actions)
             for group in walked_groups:
                 if group.omitted:
                     group.omitted = False
@@ -4811,6 +4856,15 @@ class FormTree(BaseModel):
         if union_errors:
             seq.error = union_errors[0]
             return ValidationResult.fail(union_errors)
+        alias_sync_actions = _alias_path_sync_actions(
+            walked_groups,
+            seq,
+            candidate_seq.to_python(),
+        )
+        sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+        if sync_errors:
+            seq.error = sync_errors[0]
+            return ValidationResult.fail(sync_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -4819,6 +4873,7 @@ class FormTree(BaseModel):
         seq.omitted = False
         seq.emit_null = False
         seq.error = None
+        _apply_alias_path_sync_actions(alias_sync_actions)
         self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
@@ -4851,6 +4906,15 @@ class FormTree(BaseModel):
         if union_errors:
             seq.error = union_errors[0]
             return ValidationResult.fail(union_errors)
+        alias_sync_actions = _alias_path_sync_actions(
+            walked_groups,
+            seq,
+            candidate_seq.to_python(),
+        )
+        sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+        if sync_errors:
+            seq.error = sync_errors[0]
+            return ValidationResult.fail(sync_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -4860,6 +4924,7 @@ class FormTree(BaseModel):
         seq.omitted = False
         seq.emit_null = False
         seq.error = None
+        _apply_alias_path_sync_actions(alias_sync_actions)
         self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
@@ -4913,6 +4978,15 @@ class FormTree(BaseModel):
         if union_errors:
             seq.error = union_errors[0]
             return ValidationResult.fail(union_errors)
+        alias_sync_actions = _alias_path_sync_actions(
+            walked_groups,
+            seq,
+            candidate_seq.to_python(),
+        )
+        sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+        if sync_errors:
+            seq.error = sync_errors[0]
+            return ValidationResult.fail(sync_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -4922,6 +4996,7 @@ class FormTree(BaseModel):
         seq.omitted = False
         seq.emit_null = False
         seq.error = None
+        _apply_alias_path_sync_actions(alias_sync_actions)
         self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
@@ -4966,6 +5041,15 @@ class FormTree(BaseModel):
         if union_errors:
             seq.error = union_errors[0]
             return ValidationResult.fail(union_errors)
+        alias_sync_actions = _alias_path_sync_actions(
+            walked_groups,
+            seq,
+            candidate_seq.to_python(),
+        )
+        sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+        if sync_errors:
+            seq.error = sync_errors[0]
+            return ValidationResult.fail(sync_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -4975,6 +5059,7 @@ class FormTree(BaseModel):
         seq.omitted = False
         seq.emit_null = False
         seq.error = None
+        _apply_alias_path_sync_actions(alias_sync_actions)
         self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
@@ -5183,6 +5268,15 @@ class FormTree(BaseModel):
         if union_errors:
             mp.error = union_errors[0]
             return ValidationResult.fail(union_errors)
+        alias_sync_actions = _alias_path_sync_actions(
+            walked_groups,
+            mp,
+            candidate_mp.to_python(),
+        )
+        sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+        if sync_errors:
+            mp.error = sync_errors[0]
+            return ValidationResult.fail(sync_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -5192,6 +5286,7 @@ class FormTree(BaseModel):
         mp.omitted = False
         mp.emit_null = False
         mp.error = None
+        _apply_alias_path_sync_actions(alias_sync_actions)
         self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
@@ -5224,6 +5319,15 @@ class FormTree(BaseModel):
         if union_errors:
             mp.error = union_errors[0]
             return ValidationResult.fail(union_errors)
+        alias_sync_actions = _alias_path_sync_actions(
+            walked_groups,
+            mp,
+            candidate_mp.to_python(),
+        )
+        sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+        if sync_errors:
+            mp.error = sync_errors[0]
+            return ValidationResult.fail(sync_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -5231,6 +5335,7 @@ class FormTree(BaseModel):
         mp.omitted = False
         mp.emit_null = False
         mp.error = None
+        _apply_alias_path_sync_actions(alias_sync_actions)
         self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
@@ -5299,6 +5404,15 @@ class FormTree(BaseModel):
         if union_errors:
             mp.error = union_errors[0]
             return ValidationResult.fail(union_errors)
+        alias_sync_actions = _alias_path_sync_actions(
+            walked_groups,
+            mp,
+            candidate_mp.to_python(),
+        )
+        sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+        if sync_errors:
+            mp.error = sync_errors[0]
+            return ValidationResult.fail(sync_errors)
         # Validation passed — push snapshot and mutate.
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
@@ -5307,6 +5421,7 @@ class FormTree(BaseModel):
         mp.omitted = False
         mp.emit_null = False
         mp.error = None
+        _apply_alias_path_sync_actions(alias_sync_actions)
         self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
