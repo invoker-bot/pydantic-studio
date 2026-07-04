@@ -240,6 +240,16 @@ def test_render_yaml_preview_masks_any_secret_mapping_keys_without_error() -> No
     }
 
 
+def test_render_yaml_preview_rejects_any_mapping_keys_that_collapse_to_duplicates() -> None:
+    class M(BaseModel):
+        payload: Any = {1: "integer key", "1": "string key"}
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert out.startswith("<preview error:")
+    assert "duplicate YAML key '1'" in out
+
+
 def test_render_yaml_preview_fallback_coerces_non_native_mapping_keys() -> None:
     class M(BaseModel):
         required_name: str

@@ -85,26 +85,34 @@ def _coerce_to_yaml_safe(obj: Any) -> Any:
 
 
 def _coerce_mapping_to_yaml_safe(value: dict[Any, Any]) -> dict[Any, Any]:
-    reserved_non_secret_keys: set[Any] = set()
+    reserved_non_secret_output_keys: set[str] = set()
+    reserved_non_secret_yaml_keys: set[Any] = set()
     for raw_key in value:
         if hasattr(raw_key, "get_secret_value"):
             continue
-        key = _coerce_mapping_key_to_yaml_safe(raw_key)
-        if key in reserved_non_secret_keys:
-            msg = f"duplicate YAML key {key!r} after preview key normalization"
+        output_key = _coerce_mapping_key_to_output_safe(raw_key)
+        if output_key in reserved_non_secret_output_keys:
+            msg = f"duplicate YAML key {output_key!r} after preview key normalization"
             raise ValueError(msg)
-        reserved_non_secret_keys.add(key)
+        reserved_non_secret_output_keys.add(output_key)
+        reserved_non_secret_yaml_keys.add(_coerce_mapping_key_to_yaml_safe(raw_key))
 
     out: dict[Any, Any] = {}
+    seen_output_keys: set[str] = set()
     masked_secret_index = 0
     for raw_key, raw_value in value.items():
         if hasattr(raw_key, "get_secret_value"):
             while True:
                 key = _masked_secret_mapping_key(masked_secret_index)
                 masked_secret_index += 1
-                if key not in reserved_non_secret_keys and key not in out:
+                if key not in reserved_non_secret_yaml_keys and key not in out:
                     break
         else:
+            output_key = _coerce_mapping_key_to_output_safe(raw_key)
+            if output_key in seen_output_keys:
+                msg = f"duplicate YAML key {output_key!r} after preview key normalization"
+                raise ValueError(msg)
+            seen_output_keys.add(output_key)
             key = _coerce_mapping_key_to_yaml_safe(raw_key)
         if key in out:
             msg = f"duplicate YAML key {key!r} after preview key normalization"
@@ -123,6 +131,12 @@ def _coerce_mapping_key_to_yaml_safe(key: Any) -> Any:
     ):
         return safe_key
     return str(safe_key)
+
+
+def _coerce_mapping_key_to_output_safe(key: Any) -> str:
+    from pydantic_studio.tree.nodes import _json_safe_any_key
+
+    return _json_safe_any_key(key)
 
 
 def _masked_secret_mapping_key(index: int) -> str:
