@@ -132,9 +132,13 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
         msg = "tree.schema_class is None; cannot derive description comments"
         raise ValueError(msg)
 
-    # Resolve the source CommentedMap (priority: tree.yaml_source > on-disk).
+    # Resolve the source data (priority: tree.yaml_source > on-disk). Regular
+    # models only preserve comments from mappings; RootModel can still inspect
+    # list/scalar sources for dropped nested model fields before overwriting.
+    root_source: Any | None = None
     source: CommentedMap | None = None
     if tree.yaml_source is not None:
+        root_source = tree.yaml_source
         source = (
             tree.yaml_source
             if isinstance(tree.yaml_source, CommentedMap)
@@ -144,6 +148,7 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
         yaml_loader = _yaml()
         with path.open("r", encoding="utf-8") as f:
             loaded = yaml_loader.load(f)
+        root_source = loaded
         if isinstance(loaded, CommentedMap):
             source = loaded
 
@@ -151,6 +156,21 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
     # values, with root-variant output metadata injected when configured.
     data = tree.to_output_python(by_alias=True)
     yaml = _yaml()
+
+    if is_root_model_schema(schema):
+        root_field_info = _root_model_field_info(schema)
+        if root_field_info is not None:
+            _warn_unknown_yaml_fields(
+                [
+                    _normalize_root_unknown_path(path)
+                    for path in _dropped_source_key_paths_for_field_value(
+                        root_source,
+                        data,
+                        root_field_info,
+                        "",
+                    )
+                ]
+            )
 
     if is_root_model_schema(schema) and not isinstance(data, Mapping):
         fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-", dir=str(path.parent))
@@ -164,7 +184,8 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
         return
 
     data = require_mapping_output(data, kind="YAML mapping")
-    _warn_unknown_yaml_fields(_dropped_source_key_paths(source, data, schema))
+    if not is_root_model_schema(schema):
+        _warn_unknown_yaml_fields(_dropped_source_key_paths(source, data, schema))
     cm = _build_commented_map(data, schema, source)
 
     fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-", dir=str(path.parent))

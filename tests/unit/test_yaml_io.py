@@ -486,6 +486,30 @@ class TestSaveYamlNewFile:
         assert YAML(typ="safe").load(out.read_text(encoding="utf-8")) == ["alpha"]
         assert load_yaml(out, Tags).to_instance() == Tags(["alpha"])
 
+    def test_save_top_level_root_model_sequence_unknown_item_field_warns(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from pydantic_studio import save_yaml
+
+        class Item(BaseModel):
+            known: str = "ok"
+
+        class Items(RootModel[list[Item]]):
+            root: list[Item] = Field(default_factory=lambda: [Item(known="yes")])
+
+        out = tmp_path / "items.yaml"
+        out.write_text("- known: old\n  stale: ignored\n", encoding="utf-8")
+
+        save_yaml(build_form_tree(Items), out)
+        captured = capsys.readouterr()
+
+        content = out.read_text(encoding="utf-8")
+        assert "stale" not in content
+        assert "known: yes" in content
+        assert "dropping unknown YAML field(s) 0.stale" in captured.err
+
     def test_save_round_trips_binary_secret_bytes_as_hex(self, tmp_path: Path) -> None:
         from pydantic import SecretBytes
         from ruamel.yaml import YAML
