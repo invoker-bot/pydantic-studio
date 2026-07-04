@@ -482,6 +482,30 @@ class TestSaveToml:
         assert "note" not in content
         assert load_toml(out, UnionListHost).to_instance().payload == [Item()]
 
+    def test_save_rejects_union_container_null_using_actual_selected_variant(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class GenericItem(BaseModel):
+            name: str | None = None
+
+        class SpecificItem(BaseModel):
+            name: str | None = "default"
+            extra: int = 0
+
+        class UnionListHost(BaseModel):
+            payload: list[GenericItem] | list[SpecificItem] = Field(
+                default_factory=lambda: [SpecificItem(name=None, extra=3)],
+            )
+
+        out = tmp_path / "union-specific-list-null.toml"
+
+        with pytest.raises(ValueError, match=r"cannot represent explicit null at payload\.0\.name"):
+            save_toml(build_form_tree(UnionListHost), out)
+
+        assert not out.exists()
+
     def test_save_omits_none_values_inside_union_model_mapping_variant(
         self, tmp_path: Path
     ) -> None:

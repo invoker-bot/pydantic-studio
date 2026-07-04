@@ -332,17 +332,51 @@ def _union_variant_field_info_for_value(
     field_info: FieldInfo,
 ) -> FieldInfo | None:
     annotation = _unwrap_schema_annotation(field_info.annotation)
-    if not _is_true_union(annotation):
+    variants = _true_union_variants(annotation)
+    if not variants:
         return None
 
-    for variant in _true_union_variants(annotation):
+    try:
+        selected_value = validate_existing(field_info, value)
+    except Exception:
+        return None
+
+    first_valid_variant: FieldInfo | None = None
+    for variant in variants:
         variant_field_info = field_info_from_annotation(variant)
         try:
-            validate_existing(variant_field_info, value)
+            variant_value = validate_existing(variant_field_info, value)
         except Exception:
             continue
-        return variant_field_info
-    return None
+        if first_valid_variant is None:
+            first_valid_variant = variant_field_info
+        if _same_validated_union_value(variant_value, selected_value):
+            return variant_field_info
+    return first_valid_variant
+
+
+def _same_validated_union_value(left: Any, right: Any) -> bool:
+    from pydantic import BaseModel
+
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, BaseModel):
+        return left == right
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(
+            _same_validated_union_value(left_item, right_item)
+            for left_item, right_item in zip(left, right, strict=True)
+        )
+    if isinstance(left, dict):
+        if len(left) != len(right):
+            return False
+        for key, item in left.items():
+            if key not in right:
+                return False
+            if not _same_validated_union_value(item, right[key]):
+                return False
+        return True
+    return left == right
 
 
 def _union_model_schema_class_for_value(
