@@ -331,3 +331,47 @@ class TestSaveJson:
             b"\xde\xad": "binary secret bytes",
             b"dead": "ascii secret bytes",
         }
+
+    def test_save_any_secret_mapping_keys_uses_unique_masked_placeholders(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from pydantic_studio.io.json_ import save_json
+
+        class SecretAnyConfig(BaseModel):
+            payload: Any = {
+                SecretStr("alpha"): "alpha value",
+                SecretStr("beta"): "beta value",
+            }
+
+        out = tmp_path / "any-secret-keys.json"
+        save_json(build_form_tree(SecretAnyConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {
+            "payload": {
+                "**********": "alpha value",
+                "**********#2": "beta value",
+            }
+        }
+
+    def test_save_any_secret_bytes_mapping_keys_uses_unique_masked_placeholders(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from pydantic_studio.io.json_ import save_json
+
+        class SecretAnyConfig(BaseModel):
+            payload: Any = {
+                SecretBytes(b"alpha"): "alpha value",
+                SecretBytes(b"beta"): "beta value",
+            }
+
+        out = tmp_path / "any-secret-byte-keys.json"
+        save_json(build_form_tree(SecretAnyConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {
+            "payload": {
+                "**********": "alpha value",
+                "**********#2": "beta value",
+            }
+        }

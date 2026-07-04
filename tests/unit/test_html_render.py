@@ -13,6 +13,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import IntEnum, StrEnum
 from pathlib import PurePosixPath
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field, SecretBytes, SecretStr
@@ -185,5 +186,26 @@ def test_render_yaml_preview_masks_secret_bytes_mapping_keys_without_error() -> 
         "values": {
             "**********": "binary value",
             "**********#2": "ascii value",
+        }
+    }
+
+
+def test_render_yaml_preview_masks_any_secret_mapping_keys_without_error() -> None:
+    class M(BaseModel):
+        payload: Any = {
+            SecretStr("alpha-key"): "alpha value",
+            SecretStr("beta-key"): "beta value",
+        }
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert not out.startswith("<preview error")
+    assert "alpha-key" not in out
+    assert "beta-key" not in out
+    data = YAML(typ="safe").load(out)
+    assert data == {
+        "payload": {
+            "**********": "alpha value",
+            "**********#2": "beta value",
         }
     }

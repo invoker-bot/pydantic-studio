@@ -179,9 +179,27 @@ def _is_duplicate_json_key_error(exc: BaseException) -> bool:
 
 
 def _json_safe_any_mapping(value: Mapping[Any, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, item in value.items():
+    reserved_non_secret_keys: set[str] = set()
+    for key in value:
+        if hasattr(key, "get_secret_value"):
+            continue
         safe_key = _json_safe_any_key(key)
+        if safe_key in reserved_non_secret_keys:
+            msg = f"duplicate JSON key {safe_key!r} after Any value normalization"
+            raise ValueError(msg)
+        reserved_non_secret_keys.add(safe_key)
+
+    out: dict[str, Any] = {}
+    masked_secret_index = 0
+    for key, item in value.items():
+        if hasattr(key, "get_secret_value"):
+            while True:
+                safe_key = _masked_secret_mapping_key(masked_secret_index)
+                masked_secret_index += 1
+                if safe_key not in reserved_non_secret_keys and safe_key not in out:
+                    break
+        else:
+            safe_key = _json_safe_any_key(key)
         if safe_key in out:
             msg = f"duplicate JSON key {safe_key!r} after Any value normalization"
             raise ValueError(msg)
