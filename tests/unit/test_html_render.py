@@ -16,7 +16,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr
 from ruamel.yaml import YAML
 
 from pydantic_studio import build_form_tree
@@ -146,6 +146,22 @@ def test_render_yaml_preview_uses_saved_alias_keys() -> None:
 
     assert "api-key: secret" in out
     assert "api_key" not in out
+
+
+def test_render_yaml_preview_dumps_top_level_root_model_sequence() -> None:
+    class Tags(RootModel[list[str]]):
+        root: list[str] = Field(default_factory=lambda: ["alpha"])
+
+    class EmptyTags(RootModel[list[str]]):
+        root: list[str] = Field(default_factory=list)
+
+    out = render_yaml_preview(build_form_tree(Tags))
+    empty_out = render_yaml_preview(build_form_tree(EmptyTags))
+
+    assert not out.startswith("<preview error")
+    assert YAML(typ="safe").load(out) == ["alpha"]
+    assert empty_out != "<empty>"
+    assert YAML(typ="safe").load(empty_out) == []
 
 
 def test_render_yaml_preview_masks_secret_mapping_keys_without_error() -> None:

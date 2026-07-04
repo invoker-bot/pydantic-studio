@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import io
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from pydantic_studio.tree.nodes import FormTree
@@ -31,13 +32,17 @@ def render_yaml_preview(tree: FormTree) -> str:
         data = tree.to_output_python(by_alias=True, mask_plain_secrets=True)
     except Exception:
         data = tree.to_python()
-    if not data:
+    is_root_model = bool(getattr(schema, "__pydantic_root_model__", False))
+    if data is None or (not is_root_model and not data):
         return "<empty>"
     try:
         safe = _coerce_to_yaml_safe(data)
-        cm = _build_commented_map(safe, schema, source=None)
         buf = io.StringIO()
-        _yaml().dump(cm, buf)
+        if is_root_model and not isinstance(safe, Mapping):
+            _yaml().dump(safe, buf)
+        else:
+            cm = _build_commented_map(cast("dict[str, Any]", safe), schema, source=None)
+            _yaml().dump(cm, buf)
         return buf.getvalue()
     except Exception as e:
         return f"<preview error: {e}>"
