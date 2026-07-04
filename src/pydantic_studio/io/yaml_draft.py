@@ -160,10 +160,7 @@ def _schema_model_serialized_draft_value(
     allow_non_mapping: bool,
 ) -> Any:
     try:
-        data = group.to_python()
-        if not isinstance(data, Mapping):
-            return _NO_SCHEMA_SERIALIZER
-        instance = group.schema_class.model_construct(**data)
+        instance = _construct_partial_model_instance(group)
         python_dump = instance.model_dump(
             mode="python",
             by_alias=True,
@@ -210,10 +207,7 @@ def _schema_field_serialized_draft_value(
     output_key: str,
 ) -> Any:
     try:
-        data = group.to_python()
-        if not isinstance(data, Mapping):
-            return _NO_SCHEMA_SERIALIZER
-        instance = group.schema_class.model_construct(**data)
+        instance = _construct_partial_model_instance(group)
         python_dump = instance.model_dump(
             mode="python",
             by_alias=True,
@@ -235,6 +229,53 @@ def _schema_field_serialized_draft_value(
     if python_value is not _NO_SCHEMA_SERIALIZER:
         _reject_duplicate_pydantic_json_keys(python_value)
     return _dumped_field_value(json_dump, output_key, field_name)
+
+
+def _construct_partial_model_instance(group: GroupNode) -> Any:
+    if getattr(group.schema_class, "__pydantic_root_model__", False):
+        root = group.find("root")
+        root_value = None if root is None else _construct_partial_model_value(root)
+        return group.schema_class.model_construct(root=root_value)
+
+    data: dict[str, Any] = {}
+    for child in group.fields:
+        value = child.to_python()
+        if value is None:
+            if child.emit_null:
+                data[child.name] = None
+            continue
+        data[child.name] = _construct_partial_model_value(child)
+    return group.schema_class.model_construct(**data)
+
+
+def _construct_partial_model_value(node: Any) -> Any:
+    value = node.to_python()
+    if value is None:
+        return None
+
+    if isinstance(node, GroupNode):
+        return _construct_partial_model_instance(node)
+
+    if isinstance(node, UnionNode) and node.selected is not None:
+        return _construct_partial_model_value(node.selected)
+
+    if isinstance(node, SequenceNode):
+        values = [_construct_partial_model_value(item_node) for item_node in node.items]
+        if node.origin == "list":
+            return values
+        if node.origin == "set":
+            return set(values)
+        if node.origin == "tuple_fixed" and all(item is None for item in values):
+            return None
+        return tuple(values)
+
+    if isinstance(node, MappingNode):
+        return {
+            key_node.to_python(): _construct_partial_model_value(value_node)
+            for key_node, value_node in node.entries
+        }
+
+    return value
 
 
 def _dumped_field_value(

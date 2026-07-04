@@ -439,6 +439,49 @@ def test_save_draft_yaml_preserves_nested_model_serializer_scalar_without_requir
     assert reloaded.root.find("leverage").value == 5
 
 
+def test_save_draft_yaml_preserves_root_model_serializer_without_required_inner_fields(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    def encode(plain: str) -> str:
+        return f"ENC[{plain}]"
+
+    def decode(token: str) -> str:
+        if token.startswith("ENC[") and token.endswith("]"):
+            return token[4:-1]
+        raise ValueError(f"not a token: {token!r}")
+
+    class SecretValue(BaseModel):
+        required_field: str
+        api_key: str = "real"
+
+    class SecretRoot(RootModel[SecretValue]):
+        @model_serializer
+        def serialize_model(self) -> dict[str, object]:
+            return {"api_key_token": encode(self.root.api_key)}
+
+        @model_validator(mode="before")
+        @classmethod
+        def deserialize_model(cls, data: Any) -> Any:
+            if isinstance(data, dict) and "api_key_token" in data:
+                return {"api_key": decode(data["api_key_token"])}
+            return data
+
+    out = tmp_path / "draft.yaml"
+    tree = build_form_tree(SecretRoot)
+
+    save_draft_yaml(tree, out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert data == {"api_key_token": "ENC[real]"}
+    reloaded = load_yaml(out, SecretRoot)
+    root = reloaded.root.find("root")
+    assert root is not None
+    assert root.find("api_key").value == "real"
+
+
 def test_save_draft_yaml_preserves_annotated_secret_mapping_key_serializer(
     tmp_path: Path,
 ) -> None:
