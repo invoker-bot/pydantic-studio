@@ -394,6 +394,16 @@ class TestFill:
             assert "duplicate output key 'dup'" in result.output
             assert not out.exists()
 
+    def test_fill_stdout_rejects_duplicate_field_output_aliases_cleanly(self) -> None:
+        result = runner.invoke(
+            app,
+            ["fill", "tests.unit.test_cli:FillFieldAliasCollisionSchema"],
+        )
+
+        assert result.exit_code == 1
+        assert "fill failed" in result.output.lower()
+        assert "duplicate output key 'dup'" in result.output
+
     def test_fill_omits_excluded_fields(self, tmp_path) -> None:
         loaders = {
             ".yaml": lambda text: yaml.load(text),

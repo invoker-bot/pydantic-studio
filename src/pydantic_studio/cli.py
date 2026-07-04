@@ -439,7 +439,11 @@ def fill(
         _write_fill_output_for_cli(tree, out)
         typer.echo(f"Wrote {out}")
         return
-    typer.echo(_fill_yaml_payload(tree), nl=False)
+    try:
+        typer.echo(_fill_yaml_payload(tree), nl=False)
+    except (OSError, ValueError) as e:
+        typer.secho(f"fill failed: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from e
 
 
 @app.command()
