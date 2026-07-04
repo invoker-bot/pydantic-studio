@@ -531,6 +531,36 @@ class TestSaveYamlNewFile:
         assert reloaded.api_key.get_secret_value() == "change-me"
         assert reloaded.token.get_secret_value() == b"token"
 
+    def test_save_round_trips_top_level_secret_root_model_values(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from ruamel.yaml import YAML
+
+        from pydantic_studio import save_yaml
+
+        class SecretText(RootModel[SecretStr]):
+            root: SecretStr = SecretStr("change-me")
+
+        class SecretBlob(RootModel[SecretBytes]):
+            root: SecretBytes = SecretBytes(b"\xde\xad\xbe\xef")
+
+        text_out = tmp_path / "secret-text.yaml"
+        blob_out = tmp_path / "secret-blob.yaml"
+
+        save_yaml(build_form_tree(SecretText), text_out)
+        save_yaml(build_form_tree(SecretBlob), blob_out)
+
+        yaml = YAML(typ="safe")
+        assert yaml.load(text_out.read_text(encoding="utf-8")) == "change-me"
+        assert yaml.load(blob_out.read_text(encoding="utf-8")) == "deadbeef"
+        assert load_yaml(text_out, SecretText).to_instance().root.get_secret_value() == (
+            "change-me"
+        )
+        assert load_yaml(blob_out, SecretBlob).to_instance().root.get_secret_value() == (
+            b"\xde\xad\xbe\xef"
+        )
+
     def test_save_round_trips_plain_secret_mapping_keys(self, tmp_path: Path) -> None:
         from ruamel.yaml import YAML
 

@@ -375,6 +375,33 @@ class TestSaveJson:
             b"\xde\xad\xbe\xef"
         )
 
+    def test_save_round_trips_top_level_secret_root_model_values(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class SecretText(RootModel[SecretStr]):
+            root: SecretStr = SecretStr("change-me")
+
+        class SecretBlob(RootModel[SecretBytes]):
+            root: SecretBytes = SecretBytes(b"\xde\xad\xbe\xef")
+
+        text_out = tmp_path / "secret-text.json"
+        blob_out = tmp_path / "secret-blob.json"
+
+        save_json(build_form_tree(SecretText), text_out)
+        save_json(build_form_tree(SecretBlob), blob_out)
+
+        assert json.loads(text_out.read_text(encoding="utf-8")) == "change-me"
+        assert json.loads(blob_out.read_text(encoding="utf-8")) == "deadbeef"
+        assert load_json(text_out, SecretText).to_instance().root.get_secret_value() == (
+            "change-me"
+        )
+        assert load_json(blob_out, SecretBlob).to_instance().root.get_secret_value() == (
+            b"\xde\xad\xbe\xef"
+        )
+
     def test_save_round_trips_plain_secret_mapping_keys(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import load_json, save_json
 

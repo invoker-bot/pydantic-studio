@@ -2520,6 +2520,24 @@ def _reset_group_to_schema_defaults(group: GroupNode) -> None:
     group.error = None
 
 
+def _root_model_overlay_child(node: Any) -> Any | None:
+    if not isinstance(node, GroupNode):
+        return None
+    if not getattr(node.schema_class, "__pydantic_root_model__", False):
+        return None
+    if _schema_has_model_serializer(node.schema_class):
+        return None
+    root = node.find("root")
+    field_info = node.schema_class.model_fields.get("root")
+    if root is None or field_info is None:
+        return None
+    if _field_excluded_for_value(field_info, root.to_python()):
+        return None
+    if _schema_field_has_serializer(node.schema_class, "root"):
+        return None
+    return root
+
+
 def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
     if isinstance(node, AnyValueNode):
         if node.serializer_field_info is not None:
@@ -2980,6 +2998,14 @@ def _overlay_plain_secret_output_values(
         if node.validation_field_info is not None or node.serializer_field_info is not None:
             return data
         return _plain_secret_output_value(node, mask=mask)
+    root_child = _root_model_overlay_child(node)
+    if root_child is not None:
+        return _overlay_plain_secret_output_values(
+            data,
+            root_child,
+            by_alias=by_alias,
+            mask=mask,
+        )
     if isinstance(node, GroupNode) and isinstance(data, dict):
         if _schema_has_model_serializer(node.schema_class):
             return data
