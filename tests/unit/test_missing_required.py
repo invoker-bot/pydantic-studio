@@ -31,6 +31,11 @@ class _Nested(BaseModel):
     items: list[_Inner] = Field(default_factory=list)
 
 
+class _RequiredContainers(BaseModel):
+    items: list[str]
+    labels: dict[str, int]
+
+
 class _WithUnion(BaseModel):
     mode: Literal["a", "b"] = "a"
     payload: _Inner | int
@@ -64,6 +69,16 @@ def test_sequence_items_are_walked() -> None:
     tree.add_item("items")
     missing = tree.missing_required_paths()
     assert missing == ["items.0.network", "items.0.address"]
+
+
+def test_required_sequence_loaded_from_null_is_missing_at_container_path() -> None:
+    tree = build_form_tree(_RequiredContainers, existing={"items": None, "labels": {}})
+    assert tree.missing_required_paths() == ["items"]
+
+
+def test_required_mapping_loaded_from_null_is_missing_at_container_path() -> None:
+    tree = build_form_tree(_RequiredContainers, existing={"items": [], "labels": None})
+    assert tree.missing_required_paths() == ["labels"]
 
 
 def test_untouched_optional_model_is_not_missing() -> None:

@@ -1707,13 +1707,19 @@ def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
             _collect_missing_required(child, join(child.name), out)
         return
     if kind == "sequence":
-        if not node.required and node.to_python() is None:
+        value = node.to_python()
+        if value is None:
+            if node.required:
+                out.append(base)
             return
         for idx, item in enumerate(node.items):
             _collect_missing_required(item, join(idx), out)
         return
     if kind == "mapping":
-        if not node.required and node.to_python() is None:
+        value = node.to_python()
+        if value is None:
+            if node.required:
+                out.append(base)
             return
         for idx, (_key, value) in enumerate(node.entries):
             _collect_missing_required(value, join(idx), out)
