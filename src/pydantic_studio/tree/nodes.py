@@ -3467,21 +3467,22 @@ def _build_seeded_node(
     field_info: Any,
     seed: Any = _UNSET_VALUE,
 ) -> tuple[Any | None, list[str]]:
-    from pydantic import ValidationError
-
     try:
         node = builder.build(type_, field_info, None)
-    except ValidationError as exc:
+    except Exception as exc:
         return None, _validation_error_messages(exc)
     _attach_runtime_annotations_to_node(node, type_, field_info)
     if seed is _UNSET_VALUE:
         return node, []
-    errors = _validate_seed_against_node(node, seed, none_is_absent=False)
+    try:
+        errors = _validate_seed_against_node(node, seed, none_is_absent=False)
+    except Exception as exc:
+        return None, _validation_error_messages(exc)
     if errors:
         return None, errors
     try:
         seeded = builder.build(type_, field_info, seed)
-    except ValidationError as exc:
+    except Exception as exc:
         return None, _validation_error_messages(exc)
     _attach_runtime_annotations_to_node(seeded, type_, field_info)
     return seeded, []

@@ -102,6 +102,21 @@ class CrossFieldSubmitOnlySchema(BaseModel):
         return self
 
 
+class NestedTypeErrorProfile(BaseModel):
+    host: str = "localhost"
+
+    @field_validator("host")
+    @classmethod
+    def reject_bad_host(cls, value: str) -> str:
+        if value == "bad":
+            raise TypeError("bad nested host")
+        return value
+
+
+class NestedTypeErrorProfileSchema(BaseModel):
+    profile: NestedTypeErrorProfile = Field(default_factory=NestedTypeErrorProfile)
+
+
 def _reject_null_value(value: Any) -> Any:
     if value is None:
         raise ValueError("null blocked")
@@ -464,6 +479,23 @@ def test_set_value_rejects_model_field_validator_errors_without_mutating() -> No
     assert result.errors == ("validator exploded on set",)
     assert node.value is None
     assert node.error == "validator exploded on set"
+    assert tree.snapshots == initial_snapshots
+    assert tree.cursor == initial_cursor
+
+
+def test_set_value_rejects_nested_model_type_errors_without_mutating() -> None:
+    tree = build_form_tree(NestedTypeErrorProfileSchema)
+    profile = tree.root.find("profile")
+    assert profile is not None
+    initial_snapshots = list(tree.snapshots)
+    initial_cursor = tree.cursor
+
+    result = tree.set_value("profile", {"host": "bad"})
+
+    assert result.ok is False
+    assert result.errors == ("bad nested host",)
+    assert profile.to_python() == {"host": "localhost"}
+    assert profile.error == "bad nested host"
     assert tree.snapshots == initial_snapshots
     assert tree.cursor == initial_cursor
 

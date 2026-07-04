@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
 from pydantic_studio.io.yaml import save_yaml
 from pydantic_studio.variants import (
@@ -17,6 +17,25 @@ class EmailSettings(BaseModel):
 
 class SlackSettings(BaseModel):
     channel: str = "#ops"
+
+
+class TypeErrorSlackSettings(BaseModel):
+    channel: str
+
+    @field_validator("channel")
+    @classmethod
+    def reject_bad_channel(cls, value: str) -> str:
+        if value == "bad":
+            raise TypeError("bad root variant channel")
+        return value
+
+
+def _raise_type_error_default() -> str:
+    raise TypeError("root variant default exploded")
+
+
+class TypeErrorDefaultSlackSettings(BaseModel):
+    channel: str = Field(default_factory=_raise_type_error_default)
 
 
 class PortSettings(BaseModel):
@@ -184,6 +203,58 @@ def test_select_root_variant_accepts_local_model_classes() -> None:
     assert tree.variant.selected_id == "slack"
     assert tree.root.find("channel").value == "#ops"
     assert tree.root.find("address") is None
+
+
+def test_select_root_variant_rejects_type_errors_without_mutating() -> None:
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=EmailSettings),
+                VariantSpec(id="slack", model=TypeErrorSlackSettings),
+            ]
+        ),
+        selected_id="email",
+    )
+    root_before = tree.root
+    snapshots_before = list(tree.snapshots)
+    cursor_before = tree.cursor
+
+    result = tree.select_root_variant("slack", {"channel": "bad"})
+
+    assert result.ok is False
+    assert result.errors == ("bad root variant channel",)
+    assert tree.schema_class is EmailSettings
+    assert tree.root is root_before
+    assert tree.variant is not None
+    assert tree.variant.selected_id == "email"
+    assert tree.snapshots == snapshots_before
+    assert tree.cursor == cursor_before
+
+
+def test_select_root_variant_rejects_default_factory_type_errors_without_mutating() -> None:
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=EmailSettings),
+                VariantSpec(id="slack", model=TypeErrorDefaultSlackSettings),
+            ]
+        ),
+        selected_id="email",
+    )
+    root_before = tree.root
+    snapshots_before = list(tree.snapshots)
+    cursor_before = tree.cursor
+
+    result = tree.select_root_variant("slack")
+
+    assert result.ok is False
+    assert result.errors == ("root variant default exploded",)
+    assert tree.schema_class is EmailSettings
+    assert tree.root is root_before
+    assert tree.variant is not None
+    assert tree.variant.selected_id == "email"
+    assert tree.snapshots == snapshots_before
+    assert tree.cursor == cursor_before
 
 
 def test_select_root_variant_current_id_is_noop_without_seed() -> None:
