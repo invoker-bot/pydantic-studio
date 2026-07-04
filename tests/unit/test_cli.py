@@ -33,6 +33,10 @@ class MappingDefaultWithCollidingJsonKeys(BaseModel):
     payload: dict[Any, str] = {1: "integer key", "1": "string key"}
 
 
+class MappingDefaultWithIntKey(BaseModel):
+    payload: dict[int, str] = {1: "one"}
+
+
 class FillAliasInner(BaseModel):
     api_key: str = Field(default="secret", alias="api-key")
 
@@ -504,6 +508,37 @@ class TestFillFormats:
         assert result.exit_code == 1
         assert "could not write" in result.output.lower()
         assert "duplicate JSON key" in result.output
+        assert not out.exists()
+
+    def test_fill_toml_writes_mapping_defaults_with_int_keys(self, tmp_path) -> None:
+        out = tmp_path / "out.toml"
+        result = runner.invoke(
+            app,
+            ["fill", "tests.unit.test_cli:MappingDefaultWithIntKey", "--out", str(out)],
+        )
+
+        assert result.exit_code == 0
+        assert tomllib.loads(out.read_text(encoding="utf-8")) == {
+            "payload": {"1": "one"}
+        }
+
+    def test_fill_toml_rejects_mapping_defaults_with_colliding_keys(
+        self, tmp_path
+    ) -> None:
+        out = tmp_path / "out.toml"
+        result = runner.invoke(
+            app,
+            [
+                "fill",
+                "tests.unit.test_cli:MappingDefaultWithCollidingJsonKeys",
+                "--out",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 1
+        assert "could not write" in result.output.lower()
+        assert "duplicate TOML key" in result.output
         assert not out.exists()
 
     def test_fill_yaml_writes_required_any_placeholders(self, tmp_path) -> None:

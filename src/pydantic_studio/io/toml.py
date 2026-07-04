@@ -102,11 +102,16 @@ def _build_document(data: dict[str, Any], schema: type[BaseModel]) -> Any:
 
 def _omit_toml_none_mapping_values(value: Any) -> Any:
     if isinstance(value, dict):
-        return {
-            key: _omit_toml_none_mapping_values(item)
-            for key, item in value.items()
-            if item is not None
-        }
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            if item is None:
+                continue
+            toml_key = _toml_mapping_key(key)
+            if toml_key in out:
+                msg = f"duplicate TOML key {toml_key!r} after mapping key normalization"
+                raise ValueError(msg)
+            out[toml_key] = _omit_toml_none_mapping_values(item)
+        return out
     if isinstance(value, (list, tuple)):
         return [
             _omit_toml_none_mapping_values(item)
@@ -114,6 +119,12 @@ def _omit_toml_none_mapping_values(value: Any) -> Any:
             if item is not None
         ]
     return value
+
+
+def _toml_mapping_key(key: Any) -> str:
+    if isinstance(key, str):
+        return key
+    return str(key)
 
 
 def _output_key_for_field(field_name: str, field_info: FieldInfo) -> str:
