@@ -2984,6 +2984,33 @@ class FormTree(BaseModel):
         model = _resolve_type_name(option.model_type_name)
         builder = default_registry().find(model)
         root_seed = {} if seed is _UNSET_VALUE else seed
+        if (
+            self.variant.persistence == "inline_discriminator"
+            and self.variant.discriminator
+            and isinstance(root_seed, dict)
+            and self.variant.discriminator in root_seed
+        ):
+            raw_selected = root_seed[self.variant.discriminator]
+            if raw_selected is not None and not isinstance(raw_selected, str):
+                return ValidationResult.fail(
+                    [
+                        f"inline discriminator {self.variant.discriminator!r} "
+                        f"must be a string, got {type(raw_selected).__name__}"
+                    ]
+                )
+            if raw_selected is not None and raw_selected != variant_id:
+                return ValidationResult.fail(
+                    [
+                        f"selected variant {variant_id!r} conflicts with "
+                        f"inline discriminator {self.variant.discriminator!r} "
+                        f"value {raw_selected!r}"
+                    ]
+                )
+            root_seed = {
+                key: value
+                for key, value in root_seed.items()
+                if key != self.variant.discriminator
+            }
         new_root, errors = _build_seeded_node(
             builder, model, FieldInfo(annotation=model), root_seed
         )

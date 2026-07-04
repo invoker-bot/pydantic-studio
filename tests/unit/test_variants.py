@@ -272,6 +272,63 @@ def test_select_root_variant_rejects_extra_forbidden_seed_field_without_mutating
     assert tree.snapshots == []
 
 
+def test_select_root_variant_ignores_inline_discriminator_seed_field() -> None:
+    registry = VariantRegistry(
+        [
+            VariantSpec(id="email", model=EmailSettings, label="Email"),
+            VariantSpec(id="port", model=ForbidExtraPortSettings, label="Port"),
+        ]
+    )
+    tree = build_variant_form_tree(
+        registry,
+        selected_id="email",
+        discriminator="class_name",
+        persistence="inline_discriminator",
+    )
+
+    result = tree.select_root_variant(
+        "port",
+        seed={"class_name": "port", "port": 8443},
+    )
+
+    assert result.ok is True
+    assert tree.schema_class is ForbidExtraPortSettings
+    assert tree.variant is not None
+    assert tree.variant.selected_id == "port"
+    assert tree.to_output_python() == {"class_name": "port", "port": 8443}
+
+
+def test_select_root_variant_rejects_conflicting_inline_discriminator_seed() -> None:
+    registry = VariantRegistry(
+        [
+            VariantSpec(id="email", model=EmailSettings, label="Email"),
+            VariantSpec(id="port", model=PortSettings, label="Port"),
+        ]
+    )
+    tree = build_variant_form_tree(
+        registry,
+        selected_id="email",
+        discriminator="class_name",
+        persistence="inline_discriminator",
+    )
+
+    result = tree.select_root_variant(
+        "port",
+        seed={"class_name": "email", "port": 8443},
+    )
+
+    assert result.ok is False
+    assert result.errors == (
+        "selected variant 'port' conflicts with inline discriminator "
+        "'class_name' value 'email'",
+    )
+    assert tree.schema_class is EmailSettings
+    assert tree.variant is not None
+    assert tree.variant.selected_id == "email"
+    assert tree.root.find("address") is not None
+    assert tree.root.find("port") is None
+
+
 def test_save_yaml_includes_inline_discriminator(tmp_path) -> None:
     tree = build_variant_form_tree(
         _registry(),
