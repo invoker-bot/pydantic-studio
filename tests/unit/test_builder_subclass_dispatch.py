@@ -30,13 +30,13 @@ The subclasses live at module scope (not inside test functions) because
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from ipaddress import IPv4Address, IPv4Network, IPv6Address
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, SecretStr
+from pydantic import AnyUrl, BaseModel, ConfigDict, SecretBytes, SecretStr
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import (
@@ -90,6 +90,10 @@ class TokenSecret(SecretStr):
     """Subclass of SecretStr — domain credential type."""
 
 
+class BinarySecret(SecretBytes):
+    """Subclass of SecretBytes — domain binary credential type."""
+
+
 class MyUUID(UUID):
     """Subclass of UUID — domain identifier."""
 
@@ -114,6 +118,52 @@ class CalendarDate(date):
     """Subclass of date — narrow to calendar-only semantics."""
 
 
+class WallClock(time):
+    """Subclass of time — wall-clock-only semantics."""
+
+
+class RetryDelay(timedelta):
+    """Subclass of timedelta — retry delay duration."""
+
+
+class SubclassRoundTripModel(BaseModel):
+    model_config = ARB
+
+    slug: Slug
+    uid: UserId
+    score: Score
+    price: MoneyAmount
+    blob: MyBytes
+    rid: MyUUID
+    host: HostAddress
+    net: HostNetwork
+    when: EventTimestamp
+    on: CalendarDate
+    at: WallClock
+    delay: RetryDelay
+
+
+class SecretSubclassRoundTripModel(BaseModel):
+    token: TokenSecret
+    key: BinarySecret
+
+
+SUBCLASS_EXISTING = {
+    "slug": Slug("hello-world"),
+    "uid": UserId(42),
+    "score": Score(0.95),
+    "price": MoneyAmount("19.99"),
+    "blob": MyBytes(b"abc"),
+    "rid": MyUUID("12345678-1234-5678-1234-567812345678"),
+    "host": HostAddress("10.0.0.1"),
+    "net": HostNetwork("10.0.0.0/24"),
+    "when": EventTimestamp(2026, 5, 7, 12, 0),
+    "on": CalendarDate(2026, 5, 7),
+    "at": WallClock(12, 30),
+    "delay": RetryDelay(days=1, seconds=2),
+}
+
+
 # ---------- Pydantic-class subclasses (no arbitrary_types config needed) ----------
 
 
@@ -135,6 +185,23 @@ def test_secret_str_subclass_dispatches_to_secret_node():
     token_node = next(c for c in tree.root.fields if c.name == "token")
     assert isinstance(token_node, SecretNode)
     assert token_node.secret_kind == "str"
+
+
+def test_secret_subclasses_materialize_as_declared_types():
+    tree = build_form_tree(
+        SecretSubclassRoundTripModel,
+        existing={
+            "token": TokenSecret("hunter2"),
+            "key": BinarySecret(b"secret-bytes"),
+        },
+    )
+
+    instance = tree.to_instance()
+
+    assert isinstance(instance.token, TokenSecret)
+    assert instance.token.get_secret_value() == "hunter2"
+    assert isinstance(instance.key, BinarySecret)
+    assert instance.key.get_secret_value() == b"secret-bytes"
 
 
 # ---------- stdlib subclasses (require arbitrary_types_allowed) ----------
@@ -234,6 +301,46 @@ def test_path_subclass_dispatches_to_path_node():
     tree = build_form_tree(M, existing={"location": ProjectPath("/etc/x")})
     loc_node = next(c for c in tree.root.fields if c.name == "location")
     assert isinstance(loc_node, PathNode)
+
+
+def test_stdlib_subclasses_materialize_as_declared_types():
+    tree = build_form_tree(SubclassRoundTripModel, existing=SUBCLASS_EXISTING)
+
+    instance = tree.to_instance()
+
+    for field_name, expected_type in (
+        ("slug", Slug),
+        ("uid", UserId),
+        ("score", Score),
+        ("price", MoneyAmount),
+        ("blob", MyBytes),
+        ("rid", MyUUID),
+        ("host", HostAddress),
+        ("net", HostNetwork),
+        ("when", EventTimestamp),
+        ("on", CalendarDate),
+        ("at", WallClock),
+        ("delay", RetryDelay),
+    ):
+        assert isinstance(getattr(instance, field_name), expected_type)
+
+
+def test_stdlib_subclass_edits_materialize_as_declared_types_after_undo():
+    tree = build_form_tree(SubclassRoundTripModel, existing=SUBCLASS_EXISTING)
+    assert tree.set_value("uid", 99).ok
+    assert tree.set_value("host", "10.0.0.2").ok
+    assert tree.set_value("when", datetime(2026, 5, 8, 12, 0)).ok
+
+    edited = tree.to_instance()
+    assert isinstance(edited.uid, UserId)
+    assert isinstance(edited.host, HostAddress)
+    assert isinstance(edited.when, EventTimestamp)
+
+    assert tree.undo()
+    restored = tree.to_instance()
+    assert isinstance(restored.uid, UserId)
+    assert isinstance(restored.host, HostAddress)
+    assert isinstance(restored.when, EventTimestamp)
 
 
 # ---------- temporal hierarchy: datetime IS-A date in stdlib ----------

@@ -192,6 +192,27 @@ def _resolve_type_name(name: str) -> Any:
     return obj
 
 
+def _resolve_target_type(target_type_name: str | None, fallback: type[Any]) -> type[Any]:
+    if target_type_name is None:
+        return fallback
+    target = _resolve_type_name(target_type_name)
+    if not isinstance(target, type):
+        msg = f"{target_type_name!r} resolved to non-type {type(target).__name__}"
+        raise ValueError(msg)
+    return target
+
+
+def _coerce_to_target_type(
+    value: Any,
+    target_type_name: str | None,
+    fallback: type[Any],
+) -> Any:
+    if value is None:
+        return None
+    target = _resolve_target_type(target_type_name, fallback)
+    return target(value)
+
+
 def _json_safe_any_value(value: Any) -> Any:
     try:
         return json.loads(
@@ -491,6 +512,7 @@ class StringNode(FormNode):
     kind: Literal["string"] = "string"
     value: str | None = None
     default: str | None = None
+    target_type_name: str = "builtins.str"
 
     min_length: int | None = None
     max_length: int | None = None
@@ -515,8 +537,8 @@ class StringNode(FormNode):
                 errors.append(f"must match pattern {self.pattern}")
         return tuple(errors)
 
-    def to_python(self) -> str | None:
-        return self.value
+    def to_python(self) -> Any:
+        return _coerce_to_target_type(self.value, self.target_type_name, str)
 
 
 class IntNode(FormNode):
@@ -525,6 +547,7 @@ class IntNode(FormNode):
     kind: Literal["int"] = "int"
     value: int | None = None
     default: int | None = None
+    target_type_name: str = "builtins.int"
 
     ge: int | None = None
     le: int | None = None
@@ -551,8 +574,8 @@ class IntNode(FormNode):
             errors.append(f"must be a multiple of {self.multiple_of}")
         return tuple(errors)
 
-    def to_python(self) -> int | None:
-        return self.value
+    def to_python(self) -> Any:
+        return _coerce_to_target_type(self.value, self.target_type_name, int)
 
 
 class FloatNode(FormNode):
@@ -561,6 +584,7 @@ class FloatNode(FormNode):
     kind: Literal["float"] = "float"
     value: float | None = None
     default: float | None = None
+    target_type_name: str = "builtins.float"
 
     ge: float | None = None
     le: float | None = None
@@ -596,8 +620,8 @@ class FloatNode(FormNode):
                 errors.append(f"must be a multiple of {self.multiple_of}")
         return tuple(errors)
 
-    def to_python(self) -> float | None:
-        return self.value
+    def to_python(self) -> Any:
+        return _coerce_to_target_type(self.value, self.target_type_name, float)
 
 
 class BoolNode(FormNode):
@@ -624,6 +648,7 @@ class DecimalNode(FormNode):
     kind: Literal["decimal"] = "decimal"
     value: Decimal | None = None
     default: Decimal | None = None
+    target_type_name: str = "decimal.Decimal"
 
     max_digits: int | None = None
     decimal_places: int | None = None
@@ -679,8 +704,8 @@ class DecimalNode(FormNode):
                 errors.append(f"must have no more than {self.decimal_places} decimal places")
         return tuple(errors)
 
-    def to_python(self) -> Decimal | None:
-        return self.value
+    def to_python(self) -> Any:
+        return _coerce_to_target_type(self.value, self.target_type_name, Decimal)
 
 
 class DatetimeNode(FormNode):
@@ -693,19 +718,30 @@ class DatetimeNode(FormNode):
     kind: Literal["datetime"] = "datetime"
     value: datetime | None = None
     default: datetime | None = None
+    target_type_name: str = "datetime.datetime"
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         if value is None:
             return () if not self.required else ("value is required",)
-        # Reject date/time subclasses explicitly — datetime IS-A date in Python,
-        # but a date field cannot take a datetime and vice versa. We need an
-        # exact-type check.
-        if type(value) is not datetime:
+        if not isinstance(value, datetime):
             return (f"expected datetime, got {type(value).__name__}",)
         return ()
 
-    def to_python(self) -> datetime | None:
-        return self.value
+    def to_python(self) -> Any:
+        if self.value is None:
+            return None
+        target = _resolve_target_type(self.target_type_name, datetime)
+        return target(
+            self.value.year,
+            self.value.month,
+            self.value.day,
+            self.value.hour,
+            self.value.minute,
+            self.value.second,
+            self.value.microsecond,
+            tzinfo=self.value.tzinfo,
+            fold=self.value.fold,
+        )
 
 
 class DateNode(FormNode):
@@ -714,16 +750,20 @@ class DateNode(FormNode):
     kind: Literal["date"] = "date"
     value: date | None = None
     default: date | None = None
+    target_type_name: str = "datetime.date"
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         if value is None:
             return () if not self.required else ("value is required",)
-        if type(value) is not date:  # exact-type: rejects datetime subclass
+        if not isinstance(value, date) or isinstance(value, datetime):
             return (f"expected date, got {type(value).__name__}",)
         return ()
 
-    def to_python(self) -> date | None:
-        return self.value
+    def to_python(self) -> Any:
+        if self.value is None:
+            return None
+        target = _resolve_target_type(self.target_type_name, date)
+        return target(self.value.year, self.value.month, self.value.day)
 
 
 class TimeNode(FormNode):
@@ -732,16 +772,27 @@ class TimeNode(FormNode):
     kind: Literal["time"] = "time"
     value: time | None = None
     default: time | None = None
+    target_type_name: str = "datetime.time"
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         if value is None:
             return () if not self.required else ("value is required",)
-        if type(value) is not time:
+        if not isinstance(value, time):
             return (f"expected time, got {type(value).__name__}",)
         return ()
 
-    def to_python(self) -> time | None:
-        return self.value
+    def to_python(self) -> Any:
+        if self.value is None:
+            return None
+        target = _resolve_target_type(self.target_type_name, time)
+        return target(
+            self.value.hour,
+            self.value.minute,
+            self.value.second,
+            self.value.microsecond,
+            tzinfo=self.value.tzinfo,
+            fold=self.value.fold,
+        )
 
 
 class TimedeltaNode(FormNode):
@@ -755,6 +806,7 @@ class TimedeltaNode(FormNode):
     kind: Literal["timedelta"] = "timedelta"
     value: timedelta | None = None
     default: timedelta | None = None
+    target_type_name: str = "datetime.timedelta"
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         if value is None:
@@ -763,8 +815,15 @@ class TimedeltaNode(FormNode):
             return (f"expected timedelta, got {type(value).__name__}",)
         return ()
 
-    def to_python(self) -> timedelta | None:
-        return self.value
+    def to_python(self) -> Any:
+        if self.value is None:
+            return None
+        target = _resolve_target_type(self.target_type_name, timedelta)
+        return target(
+            days=self.value.days,
+            seconds=self.value.seconds,
+            microseconds=self.value.microseconds,
+        )
 
 
 class IpAddressNode(FormNode):
@@ -784,6 +843,7 @@ class IpAddressNode(FormNode):
     value: str | None = None
     default: str | None = None
     version: Literal[4, 6]
+    target_type_name: str | None = None
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         from ipaddress import (
@@ -825,8 +885,9 @@ class IpAddressNode(FormNode):
 
         if self.value is None:
             return None
-        cls = IPv4Address if self.version == 4 else IPv6Address
-        return cls(self.value)
+        fallback = IPv4Address if self.version == 4 else IPv6Address
+        target = _resolve_target_type(self.target_type_name, fallback)
+        return target(self.value)
 
 
 class IpNetworkNode(FormNode):
@@ -836,6 +897,7 @@ class IpNetworkNode(FormNode):
     value: str | None = None
     default: str | None = None
     version: Literal[4, 6]
+    target_type_name: str | None = None
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         from ipaddress import IPv4Network, IPv6Network
@@ -860,8 +922,9 @@ class IpNetworkNode(FormNode):
 
         if self.value is None:
             return None
-        cls = IPv4Network if self.version == 4 else IPv6Network
-        return cls(self.value, strict=False)
+        fallback = IPv4Network if self.version == 4 else IPv6Network
+        target = _resolve_target_type(self.target_type_name, fallback)
+        return target(self.value, strict=False)
 
 
 class UrlNode(FormNode):
@@ -1005,6 +1068,7 @@ class UuidNode(FormNode):
     kind: Literal["uuid"] = "uuid"
     value: UUID | None = None
     default: UUID | None = None
+    target_type_name: str = "uuid.UUID"
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         if value is None:
@@ -1013,8 +1077,11 @@ class UuidNode(FormNode):
             return (f"expected UUID, got {type(value).__name__}",)
         return ()
 
-    def to_python(self) -> UUID | None:
-        return self.value
+    def to_python(self) -> Any:
+        if self.value is None:
+            return None
+        target = _resolve_target_type(self.target_type_name, UUID)
+        return target(str(self.value))
 
 
 class SecretNode(FormNode):
@@ -1035,6 +1102,7 @@ class SecretNode(FormNode):
     value: str | bytes | None = None
     default: str | bytes | None = None
     secret_kind: Literal["str", "bytes"]
+    target_type_name: str | None = None
 
     @field_serializer("value", "default", when_used="json")
     def _serialize_secret_value(self, value: str | bytes | None) -> str | None:
@@ -1090,11 +1158,13 @@ class SecretNode(FormNode):
             assert isinstance(self.value, str), (
                 f"SecretNode(secret_kind='str').value must be str, got {type(self.value).__name__}"
             )
-            return SecretStr(self.value)
+            target = _resolve_target_type(self.target_type_name, SecretStr)
+            return target(self.value)
         assert isinstance(self.value, (bytes, bytearray)), (
             f"SecretNode(secret_kind='bytes').value must be bytes, got {type(self.value).__name__}"
         )
-        return SecretBytes(self.value)
+        target = _resolve_target_type(self.target_type_name, SecretBytes)
+        return target(bytes(self.value))
 
 
 class PatternNode(FormNode):
@@ -1148,6 +1218,7 @@ class BytesNode(FormNode):
     # Public fields (bytes); private storage is the hex strings above.
     value: bytes | None = None
     default: bytes | None = None
+    target_type_name: str = "builtins.bytes"
 
     @field_serializer("value", when_used="json")
     def _serialize_value(self, v: bytes | None) -> str | None:
@@ -1184,10 +1255,11 @@ class BytesNode(FormNode):
             return (f"expected bytes, got {type(value).__name__}",)
         return ()
 
-    def to_python(self) -> bytes | None:
+    def to_python(self) -> Any:
         if self.value is None:
             return None
-        return bytes(self.value)
+        target = _resolve_target_type(self.target_type_name, bytes)
+        return target(bytes(self.value))
 
 
 class EnumNode(FormNode):

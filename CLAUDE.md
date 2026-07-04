@@ -11,8 +11,8 @@ immediately.
   YAML / TOML / JSON config files against a strongly-typed schema.
 - **Status**: v0.4.0 alpha — all 9 implementation phases, the
   task-oriented overhaul, TUI form mode, the React-backed web app, and
-root model variants are merged on master. Current local gate: 1618
-tests: 1559 default tests plus 59 explicit Playwright browser e2e tests, ruff
+root model variants are merged on master. Current local gate: 1621
+tests: 1562 default tests plus 59 explicit Playwright browser e2e tests, ruff
   clean, pyright clean for production code, `mkdocs build --strict`
   clean, frontend bundle build clean, `uv build` clean, `twine check`
   clean, and wheel/sdist install smoke clean. CI runs the default suite

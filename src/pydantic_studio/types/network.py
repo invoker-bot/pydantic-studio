@@ -28,6 +28,14 @@ def _coerce_existing_to_str(existing: Any) -> str | None:
     return str(existing)
 
 
+def _target_type_name(type_: Any) -> str:
+    unwrapped = strip_annotated(type_)
+    if not isinstance(unwrapped, type):  # pragma: no cover - matches() guards this.
+        msg = f"expected concrete type, got {unwrapped!r}"
+        raise RuntimeError(msg)
+    return f"{unwrapped.__module__}.{unwrapped.__name__}"
+
+
 class IpAddressBuilder:
     """Matches ``IPv4Address`` / ``IPv6Address`` and any subclass of either."""
 
@@ -50,6 +58,7 @@ class IpAddressBuilder:
             version=version,
             value=_coerce_existing_to_str(existing) if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
         )
 
 
@@ -75,6 +84,7 @@ class IpNetworkBuilder:
             version=version,
             value=_coerce_existing_to_str(existing) if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
         )
 
 

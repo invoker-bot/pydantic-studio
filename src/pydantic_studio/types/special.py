@@ -33,6 +33,14 @@ def _coerce_bytes_existing(value: Any) -> Any:
     return value
 
 
+def _target_type_name(type_: Any) -> str:
+    unwrapped = strip_annotated(type_)
+    if not isinstance(unwrapped, type):  # pragma: no cover - matches() guards this.
+        msg = f"expected concrete type, got {unwrapped!r}"
+        raise RuntimeError(msg)
+    return f"{unwrapped.__module__}.{unwrapped.__name__}"
+
+
 class PathBuilder:
     """Matches any ``pathlib.PurePath`` subclass (Path, PurePosixPath, etc.)."""
 
@@ -75,12 +83,14 @@ class UuidBuilder:
         from pydantic_studio.tree.nodes import UuidNode as _UuidNode
 
         default = field_default(field_info)
+        unwrapped = strip_annotated(type_)
         return _UuidNode(
             name=field_info.alias or "<unnamed>",
             description=field_info.description,
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=f"{unwrapped.__module__}.{unwrapped.__name__}",
         )
 
 
@@ -190,6 +200,7 @@ class BytesBuilder:
             required=field_info.is_required(),
             value=existing_v if existing_v is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
         )
 
 
@@ -214,6 +225,7 @@ class SecretBuilder:
             secret_kind=kind,  # type: ignore[arg-type]
             value=existing_v if existing_v is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
         )
 
 

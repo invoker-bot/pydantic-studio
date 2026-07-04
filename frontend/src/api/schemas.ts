@@ -34,6 +34,7 @@ export const StringNodeSchema = NodeBase.extend({
   kind: z.literal("string"),
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
   min_length: z.number().nullable(),
   max_length: z.number().nullable(),
   pattern: z.string().nullable(),
@@ -50,6 +51,7 @@ export const IntNodeSchema = NodeBase.extend({
   kind: z.literal("int"),
   value: IntWireValueSchema,
   default: IntWireValueSchema,
+  target_type_name: z.string(),
   ge: IntWireValueSchema,
   le: IntWireValueSchema,
   gt: IntWireValueSchema,
@@ -87,6 +89,7 @@ export const FloatNodeSchema = NodeBase.extend({
   kind: z.literal("float"),
   value: FloatWireValueSchema,
   default: FloatWireValueSchema,
+  target_type_name: z.string(),
   ge: FloatWireValueSchema,
   le: FloatWireValueSchema,
   gt: FloatWireValueSchema,
@@ -101,6 +104,7 @@ export const DecimalNodeSchema = NodeBase.extend({
   // precision (1e-30, etc.) that z.number() would lose.
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
   max_digits: z.number().nullable(),
   decimal_places: z.number().nullable(),
   ge: z.string().nullable(),
@@ -115,6 +119,7 @@ export const DatetimeNodeSchema = NodeBase.extend({
   // ISO 8601 datetime: "2025-01-15T10:30:00" or with tz "2025-01-15T10:30:00+00:00"
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
 });
 
 export const DateNodeSchema = NodeBase.extend({
@@ -122,6 +127,7 @@ export const DateNodeSchema = NodeBase.extend({
   // ISO 8601 date: "2025-01-15"
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
 });
 
 export const TimeNodeSchema = NodeBase.extend({
@@ -129,6 +135,7 @@ export const TimeNodeSchema = NodeBase.extend({
   // ISO 8601 time: "14:30:00" or "14:30"
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
 });
 
 export const TimedeltaNodeSchema = NodeBase.extend({
@@ -136,6 +143,7 @@ export const TimedeltaNodeSchema = NodeBase.extend({
   // ISO 8601 duration: "PT1H30M", "P1DT2H", etc.
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
 });
 
 export const IPAddressNodeSchema = NodeBase.extend({
@@ -143,6 +151,7 @@ export const IPAddressNodeSchema = NodeBase.extend({
   value: z.string().nullable(),
   default: z.string().nullable(),
   version: z.union([z.literal(4), z.literal(6)]),
+  target_type_name: z.string().nullable(),
 });
 
 export const IPNetworkNodeSchema = NodeBase.extend({
@@ -150,6 +159,7 @@ export const IPNetworkNodeSchema = NodeBase.extend({
   value: z.string().nullable(),
   default: z.string().nullable(),
   version: z.union([z.literal(4), z.literal(6)]),
+  target_type_name: z.string().nullable(),
 });
 
 export const URLNodeSchema = NodeBase.extend({
@@ -178,6 +188,7 @@ export const UUIDNodeSchema = NodeBase.extend({
   // Pydantic JSON-dumps UUID as string.
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
 });
 
 export const SecretNodeSchema = NodeBase.extend({
@@ -187,6 +198,7 @@ export const SecretNodeSchema = NodeBase.extend({
   value: z.string().nullable(),
   default: z.string().nullable(),
   secret_kind: z.union([z.literal("str"), z.literal("bytes")]),
+  target_type_name: z.string().nullable(),
 });
 
 export const PatternNodeSchema = NodeBase.extend({
@@ -204,6 +216,7 @@ export const BytesNodeSchema = NodeBase.extend({
   // BytesNode._serialize_value emits hex (lossless on round-trip).
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
 });
 
 // GroupNode is recursive — define it before adding it to the union.

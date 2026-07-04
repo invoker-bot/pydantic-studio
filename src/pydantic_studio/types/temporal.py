@@ -28,6 +28,14 @@ def _is_subclass_of(type_: Any, target: type) -> bool:
     return isinstance(unwrapped, type) and issubclass(unwrapped, target)
 
 
+def _target_type_name(type_: Any) -> str:
+    unwrapped = strip_annotated(type_)
+    if not isinstance(unwrapped, type):  # pragma: no cover - matches() guards this.
+        msg = f"expected concrete type, got {unwrapped!r}"
+        raise RuntimeError(msg)
+    return f"{unwrapped.__module__}.{unwrapped.__name__}"
+
+
 class DatetimeBuilder:
     """Matches ``datetime.datetime`` and subclasses."""
 
@@ -44,6 +52,7 @@ class DatetimeBuilder:
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
         )
 
 
@@ -66,6 +75,7 @@ class DateBuilder:
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
         )
 
 
@@ -83,6 +93,7 @@ class TimeBuilder:
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
         )
 
 
@@ -102,4 +113,5 @@ class TimedeltaBuilder:
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
         )

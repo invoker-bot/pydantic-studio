@@ -30,6 +30,14 @@ def _is_subclass_of(type_: Any, target: type) -> bool:
     return isinstance(unwrapped, type) and issubclass(unwrapped, target)
 
 
+def _target_type_name(type_: Any) -> str:
+    unwrapped = strip_annotated(type_)
+    if not isinstance(unwrapped, type):  # pragma: no cover - matches() guards this.
+        msg = f"expected concrete type, got {unwrapped!r}"
+        raise RuntimeError(msg)
+    return f"{unwrapped.__module__}.{unwrapped.__name__}"
+
+
 class StringBuilder:
     """Builds a StringNode for ``str`` and any subclass of it."""
 
@@ -45,6 +53,7 @@ class StringBuilder:
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
             min_length=c.get("min_length"),
             max_length=c.get("max_length"),
             pattern=c.get("pattern"),
@@ -68,6 +77,7 @@ class IntBuilder:
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
             ge=c.get("ge"),
             le=c.get("le"),
             gt=c.get("gt"),
@@ -91,6 +101,7 @@ class FloatBuilder:
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
             ge=c.get("ge"),
             le=c.get("le"),
             gt=c.get("gt"),
@@ -133,6 +144,7 @@ class DecimalBuilder:
             required=field_info.is_required(),
             value=existing if existing is not None else default,
             default=default,
+            target_type_name=_target_type_name(type_),
             max_digits=c.get("max_digits"),
             decimal_places=c.get("decimal_places"),
             ge=c.get("ge"),
