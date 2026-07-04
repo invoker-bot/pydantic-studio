@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import tomllib
 from collections.abc import Callable
 from typing import Any
@@ -161,6 +162,29 @@ class TestShow:
         result = runner.invoke(app, ["show", "nosuch.module:Foo"])
         assert result.exit_code != 0
         assert "could not import" in result.output.lower()
+
+    def test_show_import_runtime_error_reports_readable_error(
+        self,
+        tmp_path,
+        monkeypatch,
+    ) -> None:
+        module_name = "broken_schema_module"
+        module_path = tmp_path / f"{module_name}.py"
+        module_path.write_text(
+            "raise RuntimeError('boom during schema import')\n",
+            encoding="utf-8",
+        )
+        monkeypatch.syspath_prepend(str(tmp_path))
+
+        try:
+            result = runner.invoke(app, ["show", f"{module_name}:Settings"])
+        finally:
+            sys.modules.pop(module_name, None)
+
+        assert result.exit_code == 2
+        assert not isinstance(result.exception, RuntimeError)
+        assert "could not import" in result.output.lower()
+        assert "boom during schema import" in result.output
 
     def test_show_unknown_class(self) -> None:
         result = runner.invoke(app, ["show", "tests.fixtures.schemas:Nonexistent"])

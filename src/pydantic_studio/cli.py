@@ -79,7 +79,7 @@ def _load_schema(target: str) -> type[BaseModel]:
     module_name, class_name = target.split(":", 1)
     try:
         module = importlib.import_module(module_name)
-    except ImportError as e:
+    except Exception as e:
         typer.echo(
             f"Could not import module {module_name!r}: {e}",
         )
