@@ -54,6 +54,18 @@ app = typer.Typer(
 )
 
 
+_MISSING_SCHEMA_ATTR = object()
+
+
+def _resolve_schema_attr(module: Any, qualname: str) -> Any:
+    current = module
+    for part in qualname.split("."):
+        current = getattr(current, part, _MISSING_SCHEMA_ATTR)
+        if current is _MISSING_SCHEMA_ATTR:
+            return _MISSING_SCHEMA_ATTR
+    return current
+
+
 def _load_schema(target: str) -> type[BaseModel]:
     """Resolve ``module:Class`` → BaseModel subclass.
 
@@ -72,8 +84,8 @@ def _load_schema(target: str) -> type[BaseModel]:
             f"Could not import module {module_name!r}: {e}",
         )
         raise typer.Exit(code=2) from e
-    cls = getattr(module, class_name, None)
-    if cls is None:
+    cls = _resolve_schema_attr(module, class_name)
+    if cls is _MISSING_SCHEMA_ATTR:
         typer.echo(
             f"No such class {class_name!r} in module {module_name!r}.",
         )

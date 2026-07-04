@@ -116,6 +116,11 @@ class BuildTypeErrorDefaultFactorySchema(BaseModel):
     value: int = Field(default_factory=exploding_default_factory)
 
 
+class NestedTargetNamespace:
+    class Settings(BaseModel):
+        name: str = "nested"
+
+
 def test_cli_module_docstring_describes_current_command_surface() -> None:
     docstring = cli_module.__doc__ or ""
 
@@ -195,6 +200,16 @@ class TestShow:
         assert "show failed" in result.output.lower()
         assert "default factory exploded" in result.output
 
+    def test_show_resolves_nested_schema_qualname(self) -> None:
+        result = runner.invoke(
+            app,
+            ["show", "tests.unit.test_cli:NestedTargetNamespace.Settings"],
+        )
+
+        assert result.exit_code == 0
+        assert "Settings" in result.output
+        assert "name" in result.output
+
 
 class TestVersion:
     def test_version_subcommand_prints_version(self) -> None:
@@ -270,6 +285,15 @@ class TestFill:
         assert not isinstance(result.exception, TypeError)
         assert "fill failed" in result.output.lower()
         assert "default factory exploded" in result.output
+
+    def test_fill_resolves_nested_schema_qualname(self) -> None:
+        result = runner.invoke(
+            app,
+            ["fill", "tests.unit.test_cli:NestedTargetNamespace.Settings"],
+        )
+
+        assert result.exit_code == 0
+        assert yaml.load(result.output) == {"name": "nested"}
 
     def test_fill_unknown_output_extension_reports_file_path(self, tmp_path) -> None:
         out = tmp_path / "config.ini"
