@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import tomllib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr, computed_field
@@ -387,6 +387,32 @@ class TestSaveToml:
         assert "enabled = true" in content
         assert "note" not in content
         assert load_toml(out, ListHost).to_instance().items == [Item()]
+
+    def test_save_omits_none_values_inside_union_model_list_items(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class VariantA(BaseModel):
+            kind: Literal["a"] = "a"
+            note: str | None = None
+
+        class VariantB(BaseModel):
+            kind: Literal["b"] = "b"
+            note: str | None = None
+
+        class ListHost(BaseModel):
+            items: list[VariantA | VariantB] = Field(default_factory=lambda: [VariantA()])
+
+        out = tmp_path / "union-model-list.toml"
+        tree = build_form_tree(ListHost)
+
+        save_toml(tree, out)
+
+        content = out.read_text(encoding="utf-8")
+        assert 'kind = "a"' in content
+        assert "note" not in content
+        assert load_toml(out, ListHost).to_instance().items == [VariantA()]
 
     def test_save_omits_none_values_inside_optional_scalar_lists(
         self, tmp_path: Path

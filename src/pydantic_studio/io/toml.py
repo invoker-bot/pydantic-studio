@@ -19,7 +19,13 @@ from tomlkit import comment, document
 
 from pydantic_studio.io._shape import require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
-from pydantic_studio.types.annotated import get_union_args, is_optional_type, strip_annotated
+from pydantic_studio.types.annotated import (
+    get_union_args,
+    is_optional_type,
+    is_union_type,
+    strip_annotated,
+)
+from pydantic_studio.types.transforms import field_info_from_annotation, validate_existing
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -147,6 +153,10 @@ def _reject_unroundtrippable_toml_nulls_for_field_value(
     if isinstance(value, dict) and nested_schema is not None:
         _reject_unroundtrippable_toml_nulls(value, nested_schema, _toml_child_prefix(path))
         return
+    union_schema = _union_model_schema_class_for_value(value, field_info)
+    if isinstance(value, dict) and union_schema is not None:
+        _reject_unroundtrippable_toml_nulls(value, union_schema, _toml_child_prefix(path))
+        return
 
     sequence_item_schema = _sequence_item_schema_class(field_info)
     if isinstance(value, (list, tuple)):
@@ -159,7 +169,18 @@ def _reject_unroundtrippable_toml_nulls_for_field_value(
                     _toml_child_prefix(item_path),
                 )
             elif isinstance(item, dict):
-                _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
+                item_schema = _sequence_item_union_model_schema_class_for_value(
+                    field_info,
+                    item,
+                )
+                if item_schema is not None:
+                    _reject_unroundtrippable_toml_nulls(
+                        item,
+                        item_schema,
+                        _toml_child_prefix(item_path),
+                    )
+                else:
+                    _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
             elif isinstance(item, (list, tuple)):
                 _reject_unroundtrippable_toml_mapping_nulls_in_sequence(
                     item,
@@ -178,6 +199,19 @@ def _reject_unroundtrippable_toml_nulls_for_field_value(
                     mapping_value_schema,
                     _toml_child_prefix(item_path),
                 )
+            elif isinstance(item, dict):
+                item_schema = _mapping_value_union_model_schema_class_for_value(
+                    field_info,
+                    item,
+                )
+                if item_schema is not None:
+                    _reject_unroundtrippable_toml_nulls(
+                        item,
+                        item_schema,
+                        _toml_child_prefix(item_path),
+                    )
+                else:
+                    _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
             elif mapping_value_schema is None:
                 _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
 
@@ -302,6 +336,69 @@ def _mapping_value_schema_class(field_info: FieldInfo) -> type[BaseModel] | None
     if len(args) < 2:
         return None
     return _schema_class_from_annotation(args[1])
+
+
+def _sequence_item_union_model_schema_class_for_value(
+    field_info: FieldInfo,
+    value: Any,
+) -> type[BaseModel] | None:
+    annotation = _unwrap_schema_annotation(field_info.annotation)
+    if get_origin(annotation) not in {list, tuple, set, frozenset}:
+        return None
+
+    item_annotations = [arg for arg in get_args(annotation) if arg is not Ellipsis]
+    for item_annotation in item_annotations:
+        schema = _union_model_schema_class_for_value(
+            value,
+            field_info_from_annotation(item_annotation),
+        )
+        if schema is not None:
+            return schema
+    return None
+
+
+def _mapping_value_union_model_schema_class_for_value(
+    field_info: FieldInfo,
+    value: Any,
+) -> type[BaseModel] | None:
+    annotation = _unwrap_schema_annotation(field_info.annotation)
+    if get_origin(annotation) not in {dict, Mapping}:
+        return None
+
+    args = get_args(annotation)
+    if len(args) < 2:
+        return None
+    return _union_model_schema_class_for_value(
+        value,
+        field_info_from_annotation(args[1]),
+    )
+
+
+def _union_model_schema_class_for_value(
+    value: Any,
+    field_info: FieldInfo,
+) -> type[BaseModel] | None:
+    annotation = _unwrap_schema_annotation(field_info.annotation)
+    if not _is_true_union(annotation):
+        return None
+
+    from pydantic import BaseModel
+
+    try:
+        parsed = validate_existing(field_info, value)
+    except Exception:
+        return None
+    if isinstance(parsed, BaseModel):
+        return type(parsed)
+    return None
+
+
+def _is_true_union(annotation: Any) -> bool:
+    annotation = strip_annotated(annotation)
+    if not is_union_type(annotation):
+        return False
+    variants = tuple(arg for arg in get_union_args(annotation) if arg is not type(None))
+    return len(variants) > 1
 
 
 def _schema_class_from_annotation(annotation: Any) -> type[BaseModel] | None:
