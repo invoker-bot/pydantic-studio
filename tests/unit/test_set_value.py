@@ -14,10 +14,12 @@ from pydantic import (
     Field,
     PlainValidator,
     RootModel,
+    field_validator,
     model_validator,
 )
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.exceptions import ValidationFailedError
 from pydantic_studio.tree.validation import ValidationResult
 
 
@@ -78,6 +80,26 @@ def _reject_bad_string(value: Any) -> str:
 
 class PlainValidatorStringSchema(BaseModel):
     token: Annotated[str, PlainValidator(_reject_bad_string)] = "ok"
+
+
+class FieldValidatorTypeErrorSchema(BaseModel):
+    value: int
+
+    @field_validator("value")
+    @classmethod
+    def reject(cls, value: int) -> int:
+        raise TypeError("validator exploded on set")
+
+
+class CrossFieldSubmitOnlySchema(BaseModel):
+    minimum: int = 0
+    maximum: int = 0
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> CrossFieldSubmitOnlySchema:
+        if self.minimum > self.maximum:
+            raise ValueError("minimum must be <= maximum")
+        return self
 
 
 def _reject_null_value(value: Any) -> Any:
@@ -427,6 +449,33 @@ def test_set_value_rejects_plain_validator_errors_without_mutating() -> None:
     assert node.value == "ok"
     assert node.error == "Value error, bad blocked"
     assert tree.snapshots == []
+
+
+def test_set_value_rejects_model_field_validator_errors_without_mutating() -> None:
+    tree = build_form_tree(FieldValidatorTypeErrorSchema)
+    node = tree.root.find("value")
+    assert node is not None
+    initial_snapshots = list(tree.snapshots)
+    initial_cursor = tree.cursor
+
+    result = tree.set_value("value", 1)
+
+    assert result.ok is False
+    assert result.errors == ("validator exploded on set",)
+    assert node.value is None
+    assert node.error == "validator exploded on set"
+    assert tree.snapshots == initial_snapshots
+    assert tree.cursor == initial_cursor
+
+
+def test_set_value_defers_model_validator_errors_until_submit() -> None:
+    tree = build_form_tree(CrossFieldSubmitOnlySchema)
+
+    result = tree.set_value("minimum", 10)
+
+    assert result.ok is True
+    with pytest.raises(ValidationFailedError, match="minimum must be <= maximum"):
+        tree.to_instance()
 
 
 def test_set_value_rejects_null_with_field_plain_validator_without_mutating() -> None:

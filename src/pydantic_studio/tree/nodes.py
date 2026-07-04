@@ -8,6 +8,7 @@ the abstract base ``FormNode``.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import math
 import sys
@@ -33,7 +34,12 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_core import PydanticSerializationError, to_jsonable_python
+from pydantic_core import (
+    CoreSchema,
+    PydanticSerializationError,
+    SchemaValidator,
+    to_jsonable_python,
+)
 
 from pydantic_studio.tree.validation import ValidationResult
 
@@ -2605,6 +2611,113 @@ def _schema_has_pre_input_model_validator(schema_class: type[BaseModel]) -> bool
     )
 
 
+def _schema_field_has_validator(schema_class: type[BaseModel], field_name: str) -> bool:
+    decorators = getattr(schema_class, "__pydantic_decorators__", None)
+    validators = getattr(decorators, "field_validators", None)
+    if not validators:
+        return False
+    for decorator in validators.values():
+        info = getattr(decorator, "info", None)
+        fields = getattr(info, "fields", ())
+        if "*" in fields or field_name in fields:
+            return True
+    return False
+
+
+def _model_core_schema_without_model_validators(
+    schema_class: type[BaseModel],
+) -> dict[str, Any] | None:
+    schema = getattr(schema_class, "__pydantic_core_schema__", None)
+    node = schema
+    while isinstance(node, Mapping):
+        if node.get("type") == "model":
+            model_schema = copy.deepcopy(dict(node))
+            # Recompile this as an isolated partial model schema; keeping the
+            # original ref can make pydantic-core resolve the full model instead.
+            model_schema.pop("ref", None)
+            return model_schema
+        node = node.get("schema")
+    return None
+
+
+def _field_validator_model_schema(
+    schema_class: type[BaseModel],
+    field_name: str,
+) -> dict[str, Any] | None:
+    model_schema = _model_core_schema_without_model_validators(schema_class)
+    if model_schema is None:
+        return None
+
+    model_fields_schema = model_schema.get("schema")
+    if not isinstance(model_fields_schema, dict):
+        return None
+    fields = model_fields_schema.get("fields")
+    if not isinstance(fields, dict) or field_name not in fields:
+        return None
+
+    partial_fields: dict[str, Any] = {}
+    for name, field_schema in fields.items():
+        if name == field_name:
+            partial_fields[name] = field_schema
+            break
+        partial_fields[name] = {
+            "type": "model-field",
+            "schema": {"type": "any"},
+            "metadata": {},
+        }
+    model_fields_schema["fields"] = partial_fields
+    return model_schema
+
+
+def _field_validator_input_data(
+    group: GroupNode,
+    field_name: str,
+    value: Any,
+) -> dict[str, Any]:
+    data: dict[str, Any] = {}
+    schema_fields = group.schema_class.model_fields
+    for child in group.fields:
+        if child.name not in schema_fields:
+            continue
+        if child.name == field_name:
+            data[field_name] = value
+            break
+        child_value = child.to_python()
+        if child_value is not None or child.emit_null:
+            data[child.name] = child_value
+    if field_name not in data:
+        data[field_name] = value
+    return data
+
+
+def _validate_model_field_validators_against_group(
+    group: GroupNode,
+    field_name: str,
+    value: Any,
+) -> list[str]:
+    if not _schema_field_has_validator(group.schema_class, field_name):
+        return []
+
+    model_schema = _field_validator_model_schema(group.schema_class, field_name)
+    if model_schema is None:
+        return []
+    try:
+        validator = SchemaValidator(cast("CoreSchema", model_schema))
+    except Exception:
+        return []
+
+    try:
+        validator.validate_python(
+            _field_validator_input_data(group, field_name, value),
+            by_name=True,
+        )
+    except ValidationError as exc:
+        return _validation_error_messages(exc)
+    except Exception as exc:
+        return [str(exc) or type(exc).__name__]
+    return []
+
+
 def _bytes_node_uses_schema_output(node: Any, annotation: Any | None = None) -> bool:
     if not isinstance(node, BytesNode):
         return False
@@ -4341,6 +4454,25 @@ class FormTree(BaseModel):
         if isinstance(node, UnionNode):
             union_contexts.append((node, (last,)))
         target = self._descend(node, last)
+        field_owner: GroupNode | None = None
+        field_name: str | None = None
+        if isinstance(last, str):
+            if isinstance(node, GroupNode):
+                field_owner = node
+                field_name = last
+            elif isinstance(node, UnionNode) and isinstance(node.selected, GroupNode):
+                field_owner = node.selected
+                field_name = last
+
+        def validate_field_decorators(candidate_value: Any) -> list[str]:
+            if field_owner is None or field_name is None:
+                return []
+            return _validate_model_field_validators_against_group(
+                field_owner,
+                field_name,
+                candidate_value,
+            )
+
         if isinstance(target, GroupNode):
             if value is None:
                 if target.required:
@@ -4363,6 +4495,10 @@ class FormTree(BaseModel):
                 if union_errors:
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
+                field_errors = validate_field_decorators(candidate_target.to_python())
+                if field_errors:
+                    target.error = field_errors[0]
+                    return ValidationResult.fail(field_errors)
 
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
@@ -4401,6 +4537,10 @@ class FormTree(BaseModel):
             if sync_errors:
                 target.error = sync_errors[0]
                 return ValidationResult.fail(sync_errors)
+            field_errors = validate_field_decorators(candidate_target.to_python())
+            if field_errors:
+                target.error = field_errors[0]
+                return ValidationResult.fail(field_errors)
 
             snapshot_result = self._push_current_snapshot()
             if not snapshot_result.ok:
@@ -4435,6 +4575,10 @@ class FormTree(BaseModel):
                 if union_errors:
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
+                field_errors = validate_field_decorators(None)
+                if field_errors:
+                    target.error = field_errors[0]
+                    return ValidationResult.fail(field_errors)
 
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
@@ -4466,6 +4610,12 @@ class FormTree(BaseModel):
                 if union_errors:
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
+                field_errors = validate_field_decorators(
+                    None if selected is None else selected.to_python()
+                )
+                if field_errors:
+                    target.error = field_errors[0]
+                    return ValidationResult.fail(field_errors)
 
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
@@ -4517,6 +4667,11 @@ class FormTree(BaseModel):
                     write_target.error = union_errors[0]
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
+                field_errors = validate_field_decorators(candidate_selected.to_python())
+                if field_errors:
+                    write_target.error = field_errors[0]
+                    target.error = field_errors[0]
+                    return ValidationResult.fail(field_errors)
 
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
@@ -4569,6 +4724,11 @@ class FormTree(BaseModel):
                     write_target.error = sync_errors[0]
                     target.error = sync_errors[0]
                     return ValidationResult.fail(sync_errors)
+                field_errors = validate_field_decorators(candidate_selected.to_python())
+                if field_errors:
+                    write_target.error = field_errors[0]
+                    target.error = field_errors[0]
+                    return ValidationResult.fail(field_errors)
 
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
@@ -4611,6 +4771,11 @@ class FormTree(BaseModel):
                     write_target.error = union_errors[0]
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
+                field_errors = validate_field_decorators(candidate_selected.to_python())
+                if field_errors:
+                    write_target.error = field_errors[0]
+                    target.error = field_errors[0]
+                    return ValidationResult.fail(field_errors)
 
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
@@ -4673,6 +4838,11 @@ class FormTree(BaseModel):
                 write_target.error = sync_errors[0]
                 target.error = sync_errors[0]
                 return ValidationResult.fail(sync_errors)
+            field_errors = validate_field_decorators(candidate_selected.to_python())
+            if field_errors:
+                write_target.error = field_errors[0]
+                target.error = field_errors[0]
+                return ValidationResult.fail(field_errors)
 
             snapshot_result = self._push_current_snapshot()
             if not snapshot_result.ok:
@@ -4715,6 +4885,11 @@ class FormTree(BaseModel):
                     write_target.error = union_errors[0]
                     target.error = union_errors[0]
                     return ValidationResult.fail(union_errors)
+                field_errors = validate_field_decorators(candidate_selected.to_python())
+                if field_errors:
+                    write_target.error = field_errors[0]
+                    target.error = field_errors[0]
+                    return ValidationResult.fail(field_errors)
 
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
@@ -4777,6 +4952,11 @@ class FormTree(BaseModel):
                 write_target.error = sync_errors[0]
                 target.error = sync_errors[0]
                 return ValidationResult.fail(sync_errors)
+            field_errors = validate_field_decorators(candidate_selected.to_python())
+            if field_errors:
+                write_target.error = field_errors[0]
+                target.error = field_errors[0]
+                return ValidationResult.fail(field_errors)
 
             snapshot_result = self._push_current_snapshot()
             if not snapshot_result.ok:
@@ -4814,6 +4994,13 @@ class FormTree(BaseModel):
                         write_target.error = union_errors[0]
                         target.error = union_errors[0]
                         return ValidationResult.fail(union_errors)
+                    field_errors = validate_field_decorators(
+                        None if selected is None else selected.to_python()
+                    )
+                    if field_errors:
+                        write_target.error = field_errors[0]
+                        target.error = field_errors[0]
+                        return ValidationResult.fail(field_errors)
                     snapshot_result = self._push_current_snapshot()
                     if not snapshot_result.ok:
                         return snapshot_result
@@ -4874,6 +5061,11 @@ class FormTree(BaseModel):
             write_target.error = sync_errors[0]
             target.error = sync_errors[0]
             return ValidationResult.fail(sync_errors)
+        field_errors = validate_field_decorators(candidate_selected.to_python())
+        if field_errors:
+            write_target.error = field_errors[0]
+            target.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
 
         # Validation passed: snapshot before mutating so undo can revert.
         snapshot_result = self._push_current_snapshot()
