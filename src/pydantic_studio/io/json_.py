@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic_studio.io._json_strict import load_strict_json
+from pydantic_studio.io._shape import require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 
 if TYPE_CHECKING:
@@ -47,8 +48,12 @@ def save_json(tree: FormTree, path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    payload = json.dumps(
+    data = require_mapping_output(
         tree.to_output_python(by_alias=True),
+        kind="JSON object",
+    )
+    payload = json.dumps(
+        data,
         indent=2,
         allow_nan=False,
     )

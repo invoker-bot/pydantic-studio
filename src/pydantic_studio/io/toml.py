@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import tomlkit
 from tomlkit import comment, document
 
+from pydantic_studio.io._shape import require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.types.annotated import get_union_args, is_optional_type, strip_annotated
 
@@ -57,7 +58,10 @@ def save_toml(tree: FormTree, path: str | Path) -> None:
         msg = "tree.schema_class is None; cannot derive description comments"
         raise ValueError(msg)
 
-    data = tree.to_output_python(by_alias=True)
+    data = require_mapping_output(
+        tree.to_output_python(by_alias=True),
+        kind="TOML table",
+    )
     doc = _build_document(data, schema)
 
     fd, tmp = tempfile.mkstemp(prefix=".tmp-toml-", dir=str(path.parent))

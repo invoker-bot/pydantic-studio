@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
+from pydantic_studio.io._shape import require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.types.aliases import InputPath, field_input_paths, top_level_input_keys
 from pydantic_studio.types.annotated import get_union_args, is_optional_type, strip_annotated
@@ -132,7 +133,10 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
 
     # Run through validation so schema defaults are resolved into concrete
     # values, with root-variant output metadata injected when configured.
-    data = tree.to_output_python(by_alias=True)
+    data = require_mapping_output(
+        tree.to_output_python(by_alias=True),
+        kind="YAML mapping",
+    )
     _warn_unknown_yaml_fields(_dropped_source_key_paths(source, data, schema))
     cm = _build_commented_map(data, schema, source)
     yaml = _yaml()
