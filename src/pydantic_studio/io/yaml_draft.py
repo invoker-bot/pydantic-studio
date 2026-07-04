@@ -49,6 +49,31 @@ def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
         msg = "tree.schema_class is None"
         raise ValueError(msg)
 
+    data = _draft_output_python(tree)
+    yaml = _yaml()
+
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-draft-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            if getattr(tree.root.schema_class, "__pydantic_root_model__", False):
+                yaml.dump(data, f)
+            else:
+                cm = _build_commented_map(data, schema, source=None)
+                yaml.dump(cm, f)
+        os.replace(tmp, path)
+    except Exception:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _draft_output_python(tree: FormTree) -> Any:
+    from pydantic_studio.exceptions import ValidationFailedError
+
+    try:
+        return tree.to_output_python(by_alias=True)
+    except ValidationFailedError:
+        pass
+
     is_root_model = bool(getattr(tree.root.schema_class, "__pydantic_root_model__", False))
     data = (
         _to_draft_output_value(tree.root, tree.root.to_python())
@@ -70,20 +95,7 @@ def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
             )
             raise ValueError(msg)
         data = {tree.variant.discriminator: tree.variant.selected_id, **data}
-    yaml = _yaml()
-
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-draft-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            if is_root_model:
-                yaml.dump(data, f)
-            else:
-                cm = _build_commented_map(data, schema, source=None)
-                yaml.dump(cm, f)
-        os.replace(tmp, path)
-    except Exception:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    return data
 
 
 def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
