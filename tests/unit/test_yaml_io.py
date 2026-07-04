@@ -186,6 +186,52 @@ class TestLoadYaml:
         assert tree.to_instance().items == {"primary": Item(known="yes")}
         assert "items.primary.stale" in captured.err
 
+    def test_load_nested_root_model_mapping_value_does_not_warn_as_unknown(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        class Tags(RootModel[dict[str, int]]):
+            pass
+
+        class Config(BaseModel):
+            tags: Tags
+
+        src = tmp_path / "root-model-mapping.yaml"
+        src.write_text("tags:\n  alpha: 1\n", encoding="utf-8")
+
+        tree = load_yaml(src, Config)
+        captured = capsys.readouterr()
+
+        assert tree.to_instance() == Config(tags=Tags({"alpha": 1}))
+        assert captured.err == ""
+
+    def test_load_nested_root_model_alias_value_does_not_warn_as_unknown(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        class Inner(BaseModel):
+            api_key: str = Field(alias="api-key")
+
+        class AliasRoot(RootModel[Inner]):
+            pass
+
+        class Config(BaseModel):
+            inner: AliasRoot
+
+        src = tmp_path / "root-model-alias.yaml"
+        src.write_text("inner:\n  api-key: rotated\n", encoding="utf-8")
+
+        tree = load_yaml(src, Config)
+        captured = capsys.readouterr()
+
+        expected = Config.model_validate(
+            {"inner": AliasRoot(Inner.model_validate({"api-key": "rotated"}))}
+        )
+        assert tree.to_instance() == expected
+        assert captured.err == ""
+
     def test_load_alias_field_does_not_warn_as_unknown(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

@@ -326,6 +326,12 @@ def _nested_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
     return _schema_class_from_annotation(field_info.annotation)
 
 
+def _root_model_field_info(schema: type[BaseModel]) -> FieldInfo | None:
+    if not getattr(schema, "__pydantic_root_model__", False):
+        return None
+    return schema.model_fields.get("root")
+
+
 def _sequence_item_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
     annotation = _unwrap_schema_annotation(field_info.annotation)
     if get_origin(annotation) not in {list, tuple, set, frozenset}:
@@ -434,8 +440,12 @@ def _unknown_key_paths_for_field_value(
 ) -> list[str]:
     paths: list[str] = []
     nested_schema = _nested_schema_class(field_info)
-    if nested_schema is not None and isinstance(value, Mapping):
-        paths.extend(_unknown_key_paths(value, nested_schema, f"{path}."))
+    if nested_schema is not None:
+        root_field_info = _root_model_field_info(nested_schema)
+        if root_field_info is not None:
+            paths.extend(_unknown_key_paths_for_field_value(value, root_field_info, path))
+        elif isinstance(value, Mapping):
+            paths.extend(_unknown_key_paths(value, nested_schema, f"{path}."))
     sequence_item_schema = _sequence_item_schema_class(field_info)
     if sequence_item_schema is not None and _is_sequence_value(value):
         for index, item in enumerate(value):
@@ -451,7 +461,6 @@ def _unknown_key_paths_for_field_value(
                     _unknown_key_paths(item, mapping_value_schema, f"{path}.{item_key}.")
                 )
     return paths
-
 
 def _paths_unknown_to_every_candidate(candidate_path_sets: list[list[str]]) -> list[str]:
     """Return paths that no matching field interpretation covers."""
@@ -581,12 +590,21 @@ def _dropped_source_key_paths_for_field_value(
 ) -> list[str]:
     paths: list[str] = []
     nested_schema = _nested_schema_class(field_info)
-    if (
-        nested_schema is not None
-        and isinstance(value, Mapping)
-        and isinstance(nested_data, Mapping)
-    ):
-        paths.extend(_dropped_source_key_paths(value, nested_data, nested_schema, f"{path}."))
+    if nested_schema is not None:
+        root_field_info = _root_model_field_info(nested_schema)
+        if root_field_info is not None:
+            paths.extend(
+                _dropped_source_key_paths_for_field_value(
+                    value,
+                    nested_data,
+                    root_field_info,
+                    path,
+                )
+            )
+        elif isinstance(value, Mapping) and isinstance(nested_data, Mapping):
+            paths.extend(
+                _dropped_source_key_paths(value, nested_data, nested_schema, f"{path}.")
+            )
     sequence_item_schema = _sequence_item_schema_class(field_info)
     if (
         sequence_item_schema is not None
