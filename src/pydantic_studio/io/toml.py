@@ -158,61 +158,39 @@ def _reject_unroundtrippable_toml_nulls_for_field_value(
         _reject_unroundtrippable_toml_nulls(value, union_schema, _toml_child_prefix(path))
         return
 
-    sequence_item_schema = _sequence_item_schema_class(field_info)
     if isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
+            if item is None:
+                continue
             item_path = _toml_child_path(path, index)
-            if isinstance(item, dict) and sequence_item_schema is not None:
-                _reject_unroundtrippable_toml_nulls(
+            item_field_info = _sequence_item_field_info(field_info, index)
+            if item_field_info is not None:
+                _reject_unroundtrippable_toml_nulls_for_field_value(
                     item,
-                    sequence_item_schema,
-                    _toml_child_prefix(item_path),
+                    item_field_info,
+                    item_path,
                 )
             elif isinstance(item, dict):
-                item_schema = _sequence_item_union_model_schema_class_for_value(
-                    field_info,
-                    item,
-                )
-                if item_schema is not None:
-                    _reject_unroundtrippable_toml_nulls(
-                        item,
-                        item_schema,
-                        _toml_child_prefix(item_path),
-                    )
-                else:
-                    _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
+                _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
             elif isinstance(item, (list, tuple)):
                 _reject_unroundtrippable_toml_mapping_nulls_in_sequence(
                     item,
                     item_path,
                 )
 
-    mapping_value_schema = _mapping_value_schema_class(field_info)
+    mapping_value_field_info = _mapping_value_field_info(field_info)
     if isinstance(value, dict):
         for key, item in value.items():
             item_path = _toml_child_path(path, key)
             if item is None:
                 _raise_unrepresentable_toml_null(item_path)
-            elif mapping_value_schema is not None and isinstance(item, dict):
-                _reject_unroundtrippable_toml_nulls(
+            elif mapping_value_field_info is not None:
+                _reject_unroundtrippable_toml_nulls_for_field_value(
                     item,
-                    mapping_value_schema,
-                    _toml_child_prefix(item_path),
+                    mapping_value_field_info,
+                    item_path,
                 )
-            elif isinstance(item, dict):
-                item_schema = _mapping_value_union_model_schema_class_for_value(
-                    field_info,
-                    item,
-                )
-                if item_schema is not None:
-                    _reject_unroundtrippable_toml_nulls(
-                        item,
-                        item_schema,
-                        _toml_child_prefix(item_path),
-                    )
-                else:
-                    _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
-            elif mapping_value_schema is None:
+            else:
                 _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
 
 
@@ -229,6 +207,9 @@ def _reject_unroundtrippable_toml_nulls_for_unknown_value(
                 item,
                 _toml_child_path(path, key),
             )
+        return
+    if isinstance(value, (list, tuple)):
+        _reject_unroundtrippable_toml_mapping_nulls_in_sequence(value, path)
 
 
 def _reject_unroundtrippable_toml_mapping_nulls_in_sequence(
@@ -311,23 +292,23 @@ def _root_model_field_info(schema: type[BaseModel]) -> FieldInfo | None:
     return schema.model_fields.get("root")
 
 
-def _sequence_item_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
+def _sequence_item_field_info(field_info: FieldInfo, index: int) -> FieldInfo | None:
     annotation = _unwrap_schema_annotation(field_info.annotation)
-    if get_origin(annotation) not in {list, tuple, set, frozenset}:
+    origin = get_origin(annotation)
+    if origin not in {list, tuple, set, frozenset}:
         return None
 
-    item_annotations = [arg for arg in get_args(annotation) if arg is not Ellipsis]
+    args = get_args(annotation)
+    item_annotations = [arg for arg in args if arg is not Ellipsis]
     if not item_annotations:
         return None
 
-    item_schemas = [_schema_class_from_annotation(arg) for arg in item_annotations]
-    first = item_schemas[0]
-    if first is None or any(schema is not first for schema in item_schemas):
-        return None
-    return first
+    if origin is tuple and Ellipsis not in args and index < len(item_annotations):
+        return field_info_from_annotation(item_annotations[index])
+    return field_info_from_annotation(item_annotations[0])
 
 
-def _mapping_value_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
+def _mapping_value_field_info(field_info: FieldInfo) -> FieldInfo | None:
     annotation = _unwrap_schema_annotation(field_info.annotation)
     if get_origin(annotation) not in {dict, Mapping}:
         return None
@@ -335,43 +316,7 @@ def _mapping_value_schema_class(field_info: FieldInfo) -> type[BaseModel] | None
     args = get_args(annotation)
     if len(args) < 2:
         return None
-    return _schema_class_from_annotation(args[1])
-
-
-def _sequence_item_union_model_schema_class_for_value(
-    field_info: FieldInfo,
-    value: Any,
-) -> type[BaseModel] | None:
-    annotation = _unwrap_schema_annotation(field_info.annotation)
-    if get_origin(annotation) not in {list, tuple, set, frozenset}:
-        return None
-
-    item_annotations = [arg for arg in get_args(annotation) if arg is not Ellipsis]
-    for item_annotation in item_annotations:
-        schema = _union_model_schema_class_for_value(
-            value,
-            field_info_from_annotation(item_annotation),
-        )
-        if schema is not None:
-            return schema
-    return None
-
-
-def _mapping_value_union_model_schema_class_for_value(
-    field_info: FieldInfo,
-    value: Any,
-) -> type[BaseModel] | None:
-    annotation = _unwrap_schema_annotation(field_info.annotation)
-    if get_origin(annotation) not in {dict, Mapping}:
-        return None
-
-    args = get_args(annotation)
-    if len(args) < 2:
-        return None
-    return _union_model_schema_class_for_value(
-        value,
-        field_info_from_annotation(args[1]),
-    )
+    return field_info_from_annotation(args[1])
 
 
 def _union_model_schema_class_for_value(

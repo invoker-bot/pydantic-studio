@@ -309,6 +309,29 @@ class TestSaveToml:
 
         assert not out.exists()
 
+    def test_save_rejects_mapping_list_model_explicit_none_that_reloads_as_default(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class Item(BaseModel):
+            name: str | None = "default"
+
+        class MappingListHost(BaseModel):
+            values: dict[str, list[Item]] = Field(
+                default_factory=lambda: {"group": [Item(name=None)]},
+            )
+
+        out = tmp_path / "mapping-list-explicit-null.toml"
+
+        with pytest.raises(
+            ValueError,
+            match=r"cannot represent explicit null at values\.group\.0\.name",
+        ):
+            save_toml(build_form_tree(MappingListHost), out)
+
+        assert not out.exists()
+
     def test_save_rejects_mapping_none_values_that_would_drop_keys(
         self, tmp_path: Path
     ) -> None:
@@ -387,6 +410,30 @@ class TestSaveToml:
         assert "enabled = true" in content
         assert "note" not in content
         assert load_toml(out, ListHost).to_instance().items == [Item()]
+
+    def test_save_omits_none_values_inside_model_mapping_items_in_lists(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class Item(BaseModel):
+            enabled: bool = True
+            note: str | None = None
+
+        class ListHost(BaseModel):
+            values: list[dict[str, Item]] = Field(
+                default_factory=lambda: [{"one": Item()}],
+            )
+
+        out = tmp_path / "model-map-list.toml"
+        tree = build_form_tree(ListHost)
+
+        save_toml(tree, out)
+
+        content = out.read_text(encoding="utf-8")
+        assert "enabled = true" in content
+        assert "note" not in content
+        assert load_toml(out, ListHost).to_instance().values == [{"one": Item()}]
 
     def test_save_omits_none_values_inside_union_model_list_items(
         self, tmp_path: Path
