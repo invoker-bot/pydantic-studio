@@ -106,3 +106,19 @@ def test_form_tree_set_value_writes_draft_when_path_set(tmp_path):
     saved = json.loads(tree.draft_path.read_text(encoding="utf-8"))
     name_field = next(f for f in saved["root"]["fields"] if f["name"] == "name")
     assert name_field["value"] == "live"
+
+
+def test_form_tree_undo_and_redo_update_live_draft(tmp_path):
+    tree = build_form_tree(Simple)
+    tree.draft_path = tmp_path / "live.json"
+
+    assert tree.set_value("name", "live").ok is True
+    assert draft_load(tree.draft_path, Simple).to_python()["name"] == "live"
+
+    assert tree.undo() is True
+    assert tree.root.find("name").value is None
+    assert draft_load(tree.draft_path, Simple).root.find("name").value is None
+
+    assert tree.redo() is True
+    assert tree.to_python()["name"] == "live"
+    assert draft_load(tree.draft_path, Simple).to_python()["name"] == "live"

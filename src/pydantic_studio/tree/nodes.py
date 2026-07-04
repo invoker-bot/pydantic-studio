@@ -4459,6 +4459,8 @@ class FormTree(BaseModel):
         self.cursor -= 1
         self.root = _snap.restore(self.snapshots[self.cursor], self.schema_class)
         _attach_runtime_annotations_to_group(self.root)
+        if self.draft_path is not None:
+            _snap.draft_save(self, self.draft_path)
         return True
 
     def redo(self) -> bool:
@@ -4470,6 +4472,8 @@ class FormTree(BaseModel):
         self.cursor += 1
         self.root = _snap.restore(self.snapshots[self.cursor], self.schema_class)
         _attach_runtime_annotations_to_group(self.root)
+        if self.draft_path is not None:
+            _snap.draft_save(self, self.draft_path)
         return True
 
     def _walk_to_union(self, path: str) -> UnionNode:
