@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tomllib
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr
@@ -79,6 +80,10 @@ class FillFieldAliasCollisionSchema(BaseModel):
     second: str = Field(default="two", serialization_alias="dup")
 
 
+class UnsupportedCallableSchema(BaseModel):
+    callback: Callable[[], None]
+
+
 class FillExcludedFieldSchema(BaseModel):
     visible: str = "shown"
     hidden: str = Field(default="secret", exclude=True)
@@ -147,6 +152,16 @@ class TestShow:
         assert result.exit_code != 0
         assert "module:class" in result.output.lower()
 
+    def test_show_unsupported_schema_reports_readable_error(self) -> None:
+        result = runner.invoke(
+            app,
+            ["show", "tests.unit.test_cli:UnsupportedCallableSchema"],
+        )
+
+        assert result.exit_code == 1
+        assert "show failed" in result.output.lower()
+        assert "No NodeBuilder registered" in result.output
+
 
 class TestVersion:
     def test_version_subcommand_prints_version(self) -> None:
@@ -201,6 +216,16 @@ class TestFill:
     def test_fill_unknown_schema_errors(self) -> None:
         result = runner.invoke(app, ["fill", "nosuch:Foo"])
         assert result.exit_code != 0
+
+    def test_fill_unsupported_schema_reports_readable_error(self) -> None:
+        result = runner.invoke(
+            app,
+            ["fill", "tests.unit.test_cli:UnsupportedCallableSchema"],
+        )
+
+        assert result.exit_code == 1
+        assert "fill failed" in result.output.lower()
+        assert "No NodeBuilder registered" in result.output
 
     def test_fill_unknown_output_extension_reports_file_path(self, tmp_path) -> None:
         out = tmp_path / "config.ini"

@@ -323,12 +323,23 @@ def _load_config_for_cli(file: Path, schema: type[BaseModel]) -> Any:
     """Load a config file for CLI commands, reporting parse/I/O errors cleanly."""
     from ruamel.yaml import YAMLError
 
+    from pydantic_studio.exceptions import PydanticStudioError
     from pydantic_studio.io.dispatch import load_config
 
     try:
         return load_config(file, schema)
-    except (OSError, ValueError, YAMLError) as e:
+    except (OSError, ValueError, YAMLError, PydanticStudioError) as e:
         typer.secho(f"{file}: could not load: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from e
+
+
+def _build_form_tree_for_cli(schema: type[BaseModel], command: str) -> Any:
+    from pydantic_studio.exceptions import PydanticStudioError
+
+    try:
+        return build_form_tree(schema)
+    except PydanticStudioError as e:
+        typer.secho(f"{command} failed: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from e
 
 
@@ -400,7 +411,7 @@ def show(target: str) -> None:
     ``mypkg.config:AppSettings``.
     """
     schema = _load_schema(target)
-    tree = build_form_tree(schema)
+    tree = _build_form_tree_for_cli(schema, "show")
     console = Console()
     root = Tree(f"[bold green]{schema.__module__}.{schema.__name__}[/bold green]")
     for child in tree.root.fields:
@@ -434,7 +445,7 @@ def fill(
     if out is not None:
         _validate_fill_output_path_or_exit(out)
     schema = _load_schema(target)
-    tree = build_form_tree(schema)
+    tree = _build_form_tree_for_cli(schema, "fill")
     if out is not None:
         _write_fill_output_for_cli(tree, out)
         typer.echo(f"Wrote {out}")
@@ -514,7 +525,6 @@ def edit(
     ),
 ) -> None:
     """Launch an editor for a Pydantic schema."""
-    from pydantic_studio import build_form_tree
     from pydantic_studio.exceptions import CancelledByUser, ValidationFailedError
 
     if file is not None:
@@ -527,7 +537,7 @@ def edit(
     if file is not None and file.exists():
         tree = _load_config_for_cli(file, schema)
     else:
-        tree = build_form_tree(schema)
+        tree = _build_form_tree_for_cli(schema, "edit")
 
     try:
         if frontend == "console":
