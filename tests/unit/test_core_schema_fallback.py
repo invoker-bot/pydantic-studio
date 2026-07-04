@@ -62,6 +62,36 @@ class StringRef:
         raise TypeError(value)
 
 
+class WireString:
+    """Wraps ``str`` and serializes to a distinct wire representation."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, _src: Any, _h: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_after_validator_function(
+            cls._validate,
+            core_schema.str_schema(),
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                lambda v: (
+                    f"wire:{v.value}" if isinstance(v, WireString) else f"wire:{v}"
+                ),
+                info_arg=False,
+            ),
+        )
+
+    @classmethod
+    def _validate(cls, value: Any) -> WireString:
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, str):
+            return cls(value.removeprefix("wire:"))
+        raise TypeError(value)
+
+
 class StringRefList:
     """Wraps ``list[str]``; uses wrap-validator semantics."""
 
@@ -425,6 +455,20 @@ def test_save_json_round_trips_custom_core_schema_container_and_scalar_wrappers(
     assert reloaded.when.value == date(2026, 1, 2)
     assert isinstance(reloaded.amount, Money)
     assert reloaded.amount.value == Decimal("12.34")
+
+
+def test_save_json_honors_custom_core_schema_serializer(tmp_path) -> None:
+    from pydantic_studio.io.json_ import load_json, save_json
+
+    class M(BaseModel):
+        token: WireString
+
+    out = tmp_path / "wire.json"
+
+    save_json(build_form_tree(M, existing={"token": "plain"}), out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {"token": "wire:plain"}
+    assert load_json(out, M).to_instance().token.value == "plain"
 
 
 # ---------- negative space ----------

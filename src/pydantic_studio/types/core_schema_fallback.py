@@ -109,8 +109,42 @@ class CoreSchemaFallbackBuilder:
         new_field_info = _augment_field_info(field_info, schema)
         new_field_info = _strip_or_unwrap_default(new_field_info, type_)
         node = self._registry.find(underlying).build(underlying, new_field_info, existing)
-        node.fallback_output_annotation = underlying
+        node.fallback_output_annotation = _fallback_output_annotation_from_schema(schema)
         return node
+
+
+def fallback_output_annotation_for_type(type_: type) -> type | None:
+    try:
+        schema = TypeAdapter(type_).core_schema
+    except Exception:
+        return None
+    return _fallback_output_annotation_from_schema(schema)
+
+
+def _fallback_output_annotation_from_schema(schema: Any) -> type | None:
+    if _schema_has_serialization(schema):
+        return None
+    return _schema_to_type(schema)
+
+
+def _schema_has_serialization(schema: Any) -> bool:
+    if not isinstance(schema, dict):
+        return False
+    if schema.get("serialization") is not None:
+        return True
+    for key in ("schema", "items_schema", "keys_schema", "values_schema"):
+        if _schema_has_serialization(schema.get(key)):
+            return True
+    choices = schema.get("choices")
+    if isinstance(choices, dict):
+        return any(_schema_has_serialization(choice) for choice in choices.values())
+    if isinstance(choices, list):
+        for choice in choices:
+            if isinstance(choice, tuple):
+                choice = choice[0]
+            if _schema_has_serialization(choice):
+                return True
+    return False
 
 
 def _resolve_underlying(type_: type) -> type | None:

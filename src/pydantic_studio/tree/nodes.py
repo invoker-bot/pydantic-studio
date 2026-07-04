@@ -1928,9 +1928,11 @@ def _fallback_output_annotation(annotation: Any) -> Any | None:
         return None
     if not hasattr(annotation, "__get_pydantic_core_schema__"):
         return None
-    from pydantic_studio.types.core_schema_fallback import _resolve_underlying
+    from pydantic_studio.types.core_schema_fallback import (
+        fallback_output_annotation_for_type,
+    )
 
-    return _resolve_underlying(annotation)
+    return fallback_output_annotation_for_type(annotation)
 
 
 def _sequence_item_annotation(seq: SequenceNode, index: int) -> Any | None:
