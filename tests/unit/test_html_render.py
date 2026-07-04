@@ -16,6 +16,7 @@ from pathlib import PurePosixPath
 from uuid import UUID
 
 from pydantic import BaseModel, Field, SecretBytes, SecretStr
+from ruamel.yaml import YAML
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.renderers.html.render import (
@@ -144,3 +145,45 @@ def test_render_yaml_preview_uses_saved_alias_keys() -> None:
 
     assert "api-key: secret" in out
     assert "api_key" not in out
+
+
+def test_render_yaml_preview_masks_secret_mapping_keys_without_error() -> None:
+    class M(BaseModel):
+        values: dict[SecretStr, str] = {
+            SecretStr("alpha-key"): "alpha value",
+            SecretStr("beta-key"): "beta value",
+        }
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert not out.startswith("<preview error")
+    assert "alpha-key" not in out
+    assert "beta-key" not in out
+    data = YAML(typ="safe").load(out)
+    assert data == {
+        "values": {
+            "**********": "alpha value",
+            "**********#2": "beta value",
+        }
+    }
+
+
+def test_render_yaml_preview_masks_secret_bytes_mapping_keys_without_error() -> None:
+    class M(BaseModel):
+        values: dict[SecretBytes, str] = {
+            SecretBytes(b"\xde\xad"): "binary value",
+            SecretBytes(b"token-two"): "ascii value",
+        }
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert not out.startswith("<preview error")
+    assert "dead" not in out
+    assert "746f6b656e2d74776f" not in out
+    data = YAML(typ="safe").load(out)
+    assert data == {
+        "values": {
+            "**********": "binary value",
+            "**********#2": "ascii value",
+        }
+    }

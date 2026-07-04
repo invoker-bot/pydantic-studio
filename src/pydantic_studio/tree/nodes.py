@@ -2316,6 +2316,10 @@ def _plain_secret_output_value(node: SecretNode, *, mask: bool) -> Any:
     return bytes(node.value).hex()
 
 
+def _masked_secret_mapping_key(index: int) -> str:
+    return "**********" if index == 0 else f"**********#{index + 1}"
+
+
 def _dump_mapping_value_node(
     node: Any,
     annotation: Any,
@@ -2394,14 +2398,19 @@ def _overlay_plain_secret_output_values(
         ):
             value_annotation = _mapping_value_annotation(node)
             out: dict[Any, Any] = {}
+            masked_secret_index = 0
             for key_node, value_node in node.entries:
                 if (
                     isinstance(key_node, SecretNode)
                     and key_node.validation_field_info is None
                 ):
-                    target_key = _json_safe_any_key(
-                        _plain_secret_output_value(key_node, mask=mask)
-                    )
+                    if mask:
+                        target_key = _masked_secret_mapping_key(masked_secret_index)
+                        masked_secret_index += 1
+                    else:
+                        target_key = _json_safe_any_key(
+                            _plain_secret_output_value(key_node, mask=False)
+                        )
                 else:
                     target_key = _json_safe_any_key(key_node.to_python())
                 if target_key in out:
