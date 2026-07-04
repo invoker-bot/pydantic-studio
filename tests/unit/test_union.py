@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import pytest
@@ -63,6 +64,18 @@ class _ForbidExtraUnionHolder(BaseModel):
 
 class _RequiredUnionHolder(BaseModel):
     value: int | str
+
+
+class _UnsupportedUnionHolder(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    value: int | Callable[[int], int] = 1
+
+
+class _UnsupportedFirstRequiredUnionHolder(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    value: Callable[[int], int] | int
 
 
 class _IntBoolUnionHolder(BaseModel):
@@ -783,6 +796,70 @@ def test_select_variant_rejects_explicit_none_seed_without_mutating() -> None:
     assert val.selected_index == 1
     assert isinstance(val.selected, StringNode)
     assert val.selected.value == "keep-me"
+    assert tree.snapshots == []
+
+
+def test_select_variant_rejects_unsupported_variant_without_mutating() -> None:
+    tree = build_form_tree(_UnsupportedUnionHolder)
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 0
+    assert isinstance(val.selected, IntNode)
+    assert val.selected.value == 1
+
+    result = tree.select_variant("value", 1)
+
+    assert result.ok is False
+    assert result.errors == (
+        "No NodeBuilder registered for type: collections.abc.Callable[[int], int]",
+    )
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 0
+    assert isinstance(val.selected, IntNode)
+    assert val.selected.value == 1
+    assert tree.snapshots == []
+
+
+def test_set_value_skips_unsupported_union_variant_and_accepts_supported_later() -> None:
+    tree = build_form_tree(_UnsupportedFirstRequiredUnionHolder)
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index is None
+    assert val.selected is None
+
+    result = tree.set_value("value", 2)
+
+    assert result.ok is True
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 1
+    assert isinstance(val.selected, IntNode)
+    assert val.selected.value == 2
+
+
+def test_set_value_reports_unsupported_union_variant_without_mutating() -> None:
+    tree = build_form_tree(_UnsupportedUnionHolder)
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 0
+    assert isinstance(val.selected, IntNode)
+    assert val.selected.value == 1
+
+    result = tree.set_value("value", "not-an-int")
+
+    assert result.ok is False
+    assert result.errors == (
+        "no union variant accepted value: "
+        "variant 0 (builtins.int): expected int, got str; "
+        "variant 1 (collections.abc.Callable): "
+        "No NodeBuilder registered for type: collections.abc.Callable[[int], int]",
+    )
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 0
+    assert isinstance(val.selected, IntNode)
+    assert val.selected.value == 1
     assert tree.snapshots == []
 
 

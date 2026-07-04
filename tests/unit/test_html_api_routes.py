@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.renderers.html import StudioServer
@@ -63,6 +63,12 @@ class _WithUnsupportedCallbackList(BaseModel):
 
 class _WithUnsupportedCallbacks(BaseModel):
     callbacks: dict[str, Callable[[], None]]
+
+
+class _WithUnsupportedUnion(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    value: int | Callable[[int], int] = 1
 
 
 def _client(existing: dict | None = None) -> TestClient:
@@ -396,6 +402,29 @@ def test_api_mutations_set_value_with_unsupported_mapping_value_returns_validati
     callbacks = server.tree.root.find("callbacks")
     assert callbacks is not None
     assert callbacks.entries == []
+
+
+def test_api_mutations_set_value_with_unsupported_union_variant_returns_validation_error() -> None:
+    tree = build_form_tree(_WithUnsupportedUnion)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/mutations",
+        json={"op": "set_value", "path": "value", "value": "not-an-int"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"]["ok"] is False
+    assert any(
+        "No NodeBuilder registered" in error
+        for error in body["mutation_result"]["errors"]
+    )
+    value = server.tree.root.find("value")
+    assert value is not None
+    assert value.selected_index == 0
+    assert value.selected.value == 1
 
 
 def test_api_submit_marks_server_submitted_and_returns_ok() -> None:

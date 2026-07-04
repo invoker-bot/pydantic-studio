@@ -4235,7 +4235,12 @@ class FormTree(BaseModel):
         errors_by_variant: list[str] = []
         for index, type_name in enumerate(union.variant_type_names):
             variant_type = _union_variant_annotation(union, index)
-            builder = reg.find(variant_type)
+            builder_result, builder = self._find_node_builder(reg, variant_type)
+            if not builder_result.ok:
+                detail = ", ".join(builder_result.errors)
+                errors_by_variant.append(f"variant {index} ({type_name}): {detail}")
+                continue
+            assert builder is not None
             selected, errors = _build_seeded_node(
                 builder,
                 variant_type,
@@ -5009,7 +5014,10 @@ class FormTree(BaseModel):
         v_type = _union_variant_annotation(union, variant_index)
         if variant_index == union.selected_index and seed is _UNSET_VALUE:
             return ValidationResult.ok()
-        builder = default_registry().find(v_type)
+        builder_result, builder = self._find_node_builder(default_registry(), v_type)
+        if not builder_result.ok:
+            return builder_result
+        assert builder is not None
         new_selected, errors = _build_seeded_node(
             builder, v_type, field_info_from_annotation(v_type), seed
         )
