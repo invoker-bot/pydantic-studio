@@ -94,6 +94,21 @@ class FieldValidatorDictHost(BaseModel):
         return value
 
 
+class TypeErrorMappingValue(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def reject_bad_name(cls, value: str) -> str:
+        if value == "bad":
+            raise TypeError("bad mapping value")
+        return value
+
+
+class TypeErrorMappingValueHost(BaseModel):
+    values: dict[str, TypeErrorMappingValue] = Field(default_factory=dict)
+
+
 def _reject_null_mapping(value: Any) -> Any:
     if value is None:
         raise ValueError("null mapping blocked")
@@ -631,6 +646,23 @@ def test_set_value_rejects_container_plain_validator_without_mutating() -> None:
     assert result.errors == ("Value error, empty mapping blocked",)
     assert values.to_python() == {"a": 1}
     assert tree.snapshots == []
+
+
+def test_set_value_rejects_mapping_value_type_errors_without_mutating() -> None:
+    tree = build_form_tree(TypeErrorMappingValueHost)
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+    snapshots_before = list(tree.snapshots)
+    cursor_before = tree.cursor
+
+    result = tree.set_value("values", {"first": {"name": "bad"}})
+
+    assert result.ok is False
+    assert result.errors == ("['first']: bad mapping value",)
+    assert values.to_python() == {}
+    assert values.error == "['first']: bad mapping value"
+    assert tree.snapshots == snapshots_before
+    assert tree.cursor == cursor_before
 
 
 def test_set_value_replaces_mapping_entries_and_undoes() -> None:

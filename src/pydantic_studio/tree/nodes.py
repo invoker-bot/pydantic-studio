@@ -5332,7 +5332,7 @@ class FormTree(BaseModel):
             assert item_builder is not None
             try:
                 probe = item_builder.build(item_type, item_field, None)
-            except ValidationError as exc:
+            except Exception as exc:
                 errors.extend(
                     f"[{index}]: {message}"
                     for message in _validation_error_messages(exc)
@@ -5340,18 +5340,21 @@ class FormTree(BaseModel):
                 continue
 
             _attach_runtime_annotations_to_node(probe, item_type, item_field)
-            value_errors = _validate_seed_against_node(
-                probe,
-                raw_value,
-                none_is_absent=False,
-            )
+            try:
+                value_errors = _validate_seed_against_node(
+                    probe,
+                    raw_value,
+                    none_is_absent=False,
+                )
+            except Exception as exc:
+                value_errors = _validation_error_messages(exc)
             if value_errors:
                 errors.extend(f"[{index}]: {message}" for message in value_errors)
                 continue
 
             try:
                 child = item_builder.build(item_type, item_field, raw_value)
-            except ValidationError as exc:
+            except Exception as exc:
                 errors.extend(
                     f"[{index}]: {message}"
                     for message in _validation_error_messages(exc)
@@ -5736,19 +5739,29 @@ class FormTree(BaseModel):
                 if not value_builder_result.ok:
                     return value_builder_result, []
                 assert value_builder is not None
-            key_probe = key_builder.build(key_type, key_field, None)
+            try:
+                key_probe = key_builder.build(key_type, key_field, None)
+            except Exception as exc:
+                errors.extend(
+                    f"key {raw_key!r}: {message}"
+                    for message in _validation_error_messages(exc)
+                )
+                continue
             _attach_runtime_annotations_to_node(key_probe, key_type, key_field)
-            key_errors = _validate_seed_against_node(
-                key_probe,
-                raw_key,
-                none_is_absent=False,
-            )
+            try:
+                key_errors = _validate_seed_against_node(
+                    key_probe,
+                    raw_key,
+                    none_is_absent=False,
+                )
+            except Exception as exc:
+                key_errors = _validation_error_messages(exc)
             if key_errors:
                 errors.extend(f"key {raw_key!r}: {message}" for message in key_errors)
                 continue
             try:
                 key_node = key_builder.build(key_type, key_field, raw_key)
-            except ValidationError as exc:
+            except Exception as exc:
                 errors.extend(
                     f"key {raw_key!r}: {message}"
                     for message in _validation_error_messages(exc)
@@ -5768,19 +5781,29 @@ class FormTree(BaseModel):
                 errors.append(f"duplicate key {normalized_key!r}")
                 continue
 
-            value_probe = value_builder.build(value_type, value_field, None)
+            try:
+                value_probe = value_builder.build(value_type, value_field, None)
+            except Exception as exc:
+                errors.extend(
+                    f"[{raw_key!r}]: {message}"
+                    for message in _validation_error_messages(exc)
+                )
+                continue
             _attach_runtime_annotations_to_node(value_probe, value_type, value_field)
-            value_errors = _validate_seed_against_node(
-                value_probe,
-                raw_value,
-                none_is_absent=False,
-            )
+            try:
+                value_errors = _validate_seed_against_node(
+                    value_probe,
+                    raw_value,
+                    none_is_absent=False,
+                )
+            except Exception as exc:
+                value_errors = _validation_error_messages(exc)
             if value_errors:
                 errors.extend(f"[{raw_key!r}]: {message}" for message in value_errors)
                 continue
             try:
                 value_node = value_builder.build(value_type, value_field, raw_value)
-            except ValidationError as exc:
+            except Exception as exc:
                 errors.extend(
                     f"[{raw_key!r}]: {message}"
                     for message in _validation_error_messages(exc)

@@ -77,6 +77,21 @@ class FieldValidatorListHost(BaseModel):
         return value
 
 
+class TypeErrorSequenceItem(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def reject_bad_name(cls, value: str) -> str:
+        if value == "bad":
+            raise TypeError("bad sequence item")
+        return value
+
+
+class TypeErrorSequenceItemHost(BaseModel):
+    values: list[TypeErrorSequenceItem] = Field(default_factory=list)
+
+
 def _reject_null_sequence(value: Any) -> Any:
     if value is None:
         raise ValueError("null sequence blocked")
@@ -741,6 +756,23 @@ def test_set_value_rejects_container_plain_validator_without_mutating() -> None:
     assert result.errors == ("Value error, empty sequence blocked",)
     assert values.to_python() == [1]
     assert tree.snapshots == []
+
+
+def test_set_value_rejects_sequence_item_type_errors_without_mutating() -> None:
+    tree = build_form_tree(TypeErrorSequenceItemHost)
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+    snapshots_before = list(tree.snapshots)
+    cursor_before = tree.cursor
+
+    result = tree.set_value("values", [{"name": "bad"}])
+
+    assert result.ok is False
+    assert result.errors == ("[0]: bad sequence item",)
+    assert values.to_python() == []
+    assert values.error == "[0]: bad sequence item"
+    assert tree.snapshots == snapshots_before
+    assert tree.cursor == cursor_before
 
 
 def test_set_value_rejects_invalid_sequence_item_without_mutating() -> None:
