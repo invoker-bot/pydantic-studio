@@ -30,6 +30,7 @@ from pydantic_studio.tree.nodes import (
     SequenceNode,
     UnionNode,
     _field_excluded,
+    _field_excluded_for_value,
     _json_safe_any_value,
 )
 
@@ -162,6 +163,12 @@ def _stub_value(node: Any) -> Any:
             field_info = node.schema_class.model_fields.get(child.name)
             if field_info is not None and _field_excluded(field_info):
                 continue
+            child_value = _stub_value(child)
+            if field_info is not None and _field_excluded_for_value(
+                field_info,
+                child_value,
+            ):
+                continue
             output_key = _stub_output_key_for_child(node, child)
             if output_key in group_out:
                 msg = (
@@ -169,7 +176,7 @@ def _stub_value(node: Any) -> Any:
                     "after field alias normalization"
                 )
                 raise ValueError(msg)
-            group_out[output_key] = _stub_value(child)
+            group_out[output_key] = child_value
         return group_out
     if isinstance(node, SequenceNode):
         return [_stub_value(item) for item in node.items]

@@ -101,6 +101,22 @@ def test_save_draft_yaml_omits_excluded_fields(tmp_path: Path) -> None:
     }
 
 
+def test_save_draft_yaml_omits_exclude_if_fields(tmp_path: Path) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class ExcludeIfDraft(BaseModel):
+        visible: str = "shown"
+        hidden: str = Field(default="omit", exclude_if=lambda value: value == "omit")
+
+    out = tmp_path / "draft.yaml"
+
+    save_draft_yaml(build_form_tree(ExcludeIfDraft), out)
+
+    assert YAML(typ="safe").load(out.read_text(encoding="utf-8")) == {
+        "visible": "shown"
+    }
+
+
 def test_save_draft_yaml_uses_aliases_inside_selected_union_branch(
     tmp_path: Path,
 ) -> None:

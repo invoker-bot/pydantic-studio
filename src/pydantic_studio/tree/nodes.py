@@ -1671,6 +1671,13 @@ def _field_excluded(field_info: Any) -> bool:
     return bool(getattr(field_info, "exclude", False))
 
 
+def _field_excluded_for_value(field_info: Any, value: Any) -> bool:
+    if _field_excluded(field_info):
+        return True
+    exclude_if = getattr(field_info, "exclude_if", None)
+    return bool(exclude_if(value)) if callable(exclude_if) else False
+
+
 def _key_present(data: dict[Any, Any], key: Any) -> Any:
     with contextlib.suppress(TypeError):
         if key in data:
@@ -2235,7 +2242,7 @@ def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
             field_info = node.schema_class.model_fields.get(child.name)
             if field_info is None:
                 continue
-            if _field_excluded(field_info):
+            if _field_excluded_for_value(field_info, child.to_python()):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:
@@ -2278,7 +2285,7 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
             field_info = node.schema_class.model_fields.get(child.name)
             if field_info is None:
                 continue
-            if _field_excluded(field_info):
+            if _field_excluded_for_value(field_info, child.to_python()):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:
@@ -2420,7 +2427,10 @@ def _reject_duplicate_group_output_keys(node: GroupNode, *, by_alias: bool) -> N
     seen: set[str] = set()
     for child in node.fields:
         field_info = node.schema_class.model_fields.get(child.name)
-        if field_info is not None and _field_excluded(field_info):
+        if field_info is not None and _field_excluded_for_value(
+            field_info,
+            child.to_python(),
+        ):
             continue
         output_key = (
             _field_output_key(child.name, field_info, by_alias=by_alias)
@@ -2437,6 +2447,12 @@ def _reject_duplicate_output_keys_in_tree(node: Any, *, by_alias: bool) -> None:
     if isinstance(node, GroupNode):
         _reject_duplicate_group_output_keys(node, by_alias=by_alias)
         for child in node.fields:
+            field_info = node.schema_class.model_fields.get(child.name)
+            if field_info is not None and _field_excluded_for_value(
+                field_info,
+                child.to_python(),
+            ):
+                continue
             _reject_duplicate_output_keys_in_tree(child, by_alias=by_alias)
         return
     if isinstance(node, SequenceNode):
@@ -2489,7 +2505,7 @@ def _overlay_plain_secret_output_values(
             field_info = node.schema_class.model_fields.get(child.name)
             if field_info is None:
                 continue
-            if _field_excluded(field_info):
+            if _field_excluded_for_value(field_info, child.to_python()):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:

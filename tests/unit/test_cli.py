@@ -72,6 +72,11 @@ class FillExcludedFieldSchema(BaseModel):
     hidden: str = Field(default="secret", exclude=True)
 
 
+class FillExcludeIfFieldSchema(BaseModel):
+    visible: str = "shown"
+    hidden: str = Field(default="omit", exclude_if=lambda value: value == "omit")
+
+
 def test_cli_module_docstring_describes_current_command_surface() -> None:
     docstring = cli_module.__doc__ or ""
 
@@ -330,6 +335,28 @@ class TestFill:
                 [
                     "fill",
                     "tests.unit.test_cli:FillExcludedFieldSchema",
+                    "--out",
+                    str(out),
+                ],
+            )
+
+            assert result.exit_code == 0
+            assert loader(out.read_text(encoding="utf-8")) == {"visible": "shown"}
+
+    def test_fill_omits_exclude_if_fields(self, tmp_path) -> None:
+        loaders = {
+            ".yaml": lambda text: yaml.load(text),
+            ".json": json.loads,
+            ".toml": tomllib.loads,
+        }
+
+        for suffix, loader in loaders.items():
+            out = tmp_path / f"exclude-if{suffix}"
+            result = runner.invoke(
+                app,
+                [
+                    "fill",
+                    "tests.unit.test_cli:FillExcludeIfFieldSchema",
                     "--out",
                     str(out),
                 ],

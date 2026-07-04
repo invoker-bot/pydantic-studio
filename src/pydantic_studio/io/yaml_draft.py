@@ -23,6 +23,7 @@ from pydantic_studio.tree.nodes import (
     SequenceNode,
     UnionNode,
     _field_excluded,
+    _field_excluded_for_value,
     _masked_secret_mapping_key,
 )
 
@@ -81,6 +82,8 @@ def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
         if field_info is not None and _field_excluded(field_info):
             continue
         value = child.to_python()
+        if field_info is not None and _field_excluded_for_value(field_info, value):
+            continue
         if value is None:
             if child.emit_null:
                 value = None
