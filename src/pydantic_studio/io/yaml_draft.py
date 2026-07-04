@@ -6,8 +6,9 @@ import os
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
+from pydantic import TypeAdapter
 from pydantic_core import to_jsonable_python
 
 from pydantic_studio.io.yaml import (
@@ -29,6 +30,9 @@ from pydantic_studio.tree.nodes import (
 
 if TYPE_CHECKING:
     from pydantic_studio.tree.nodes import FormTree
+
+
+_NO_SCHEMA_SERIALIZER = object()
 
 
 def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
@@ -126,6 +130,10 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
     if value is None:
         return None
 
+    serialized = _schema_serialized_draft_value(node, value)
+    if serialized is not _NO_SCHEMA_SERIALIZER:
+        return serialized
+
     if isinstance(node, GroupNode):
         if getattr(node.schema_class, "__pydantic_root_model__", False):
             root = node.find("root")
@@ -175,6 +183,28 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
         return bytes(secret_value).hex()
 
     return _json_safe_draft_value(value)
+
+
+def _schema_serialized_draft_value(node: Any, value: Any) -> Any:
+    field_info = getattr(node, "serializer_field_info", None)
+    if field_info is None:
+        return _NO_SCHEMA_SERIALIZER
+    try:
+        adapter = TypeAdapter(_annotation_with_metadata(field_info))
+        return adapter.dump_python(
+            adapter.validate_python(value),
+            mode="json",
+            fallback=_json_safe_draft_value,
+        )
+    except Exception:
+        return _NO_SCHEMA_SERIALIZER
+
+
+def _annotation_with_metadata(field_info: Any) -> Any:
+    annotation: Any = field_info.annotation
+    if field_info.metadata:
+        annotation = Annotated[tuple([annotation, *field_info.metadata])]
+    return annotation
 
 
 def _to_draft_mapping_key(node: Any) -> Any:

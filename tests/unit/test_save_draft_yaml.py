@@ -4,11 +4,19 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr
+from pydantic import (
+    BaseModel,
+    Field,
+    PlainSerializer,
+    PlainValidator,
+    RootModel,
+    SecretBytes,
+    SecretStr,
+)
 from ruamel.yaml import YAML
 
 from pydantic_studio import build_form_tree
@@ -189,6 +197,54 @@ def test_save_draft_yaml_preserves_plain_secret_values(tmp_path: Path) -> None:
     reloaded = load_yaml(out, SecretDraft)
     assert reloaded.root.find("api_key").value == "change-me"
     assert reloaded.root.find("token").value == b"token"
+
+
+def test_save_draft_yaml_preserves_annotated_secret_serializer(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class CodecError(RuntimeError):
+        pass
+
+    def encode(plain: str) -> str:
+        return f"ENC[{plain}]"
+
+    def decode(token: str) -> str:
+        if token.startswith("ENC[") and token.endswith("]"):
+            return token[4:-1]
+        raise CodecError(f"not a token: {token!r}")
+
+    def decrypt_secret(value: str | SecretStr) -> SecretStr:
+        if isinstance(value, SecretStr):
+            return value
+        return SecretStr(decode(value))
+
+    EncryptedSecret = Annotated[
+        SecretStr,
+        PlainSerializer(lambda s: encode(s.get_secret_value()), return_type=str),
+        PlainValidator(decrypt_secret),
+    ]
+
+    class SecretDraft(BaseModel):
+        api_key: EncryptedSecret
+        leverage: int = 1
+
+    out = tmp_path / "draft.yaml"
+    tree = build_form_tree(
+        SecretDraft,
+        existing={"api_key": "ENC[real]", "leverage": 2},
+    )
+    assert tree.set_value("leverage", 5).ok is True
+
+    save_draft_yaml(tree, out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert data == {"api_key": "ENC[real]", "leverage": 5}
+    reloaded = load_yaml(out, SecretDraft)
+    assert reloaded.root.find("api_key").value == "real"
+    assert reloaded.root.find("leverage").value == 5
 
 
 def test_save_draft_yaml_serializes_binary_values_as_hex(tmp_path: Path) -> None:
