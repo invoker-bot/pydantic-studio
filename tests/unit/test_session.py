@@ -31,6 +31,14 @@ class _TupleStringKeyDictSchema(BaseModel):
     routes: dict[tuple[str, str], str]
 
 
+class _VariantSameEmail(BaseModel):
+    name: str = "same"
+
+
+class _VariantSameSlack(BaseModel):
+    name: str = "same"
+
+
 class _OpaqueValue:
     def __str__(self) -> str:
         return "opaque-value"
@@ -193,6 +201,34 @@ def test_dirty_tracks_tree_changes() -> None:
     assert session.dirty is False
     tree.set_value("name", "changed")
     assert session.dirty is True
+
+
+def test_dirty_tracks_root_variant_switch_when_values_are_same() -> None:
+    from pydantic_studio.variants import (
+        VariantRegistry,
+        VariantSpec,
+        build_variant_form_tree,
+    )
+
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=_VariantSameEmail),
+                VariantSpec(id="slack", model=_VariantSameSlack),
+            ]
+        ),
+        selected_id="email",
+    )
+    session = EditSession(tree=tree)
+
+    assert session.dirty is False
+    result = tree.select_root_variant("slack")
+
+    assert result.ok is True
+    assert tree.to_python() == {"name": "same"}
+    assert session.dirty is True
+    assert session.submit().ok is True
+    assert session.dirty is False
 
 
 def test_dirty_does_not_treat_initial_identity_any_value_as_changed() -> None:

@@ -133,7 +133,24 @@ def _validate_readonly_paths(readonly_paths: Iterable[str]) -> frozenset[str]:
 
 
 def _session_state(tree: FormTree) -> object:
-    return _copy_session_state(tree.to_python())
+    return (_schema_session_state(tree), _copy_session_state(tree.to_python()))
+
+
+def _schema_session_state(tree: FormTree) -> object:
+    schema_class = tree.schema_class
+    schema_identity = (
+        None
+        if schema_class is None
+        else (schema_class, tree.schema_name)
+    )
+    if tree.variant is None:
+        return (schema_identity, None)
+    return (
+        schema_identity,
+        tree.variant.selected_id,
+        tree.variant.discriminator,
+        tree.variant.persistence,
+    )
 
 
 def _copy_session_state(value: object) -> object:
