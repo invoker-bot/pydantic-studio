@@ -186,6 +186,31 @@ class TestLoadYaml:
         assert tree.to_instance().items == {"primary": Item(known="yes")}
         assert "items.primary.stale" in captured.err
 
+    def test_load_union_model_unknown_field_warns_with_path(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        class Payload(BaseModel):
+            known: str = "ok"
+
+        class UnionConfig(BaseModel):
+            value: str | Payload
+
+        src = tmp_path / "union-model.yaml"
+        src.write_text(
+            "value:\n"
+            "  known: yes\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+
+        tree = load_yaml(src, UnionConfig)
+        captured = capsys.readouterr()
+
+        assert tree.to_instance() == UnionConfig(value=Payload(known="yes"))
+        assert "value.stale" in captured.err
+
     def test_load_nested_root_model_mapping_value_does_not_warn_as_unknown(
         self,
         tmp_path: Path,
@@ -833,6 +858,35 @@ class TestSaveYamlPreservesComments:
         content = src.read_text(encoding="utf-8")
         assert "stale" not in content
         assert "inner.stale" in captured.err
+
+    def test_union_model_unknown_field_warns_and_is_dropped_on_save(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from pydantic_studio import save_yaml
+
+        class Payload(BaseModel):
+            known: str = "ok"
+
+        class UnionConfig(BaseModel):
+            value: str | Payload
+
+        src = tmp_path / "union-model.yaml"
+        src.write_text(
+            "value:\n"
+            "  known: yes\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+        tree = load_yaml(src, UnionConfig)
+        capsys.readouterr()
+        save_yaml(tree, src)
+        captured = capsys.readouterr()
+
+        content = src.read_text(encoding="utf-8")
+        assert "stale" not in content
+        assert "value.stale" in captured.err
 
     def test_list_item_unknown_field_warns_and_is_dropped_on_save(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

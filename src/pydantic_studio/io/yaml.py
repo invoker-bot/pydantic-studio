@@ -26,7 +26,13 @@ from ruamel.yaml.comments import CommentedMap
 from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.types.aliases import InputPath, field_input_paths, top_level_input_keys
-from pydantic_studio.types.annotated import get_union_args, is_optional_type, strip_annotated
+from pydantic_studio.types.annotated import (
+    get_union_args,
+    is_optional_type,
+    is_union_type,
+    strip_annotated,
+)
+from pydantic_studio.types.transforms import field_info_from_annotation, validate_existing
 
 if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
@@ -493,6 +499,11 @@ def _unknown_key_paths_for_field_value(
                 paths.extend(
                     _unknown_key_paths(item, mapping_value_schema, f"{path}.{item_key}.")
                 )
+    union_candidate_paths = [
+        _unknown_key_paths_for_field_value(value, variant_field_info, path)
+        for variant_field_info in _valid_true_union_variant_field_infos(value, field_info)
+    ]
+    paths.extend(_paths_unknown_to_every_candidate(union_candidate_paths))
     return paths
 
 
@@ -681,7 +692,44 @@ def _dropped_source_key_paths_for_field_value(
                         f"{path}.{item_key}.",
                     )
                 )
+    union_candidate_paths = [
+        _dropped_source_key_paths_for_field_value(
+            value,
+            nested_data,
+            variant_field_info,
+            path,
+        )
+        for variant_field_info in _valid_true_union_variant_field_infos(value, field_info)
+    ]
+    paths.extend(_paths_unknown_to_every_candidate(union_candidate_paths))
     return paths
+
+
+def _valid_true_union_variant_field_infos(
+    value: object,
+    field_info: FieldInfo,
+) -> tuple[FieldInfo, ...]:
+    variants = _true_union_variants(field_info.annotation)
+    if not variants:
+        return ()
+
+    valid_variants: list[FieldInfo] = []
+    for variant in variants:
+        variant_field_info = field_info_from_annotation(variant)
+        try:
+            validate_existing(variant_field_info, value)
+        except Exception:
+            continue
+        valid_variants.append(variant_field_info)
+    return tuple(valid_variants)
+
+
+def _true_union_variants(annotation: Any) -> tuple[Any, ...]:
+    annotation = strip_annotated(annotation)
+    if not is_union_type(annotation):
+        return ()
+    variants = tuple(arg for arg in get_union_args(annotation) if arg is not type(None))
+    return variants if len(variants) > 1 else ()
 
 
 def _warn_unknown_yaml_fields(paths: list[str]) -> None:
