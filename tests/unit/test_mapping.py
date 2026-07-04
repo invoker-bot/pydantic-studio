@@ -630,6 +630,20 @@ def test_set_value_rejects_normalized_duplicate_mapping_keys_without_mutating() 
     assert tree.snapshots == []
 
 
+def test_set_value_rejects_incomparable_mapping_keys_without_mutating() -> None:
+    tree = build_form_tree(WithAnyKeyDict, existing={"values": {"old": 1}})
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+    key = ExplodingEqKey()
+
+    result = tree.set_value("values", {key: 1, "safe": 2})
+
+    assert result.ok is False
+    assert result.errors == ("could not compare mapping key 'safe': comparison exploded",)
+    assert values.to_python() == {"old": 1}
+    assert tree.snapshots == []
+
+
 def test_to_instance_rejects_existing_normalized_duplicate_mapping_keys() -> None:
     tree = build_form_tree(
         WithPathDict,

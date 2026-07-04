@@ -4638,7 +4638,14 @@ class FormTree(BaseModel):
 
             _attach_runtime_annotations_to_node(key_node, key_type, key_field)
             normalized_key = key_node.to_python()
-            if any(existing_key == normalized_key for existing_key in normalized_keys):
+            try:
+                duplicate = any(
+                    existing_key == normalized_key for existing_key in normalized_keys
+                )
+            except Exception as exc:
+                errors.append(f"could not compare mapping key {normalized_key!r}: {exc}")
+                continue
+            if duplicate:
                 errors.append(f"duplicate key {normalized_key!r}")
                 continue
 
