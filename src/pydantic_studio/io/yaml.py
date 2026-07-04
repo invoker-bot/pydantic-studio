@@ -19,20 +19,30 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard, get_args, get_origin
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
 from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
-from pydantic_studio.types.aliases import InputPath, field_input_paths, top_level_input_keys
+from pydantic_studio.types.aliases import (
+    InputPath,
+    field_input_paths,
+    input_value_or_missing_for_field,
+    is_missing_input_value,
+    top_level_input_keys,
+)
 from pydantic_studio.types.annotated import (
     get_union_args,
     is_optional_type,
     is_union_type,
     strip_annotated,
 )
-from pydantic_studio.types.transforms import field_info_from_annotation, validate_existing
+from pydantic_studio.types.transforms import (
+    field_info_from_annotation,
+    missing_only_validation_input,
+    validate_existing,
+)
 
 if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
@@ -487,6 +497,11 @@ def _declared_field_validation_fingerprint(
 ) -> object:
     try:
         instance = schema.model_validate(data, by_name=True)
+    except ValidationError as exc:
+        available, transformed = missing_only_validation_input(exc)
+        if not available or not isinstance(transformed, Mapping):
+            return _VALIDATION_FAILED
+        return _partial_declared_field_validation_fingerprint(schema, transformed)
     except Exception:
         return _VALIDATION_FAILED
     return {
@@ -494,6 +509,18 @@ def _declared_field_validation_fingerprint(
         for field_name in schema.model_fields
         if hasattr(instance, field_name)
     }
+
+
+def _partial_declared_field_validation_fingerprint(
+    schema: type[BaseModel],
+    data: Mapping[Any, Any],
+) -> object:
+    fingerprint: dict[str, tuple[Any, bool]] = {}
+    for field_name, field_info in schema.model_fields.items():
+        value = input_value_or_missing_for_field(data, field_name, field_info)
+        if not is_missing_input_value(value):
+            fingerprint[field_name] = (value, True)
+    return fingerprint
 
 
 def _validation_fingerprints_equal(left: object, right: object) -> bool:

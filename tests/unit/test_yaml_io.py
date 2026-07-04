@@ -543,6 +543,38 @@ class TestLoadYaml:
         assert "profile.stale" in captured.err
         assert "profile.legacy_tag" not in captured.err
 
+    def test_load_model_before_validator_consumed_key_with_missing_required_field(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        class Profile(BaseModel):
+            required: str
+            tag: str = "default"
+
+            @model_validator(mode="before")
+            @classmethod
+            def accept_legacy_tag(cls, data: Any) -> Any:
+                if isinstance(data, dict) and "tag" not in data and "legacy_tag" in data:
+                    return {**data, "tag": data["legacy_tag"]}
+                return data
+
+        class Config(BaseModel):
+            profile: Profile
+
+        src = tmp_path / "model-before-partial.yaml"
+        src.write_text(
+            "profile:\n"
+            "  legacy_tag: raw\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+
+        tree = load_yaml(src, Config)
+        captured = capsys.readouterr()
+
+        assert tree.root.find("profile").find("tag").value == "raw"
+        assert "profile.stale" in captured.err
+        assert "profile.legacy_tag" not in captured.err
+
     def test_load_missing_file_raises(self, tmp_path: Path) -> None:
         src = tmp_path / "nonexistent.yaml"
         with pytest.raises(FileNotFoundError):

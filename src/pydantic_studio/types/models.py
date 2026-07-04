@@ -18,6 +18,7 @@ from pydantic_studio.types.aliases import (
 )
 from pydantic_studio.types.annotated import is_literal_type, is_optional_type, strip_annotated
 from pydantic_studio.types.transforms import (
+    missing_only_validation_input,
     parse_existing_if_transforming,
     validate_existing,
 )
@@ -71,6 +72,21 @@ def _validated_existing_model(model_type: type[BaseModel], seed: Any) -> BaseMod
         return model_type.model_validate(seed, by_name=True)
     except ValidationError:
         return None
+
+
+def _missing_only_transformed_model_input(
+    model_type: type[BaseModel],
+    seed: Any,
+) -> dict[str, Any] | None:
+    if seed is None or isinstance(seed, model_type):
+        return None
+    try:
+        model_type.model_validate(seed, by_name=True)
+    except ValidationError as exc:
+        available, transformed = missing_only_validation_input(exc)
+        if available and isinstance(transformed, dict):
+            return transformed
+    return None
 
 
 def _field_validator_fields(model_type: type[BaseModel]) -> set[str]:
@@ -197,6 +213,13 @@ class GroupBuilder:
             validated_seed = _validated_existing_model(model_type, validation_seed)
         else:
             validated_seed = None
+        if has_model_validators and validated_seed is None:
+            partial_input = _missing_only_transformed_model_input(
+                model_type,
+                validation_seed,
+            )
+            if partial_input is not None:
+                existing_dict = partial_input
         if has_model_validators and validated_seed is not None:
             validator_fields |= _model_validator_changed_fields(
                 model_type,

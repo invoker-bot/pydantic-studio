@@ -45,6 +45,30 @@ def validate_existing(field_info: FieldInfo, raw: Any) -> Any:
     return TypeAdapter(_annotation_with_metadata(field_info)).validate_python(raw)
 
 
+def missing_only_validation_input(exc: ValidationError) -> tuple[bool, Any]:
+    """Return transformed input from a validation error caused only by missing fields."""
+    errors = exc.errors()
+    if not errors or any(error.get("type") != "missing" for error in errors):
+        return False, None
+    first = errors[0].get("input")
+    if all(_values_equal(error.get("input"), first) for error in errors[1:]):
+        return True, first
+    return False, None
+
+
+def _values_equal(left: Any, right: Any) -> bool:
+    try:
+        result = left == right
+    except Exception:
+        return left is right
+    if isinstance(result, bool):
+        return result
+    try:
+        return bool(result)
+    except Exception:
+        return False
+
+
 def parse_existing(field_info: FieldInfo, raw: Any) -> Any:
     """Run a raw on-disk value through the field's own validators.
 
