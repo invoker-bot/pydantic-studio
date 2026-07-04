@@ -14,15 +14,43 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 type IntNode = z.infer<typeof IntNodeSchema>;
+type ParsedIntWireValue =
+  | { ok: true; value: number | string | null }
+  | { ok: false; error: string };
+
+const DECIMAL_INT_RE = /^[+-]?\d+$/;
+
+function formatIntWireValue(value: IntNode["value"]): string {
+  return value !== null && value !== undefined ? String(value) : "";
+}
+
+function parseIntWireValue(raw: string): ParsedIntWireValue {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ok: true, value: null };
+  }
+  if (DECIMAL_INT_RE.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return {
+      ok: true,
+      value: Number.isSafeInteger(parsed) ? parsed : trimmed,
+    };
+  }
+  const parsed = Number(trimmed);
+  if (Number.isNaN(parsed)) {
+    return { ok: false, error: `'${raw}' is not a number` };
+  }
+  return { ok: true, value: parsed };
+}
 
 export function IntField({ node, path }: { node: IntNode; path: string }) {
   const mutation = useApplyMutation();
-  const initial = node.value !== null ? String(node.value) : "";
+  const initial = formatIntWireValue(node.value);
   const [local, setLocal] = useState<string>(initial);
   const [error, setError] = useState<string | null>(node.error);
 
   useEffect(() => {
-    setLocal(node.value !== null ? String(node.value) : "");
+    setLocal(formatIntWireValue(node.value));
     setError(node.error);
   }, [node.value, node.error]);
 
@@ -52,13 +80,13 @@ export function IntField({ node, path }: { node: IntNode; path: string }) {
           // Local parse for the obvious "not a number" case.
           // The server still does authoritative validation
           // (range / multiple_of / etc.) and may reject.
-          const parsed = local.trim() === "" ? null : Number(local);
-          if (parsed !== null && Number.isNaN(parsed)) {
-            setError(`'${local}' is not a number`);
+          const parsed = parseIntWireValue(local);
+          if (!parsed.ok) {
+            setError(parsed.error);
             return;
           }
           mutation.mutate(
-            { op: "set_value", path, value: parsed },
+            { op: "set_value", path, value: parsed.value },
             { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
           );
         }}

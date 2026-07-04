@@ -74,6 +74,11 @@ class _WithIntDict(BaseModel):
     ports: dict[int, str] = Field(default_factory=dict)
 
 
+class _BigIntHolder(BaseModel):
+    account_id: int = 9_007_199_254_740_993
+    safe_count: int = 42
+
+
 class _WithIntValueDict(BaseModel):
     weights: dict[str, int] = Field(default_factory=dict)
 
@@ -473,6 +478,19 @@ def test_tree_to_json_serializes_non_finite_floats_as_json_strings() -> None:
     assert fields["value"]["default"] == "NaN"
     assert fields["limit"]["value"] == "Infinity"
     assert fields["limit"]["default"] == "Infinity"
+    json.dumps(data, allow_nan=False)
+
+
+def test_tree_to_json_serializes_unsafe_int_values_as_strings() -> None:
+    tree = build_form_tree(_BigIntHolder)
+
+    data = tree_to_json(tree)
+
+    fields = {field["name"]: field for field in data["root"]["fields"]}
+    assert fields["account_id"]["value"] == "9007199254740993"
+    assert fields["account_id"]["default"] == "9007199254740993"
+    assert fields["safe_count"]["value"] == 42
+    assert fields["safe_count"]["default"] == 42
     json.dumps(data, allow_nan=False)
 
 

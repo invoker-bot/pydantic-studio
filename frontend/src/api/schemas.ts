@@ -41,15 +41,20 @@ export const StringNodeSchema = NodeBase.extend({
   secret: z.boolean(),
 });
 
+const IntWireValueSchema = z.union([
+  z.number(),
+  z.string(),
+]).nullable();
+
 export const IntNodeSchema = NodeBase.extend({
   kind: z.literal("int"),
-  value: z.number().nullable(),
-  default: z.number().nullable(),
-  ge: z.number().nullable(),
-  le: z.number().nullable(),
-  gt: z.number().nullable(),
-  lt: z.number().nullable(),
-  multiple_of: z.number().nullable(),
+  value: IntWireValueSchema,
+  default: IntWireValueSchema,
+  ge: IntWireValueSchema,
+  le: IntWireValueSchema,
+  gt: IntWireValueSchema,
+  lt: IntWireValueSchema,
+  multiple_of: IntWireValueSchema,
 });
 
 export const BoolNodeSchema = NodeBase.extend({

@@ -34,6 +34,8 @@ _TREE_EXCLUDE: set[str] = {
     "snapshot_limit",
     "draft_path",
 }
+_JS_MAX_SAFE_INTEGER = 2**53 - 1
+_INT_NODE_WIRE_FIELDS = {"value", "default", "ge", "le", "gt", "lt", "multiple_of"}
 
 
 def tree_to_json(tree: FormTree) -> dict[str, Any]:
@@ -54,6 +56,7 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
         context={ANY_JSON_DISPLAY_CONTEXT_KEY: True},
     )
     _strip_node_internal_fields(data["root"])
+    _stringify_unsafe_int_node_values(data["root"])
     data["variant"] = (
         tree.variant.model_dump(mode="json") if tree.variant is not None else None
     )
@@ -64,6 +67,26 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
     data["unsaved_count"] = len(tree.snapshots)
     data["preview"] = render_yaml_preview(tree)
     return _json_safe_non_finite(data)
+
+
+def _stringify_unsafe_int_node_values(value: Any) -> None:
+    if isinstance(value, dict):
+        if value.get("kind") == "int":
+            for field in _INT_NODE_WIRE_FIELDS:
+                if field in value:
+                    value[field] = _json_safe_int_wire_value(value[field])
+        for child in value.values():
+            _stringify_unsafe_int_node_values(child)
+        return
+    if isinstance(value, list):
+        for child in value:
+            _stringify_unsafe_int_node_values(child)
+
+
+def _json_safe_int_wire_value(value: Any) -> Any:
+    if type(value) is int and abs(value) > _JS_MAX_SAFE_INTEGER:
+        return str(value)
+    return value
 
 
 def _json_safe_non_finite(value: Any) -> Any:
