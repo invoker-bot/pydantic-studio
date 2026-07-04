@@ -304,6 +304,36 @@ class TestSaveJson:
         assert json.loads(out.read_text(encoding="utf-8")) == {"blob": "deadbeef"}
         assert load_json(out, BytesConfig).to_instance().blob == b"\xde\xad\xbe\xef"
 
+    def test_save_round_trips_root_model_ascii_bytes_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class BytesRoot(RootModel[bytes]):
+            root: bytes = b"dead"
+
+        out = tmp_path / "bytes-root.json"
+        save_json(build_form_tree(BytesRoot), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == "64656164"
+        assert load_json(out, BytesRoot).to_instance().root == b"dead"
+
+    def test_save_round_trips_root_model_bytes_sequence_as_hex(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class BytesListRoot(RootModel[list[bytes]]):
+            root: list[bytes] = [b"dead", b"\xde\xad"]
+
+        out = tmp_path / "bytes-list-root.json"
+        save_json(build_form_tree(BytesListRoot), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == ["64656164", "dead"]
+        assert load_json(out, BytesListRoot).to_instance().root == [
+            b"dead",
+            b"\xde\xad",
+        ]
+
     def test_save_round_trips_ascii_bytes_mapping_keys_as_hex(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import load_json, save_json
 

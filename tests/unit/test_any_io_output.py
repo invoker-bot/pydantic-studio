@@ -5,7 +5,7 @@ import tomllib
 from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel, PlainSerializer, field_serializer
+from pydantic import BaseModel, PlainSerializer, RootModel, field_serializer
 
 from pydantic_studio import build_form_tree, load_yaml
 
@@ -138,5 +138,25 @@ def test_save_json_rejects_any_mapping_keys_that_collapse_to_duplicate_json_keys
 
     with pytest.raises(ValueError, match="duplicate JSON key"):
         save_json(_tree_with_colliding_any_mapping_keys(), out)
+
+    assert not out.exists()
+
+
+def test_save_json_rejects_root_model_any_mapping_keys_that_collapse_to_duplicates(
+    tmp_path,
+) -> None:
+    from pydantic_studio.io.json_ import save_json
+
+    class AnyRoot(RootModel[Any]):
+        root: Any = None
+
+    out = tmp_path / "config.json"
+    tree = build_form_tree(
+        AnyRoot,
+        existing={1: "integer key", "1": "string key"},
+    )
+
+    with pytest.raises(ValueError, match="duplicate JSON key"):
+        save_json(tree, out)
 
     assert not out.exists()

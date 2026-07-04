@@ -3229,6 +3229,9 @@ def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
         if node.serializer_field_info is not None:
             return data
         return _json_safe_any_value(node.value)
+    root_child = _root_model_overlay_child(node)
+    if root_child is not None:
+        return _overlay_any_output_values(data, root_child, by_alias=by_alias)
     if isinstance(node, GroupNode) and isinstance(data, dict):
         if _schema_has_model_serializer(node.schema_class):
             return data
@@ -3278,6 +3281,9 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
         if _bytes_node_uses_schema_output(node):
             return data
         return None if node.value is None else bytes(node.value).hex()
+    root_child = _root_model_overlay_child(node)
+    if root_child is not None:
+        return _overlay_bytes_output_values(data, root_child, by_alias=by_alias)
     if isinstance(node, GroupNode) and isinstance(data, dict):
         if _schema_has_model_serializer(node.schema_class):
             return data
