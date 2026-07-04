@@ -2366,6 +2366,8 @@ def _dump_mapping_value_node(
     value = node.to_python()
     if value is None:
         return None
+    if isinstance(node, MappingNode):
+        _reject_duplicate_mapping_output_keys(node)
     adapter = TypeAdapter(annotation)
     validated = adapter.validate_python(value)
     try:
@@ -2388,6 +2390,60 @@ def _dump_mapping_value_node(
         mask=mask,
     )
     return _overlay_any_output_values(data, node, by_alias=by_alias)
+
+
+def _reject_duplicate_mapping_output_keys(node: MappingNode) -> None:
+    key_annotation = _mapping_key_annotation(node)
+    seen: set[Any] = set()
+    for key_node, _value_node in node.entries:
+        output_key = _mapping_output_key(key_node, key_annotation)
+        try:
+            duplicate = output_key in seen
+        except TypeError:
+            output_key = str(output_key)
+            duplicate = output_key in seen
+        if duplicate:
+            msg = f"duplicate JSON key {output_key!r} after mapping key normalization"
+            raise ValueError(msg)
+        seen.add(output_key)
+
+
+def _reject_duplicate_mapping_output_keys_in_tree(node: Any) -> None:
+    if isinstance(node, GroupNode):
+        for child in node.fields:
+            _reject_duplicate_mapping_output_keys_in_tree(child)
+        return
+    if isinstance(node, SequenceNode):
+        for item in node.items:
+            _reject_duplicate_mapping_output_keys_in_tree(item)
+        return
+    if isinstance(node, MappingNode):
+        _reject_duplicate_mapping_output_keys(node)
+        for key_node, value_node in node.entries:
+            _reject_duplicate_mapping_output_keys_in_tree(key_node)
+            _reject_duplicate_mapping_output_keys_in_tree(value_node)
+        return
+    if isinstance(node, UnionNode) and node.selected is not None:
+        _reject_duplicate_mapping_output_keys_in_tree(node.selected)
+
+
+def _mapping_output_key(key_node: Any, key_annotation: Any) -> Any:
+    if isinstance(key_node, BytesNode):
+        return _json_safe_any_key(key_node.to_python())
+    if isinstance(key_node, SecretNode) and key_node.validation_field_info is None:
+        return _json_safe_any_key(_plain_secret_output_value(key_node, mask=False))
+
+    raw_key = key_node.to_python()
+    try:
+        dumped = TypeAdapter(dict[key_annotation, object]).dump_python(
+            {raw_key: None},
+            mode="json",
+            fallback=_json_safe_any_value,
+            warnings=False,
+        )
+    except (TypeError, ValueError, OverflowError, PydanticSerializationError):
+        return _json_safe_any_key(raw_key)
+    return next(iter(dumped))
 
 
 def _overlay_plain_secret_output_values(
@@ -2594,6 +2650,7 @@ class FormTree(BaseModel):
     ) -> dict[str, Any]:
         """Materialize and dump tree values, including configured variant metadata."""
         instance = self.to_instance()
+        _reject_duplicate_mapping_output_keys_in_tree(self.root)
         data = _model_dump_json_with_bytes_fallback(instance, by_alias=by_alias)
         data = _overlay_bytes_output_values(data, self.root, by_alias=by_alias)
         data = _overlay_plain_secret_output_values(

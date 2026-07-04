@@ -21,6 +21,10 @@ class WithPathDict(BaseModel):
     paths: dict[Path, int] = Field(default_factory=dict)
 
 
+class WithTupleStringDict(BaseModel):
+    routes: dict[tuple[str, str], str] = Field(default_factory=dict)
+
+
 class ConstrainedDict(BaseModel):
     settings: dict[str, int] = Field(
         default_factory=lambda: {"a": 1}, min_length=1, max_length=2
@@ -512,3 +516,13 @@ def test_set_value_rejects_normalized_duplicate_mapping_keys_without_mutating() 
     assert result.errors == ("duplicate key PosixPath('existing.yaml')",)
     assert paths.to_python() == {Path("old.yaml"): 1}
     assert tree.snapshots == []
+
+
+def test_to_output_python_rejects_mapping_keys_that_collapse_after_dump() -> None:
+    tree = build_form_tree(
+        WithTupleStringDict,
+        existing={"routes": {("a,b", "c"): "first", ("a", "b,c"): "second"}},
+    )
+
+    with pytest.raises(ValueError, match="duplicate JSON key 'a,b,c'"):
+        tree.to_output_python()
