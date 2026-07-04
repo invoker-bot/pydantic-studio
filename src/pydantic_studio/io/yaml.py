@@ -702,7 +702,7 @@ def _dropped_source_key_paths(
                 paths.append(path)
             continue
         paths.extend(_paths_unknown_to_every_candidate(candidate_path_sets))
-    return paths
+    return _filter_model_validator_consumed_unknown_paths(source, schema, paths, prefix)
 
 
 def _dropped_source_key_path_sets_for_key(
