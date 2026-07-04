@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard, get_args, get_origin
 
@@ -392,7 +392,7 @@ def _unknown_key_paths(
                         _unknown_key_paths(item, mapping_value_schema, f"{path}.{item_key}.")
                     )
         alias_path_tails = _alias_path_tails_for_key(schema, key_str)
-        if alias_path_tails and isinstance(value, Mapping):
+        if alias_path_tails:
             paths.extend(_unknown_key_paths_for_input_paths(value, alias_path_tails, f"{path}."))
     return paths
 
@@ -412,13 +412,21 @@ def _alias_path_tails_for_key(schema: type[BaseModel], key: str) -> tuple[InputP
 
 
 def _unknown_key_paths_for_input_paths(
-    data: Mapping[Any, Any],
+    data: object,
     input_paths: tuple[InputPath, ...],
     prefix: str = "",
 ) -> list[str]:
     """Return mapping keys not covered by any remaining field input path."""
     paths: list[str] = []
-    for key, value in data.items():
+    entries: Iterable[tuple[Any, Any]]
+    if isinstance(data, Mapping):
+        entries = data.items()
+    elif _is_sequence_value(data):
+        entries = enumerate(data)
+    else:
+        return paths
+
+    for key, value in entries:
         key_str = str(key)
         path = f"{prefix}{key_str}"
         matched_tails = tuple(
@@ -431,8 +439,7 @@ def _unknown_key_paths_for_input_paths(
             continue
         if any(not tail for tail in matched_tails):
             continue
-        if isinstance(value, Mapping):
-            paths.extend(_unknown_key_paths_for_input_paths(value, matched_tails, f"{path}."))
+        paths.extend(_unknown_key_paths_for_input_paths(value, matched_tails, f"{path}."))
     return paths
 
 
@@ -518,7 +525,7 @@ def _dropped_source_key_paths(
                         )
                     )
         alias_path_tails = _alias_path_tails_for_key(schema, key_str)
-        if alias_path_tails and isinstance(value, Mapping):
+        if alias_path_tails:
             paths.extend(_unknown_key_paths_for_input_paths(value, alias_path_tails, f"{path}."))
     return paths
 

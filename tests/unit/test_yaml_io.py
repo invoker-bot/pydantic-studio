@@ -264,6 +264,30 @@ class TestLoadYaml:
         assert "auth.stale" in captured.err
         assert "auth.api-key" not in captured.err
 
+    def test_load_alias_path_list_warns_for_unknown_nested_sibling(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        class AliasConfig(BaseModel):
+            api_key: str = Field(
+                default="secret",
+                validation_alias=AliasPath("auth", 0, "api-key"),
+            )
+
+        src = tmp_path / "alias-path-list.yaml"
+        src.write_text(
+            "auth:\n"
+            "  - api-key: rotated\n"
+            "    stale: ignored\n",
+            encoding="utf-8",
+        )
+
+        tree = load_yaml(src, AliasConfig)
+        captured = capsys.readouterr()
+
+        assert tree.to_instance().api_key == "rotated"
+        assert "auth.0.stale" in captured.err
+        assert "auth.0.api-key" not in captured.err
+
     def test_load_missing_file_raises(self, tmp_path: Path) -> None:
         src = tmp_path / "nonexistent.yaml"
         with pytest.raises(FileNotFoundError):
@@ -709,6 +733,34 @@ class TestSaveYamlPreservesComments:
         assert "stale" not in content
         assert "auth.stale" in captured.err
         assert "auth.api-key" not in captured.err
+
+    def test_alias_path_list_unknown_sibling_warns_and_is_dropped_on_save(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from pydantic_studio import save_yaml
+
+        class AliasConfig(BaseModel):
+            api_key: str = Field(
+                default="secret",
+                validation_alias=AliasPath("auth", 0, "api-key"),
+            )
+
+        src = tmp_path / "alias-path-list.yaml"
+        src.write_text(
+            "auth:\n"
+            "  - api-key: rotated\n"
+            "    stale: ignored\n",
+            encoding="utf-8",
+        )
+        tree = load_yaml(src, AliasConfig)
+        capsys.readouterr()
+        save_yaml(tree, src)
+        captured = capsys.readouterr()
+
+        content = src.read_text(encoding="utf-8")
+        assert "stale" not in content
+        assert "auth.0.stale" in captured.err
+        assert "auth.0.api-key" not in captured.err
 
     def test_save_to_existing_file_without_load(self, tmp_path: Path) -> None:
         """If the user calls save_yaml with a tree that was NOT loaded from
