@@ -44,6 +44,11 @@ class _OpaqueValue:
         return "opaque-value"
 
 
+class _ExplodingEqualityValue:
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("equality exploded")
+
+
 def test_submit_result_shape() -> None:
     result = SubmitResult(ok=False, errors=("missing",), paths=("api_key",))
     assert result.ok is False
@@ -241,6 +246,19 @@ def test_dirty_does_not_treat_initial_identity_any_value_as_changed() -> None:
     assert session.dirty is True
     assert session.submit().ok is True
     assert session.dirty is False
+
+
+def test_dirty_treats_any_values_with_raising_equality_as_changed() -> None:
+    tree = build_form_tree(
+        _OpaqueAnySchema,
+        existing={"value": _ExplodingEqualityValue()},
+    )
+    session = EditSession(tree=tree)
+
+    assert session.dirty is False
+    assert tree.set_value("value", _ExplodingEqualityValue()).ok is True
+
+    assert session.dirty is True
 
 
 @pytest.mark.parametrize("readonly_path", ["name.", "tags[+0]", "tags.0foo"])

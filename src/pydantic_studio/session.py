@@ -50,7 +50,7 @@ class EditSession:
 
     @property
     def dirty(self) -> bool:
-        return _session_state(self.tree) != self._initial_state
+        return not _session_states_equal(_session_state(self.tree), self._initial_state)
 
     @property
     def submitted(self) -> bool:
@@ -134,6 +134,21 @@ def _validate_readonly_paths(readonly_paths: Iterable[str]) -> frozenset[str]:
 
 def _session_state(tree: FormTree) -> object:
     return (_schema_session_state(tree), _copy_session_state(tree.to_python()))
+
+
+def _session_states_equal(left: object, right: object) -> bool:
+    if left is right:
+        return True
+    try:
+        result = left == right
+    except Exception:
+        return False
+    if isinstance(result, bool):
+        return result
+    try:
+        return bool(result)
+    except Exception:
+        return False
 
 
 def _schema_session_state(tree: FormTree) -> object:
