@@ -657,7 +657,10 @@ def dispatch_mutation(tree: FormTree, mutation: dict[str, Any]) -> ValidationRes
         if op == "set_value":
             path = _path_arg(mutation)
             value = _required_arg(mutation, "value")
-            value = _maybe_coerce_typed_value(tree, path, value)
+            try:
+                value = _maybe_coerce_typed_value(tree, path, value)
+            except ValueError as exc:
+                return ValidationResult.fail([str(exc)])
             return tree.set_value(path, value)
         if op == "undo":
             if tree.undo():
@@ -670,14 +673,20 @@ def dispatch_mutation(tree: FormTree, mutation: dict[str, Any]) -> ValidationRes
         if op == "add_item":
             path = _path_arg(mutation)
             if "value" in mutation:
-                value = _sequence_item_arg(tree, path, mutation["value"])
+                try:
+                    value = _sequence_item_arg(tree, path, mutation["value"])
+                except ValueError as exc:
+                    return ValidationResult.fail([str(exc)])
                 return tree.add_item(path, value)
             return tree.add_item(path)
         if op == "insert_item":
             path = _path_arg(mutation)
             index = _required_int_arg(mutation, "index")
             if "value" in mutation:
-                value = _sequence_item_arg(tree, path, mutation["value"])
+                try:
+                    value = _sequence_item_arg(tree, path, mutation["value"])
+                except ValueError as exc:
+                    return ValidationResult.fail([str(exc)])
                 return tree.insert_item(path, index, value)
             return tree.insert_item(path, index)
         if op == "remove_item":
@@ -694,7 +703,10 @@ def dispatch_mutation(tree: FormTree, mutation: dict[str, Any]) -> ValidationRes
             path = _path_arg(mutation)
             key = _mapping_key_arg(tree, mutation, "key")
             if "value" in mutation:
-                value = _mapping_value_arg(tree, path, mutation["value"])
+                try:
+                    value = _mapping_value_arg(tree, path, mutation["value"])
+                except ValueError as exc:
+                    return ValidationResult.fail([str(exc)])
                 return tree.add_entry(
                     path,
                     key=key,
@@ -716,9 +728,12 @@ def dispatch_mutation(tree: FormTree, mutation: dict[str, Any]) -> ValidationRes
             path = _path_arg(mutation)
             variant_index = _required_int_arg(mutation, "variant_index")
             if "seed" in mutation:
-                seed = _union_variant_seed_arg(
-                    tree, path, variant_index, mutation["seed"]
-                )
+                try:
+                    seed = _union_variant_seed_arg(
+                        tree, path, variant_index, mutation["seed"]
+                    )
+                except ValueError as exc:
+                    return ValidationResult.fail([str(exc)])
                 return tree.select_variant(path, variant_index, seed)
             return tree.select_variant(
                 path,
@@ -727,7 +742,10 @@ def dispatch_mutation(tree: FormTree, mutation: dict[str, Any]) -> ValidationRes
         if op == "select_root_variant":
             variant_id = _required_string_arg(mutation, "variant_id")
             if "seed" in mutation:
-                seed = _root_variant_seed_arg(tree, variant_id, mutation["seed"])
+                try:
+                    seed = _root_variant_seed_arg(tree, variant_id, mutation["seed"])
+                except ValueError as exc:
+                    return ValidationResult.fail([str(exc)])
                 return tree.select_root_variant(variant_id, seed)
             return tree.select_root_variant(variant_id)
     except (KeyError, ValueError, TypeError) as exc:

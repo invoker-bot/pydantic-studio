@@ -65,6 +65,18 @@ class _WithUnsupportedCallbacks(BaseModel):
     callbacks: dict[str, Callable[[], None]]
 
 
+class _WithIntPorts(BaseModel):
+    ports: dict[int, int] = Field(default_factory=dict)
+
+
+class _ApiStructuredSeed(BaseModel):
+    ports: dict[int, int] = Field(default_factory=dict)
+
+
+class _WithStructuredUnion(BaseModel):
+    value: str | _ApiStructuredSeed = "seeded"
+
+
 class _WithUnsupportedUnion(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -402,6 +414,54 @@ def test_api_mutations_set_value_with_unsupported_mapping_value_returns_validati
     callbacks = server.tree.root.find("callbacks")
     assert callbacks is not None
     assert callbacks.entries == []
+
+
+def test_api_set_value_duplicate_coerced_mapping_keys_returns_validation_error() -> None:
+    tree = build_form_tree(_WithIntPorts)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/mutations",
+        json={
+            "op": "set_value",
+            "path": "ports",
+            "value": {"80": "8080", "080": "9090"},
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"]["ok"] is False
+    assert body["mutation_result"]["errors"] == ["duplicate key 80 after coercion"]
+    ports = server.tree.root.find("ports")
+    assert ports is not None
+    assert ports.entries == []
+
+
+def test_api_select_variant_duplicate_coerced_mapping_keys_returns_validation_error() -> None:
+    tree = build_form_tree(_WithStructuredUnion)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/mutations",
+        json={
+            "op": "select_variant",
+            "path": "value",
+            "variant_index": 1,
+            "seed": {"ports": {"80": "8080", "080": "9090"}},
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"]["ok"] is False
+    assert body["mutation_result"]["errors"] == ["duplicate key 80 after coercion"]
+    value = server.tree.root.find("value")
+    assert value is not None
+    assert value.selected_index == 0
+    assert value.selected.value == "seeded"
 
 
 def test_api_mutations_set_value_with_unsupported_union_variant_returns_validation_error() -> None:
