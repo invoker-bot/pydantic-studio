@@ -16,7 +16,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr, field_serializer
 from ruamel.yaml import YAML
 
 from pydantic_studio import build_form_tree
@@ -247,7 +247,22 @@ def test_render_yaml_preview_rejects_any_mapping_keys_that_collapse_to_duplicate
     out = render_yaml_preview(build_form_tree(M))
 
     assert out.startswith("<preview error:")
-    assert "duplicate YAML key '1'" in out
+    assert "duplicate JSON key '1'" in out
+
+
+def test_render_yaml_preview_rejects_serializer_keys_that_collapse_to_duplicates() -> None:
+    class M(BaseModel):
+        payload: Any = {"raw": "value"}
+
+        @field_serializer("payload")
+        def serialize_payload(self, value: Any) -> dict[Any, str]:
+            return {1: "integer key", "1": "string key"}
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert out.startswith("<preview error:")
+    assert "duplicate JSON key '1'" in out
+    assert "raw: value" not in out
 
 
 def test_render_yaml_preview_fallback_coerces_non_native_mapping_keys() -> None:

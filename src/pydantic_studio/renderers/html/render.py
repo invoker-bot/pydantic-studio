@@ -14,15 +14,14 @@ def render_yaml_preview(tree: FormTree) -> str:
     """Render the FormTree as YAML for preview display.
 
     Tries ``to_instance().model_dump(mode="json")`` first (the validated
-    canonical form). Falls back to ``tree.to_python()`` if validation
-    hasn't passed yet OR if ``model_dump`` itself raises (pydantic v2
-    raises on non-UTF8 ``bytes`` fields in JSON mode — a quirk we have
-    to swallow so the preview keeps working). Either source is then
-    coerced through ``_coerce_to_yaml_safe`` so ruamel.yaml — which can't
+    canonical form). Falls back to ``tree.to_python()`` only if validation
+    hasn't passed yet. Either source is then coerced through
+    ``_coerce_to_yaml_safe`` so ruamel.yaml — which can't
     natively represent Enum/Decimal/UUID/time/timedelta — gets a safe
     payload. Any remaining failure returns ``<preview error: …>``
     instead of propagating; the preview must always return a string.
     """
+    from pydantic_studio.exceptions import ValidationFailedError
     from pydantic_studio.io.yaml import _build_commented_map, _yaml
 
     schema = tree.schema_class
@@ -30,8 +29,10 @@ def render_yaml_preview(tree: FormTree) -> str:
         return "<no schema>"
     try:
         data = tree.to_output_python(by_alias=True, mask_plain_secrets=True)
-    except Exception:
+    except ValidationFailedError:
         data = tree.to_python()
+    except Exception as e:
+        return f"<preview error: {e}>"
     is_root_model = bool(getattr(schema, "__pydantic_root_model__", False))
     if data is None or (not is_root_model and not data):
         return "<empty>"
