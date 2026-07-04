@@ -2109,6 +2109,27 @@ def _validate_union_contexts_with_replacement(
     return []
 
 
+def _validate_union_selection_with_contexts(
+    union: UnionNode,
+    selected_index: int | None,
+    selected: AnyNode | None,
+    contexts: list[UnionValidationContext],
+) -> list[str]:
+    errors = _validate_union_selected_against_node(union, selected_index, selected)
+    if errors:
+        return errors
+    if not contexts:
+        return []
+    candidate_union = union.model_copy(
+        update={
+            "selected_index": selected_index,
+            "selected": selected,
+            "emit_null": selected is None,
+        }
+    )
+    return _validate_union_contexts_with_replacement(contexts, candidate_union)
+
+
 def _validate_seed_against_node(
     node: Any,
     seed: Any,
@@ -3231,6 +3252,15 @@ class FormTree(BaseModel):
                     return ValidationResult.fail(errors)
                 if target.selected is None and target.emit_null:
                     return ValidationResult.ok()
+                union_errors = _validate_union_selection_with_contexts(
+                    target,
+                    None,
+                    None,
+                    union_contexts,
+                )
+                if union_errors:
+                    target.error = union_errors[0]
+                    return ValidationResult.fail(union_errors)
 
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
@@ -3253,10 +3283,11 @@ class FormTree(BaseModel):
                 if not result.ok:
                     target.error = result.errors[0] if result.errors else "invalid"
                     return result
-                union_errors = _validate_union_selected_against_node(
+                union_errors = _validate_union_selection_with_contexts(
                     target,
                     variant_index,
                     selected,
+                    union_contexts,
                 )
                 if union_errors:
                     target.error = union_errors[0]
@@ -3331,10 +3362,11 @@ class FormTree(BaseModel):
                     candidate_selected = write_target.model_copy(
                         update={"fields": fields, "omitted": False, "emit_null": False}
                     )
-                    union_errors = _validate_union_selected_against_node(
+                    union_errors = _validate_union_selection_with_contexts(
                         target,
                         target.selected_index,
                         candidate_selected,
+                        union_contexts,
                     )
                     if union_errors:
                         write_target.error = union_errors[0]
@@ -3422,10 +3454,11 @@ class FormTree(BaseModel):
                 candidate_selected = write_target.model_copy(
                     update={"items": items, "omitted": False, "emit_null": False}
                 )
-                union_errors = _validate_union_selected_against_node(
+                union_errors = _validate_union_selection_with_contexts(
                     target,
                     target.selected_index,
                     candidate_selected,
+                    union_contexts,
                 )
                 if union_errors:
                     write_target.error = union_errors[0]
@@ -3513,10 +3546,11 @@ class FormTree(BaseModel):
                 candidate_selected = write_target.model_copy(
                     update={"entries": entries, "omitted": False, "emit_null": False}
                 )
-                union_errors = _validate_union_selected_against_node(
+                union_errors = _validate_union_selection_with_contexts(
                     target,
                     target.selected_index,
                     candidate_selected,
+                    union_contexts,
                 )
                 if union_errors:
                     write_target.error = union_errors[0]
@@ -3560,10 +3594,11 @@ class FormTree(BaseModel):
                     value,
                 )
                 if result.ok:
-                    union_errors = _validate_union_selected_against_node(
+                    union_errors = _validate_union_selection_with_contexts(
                         target,
                         variant_index,
                         selected,
+                        union_contexts,
                     )
                     if union_errors:
                         write_target.error = union_errors[0]
@@ -3593,10 +3628,11 @@ class FormTree(BaseModel):
             candidate_selected = cast("Any", write_target).model_copy(
                 update={"value": value}
             )
-            union_errors = _validate_union_selected_against_node(
+            union_errors = _validate_union_selection_with_contexts(
                 target,
                 target.selected_index,
                 candidate_selected,
+                union_contexts,
             )
             if union_errors:
                 write_target.error = union_errors[0]
@@ -4443,12 +4479,14 @@ class FormTree(BaseModel):
             raise TypeError(msg)
         return node
 
-    def _walk_to_union_with_mutation_contexts(self, path: str) -> tuple[UnionNode, list[GroupNode]]:
-        node, _contexts, walked_groups = self._resolve_path_with_mutation_contexts(path)
+    def _walk_to_union_with_mutation_contexts(
+        self, path: str
+    ) -> tuple[UnionNode, list[UnionValidationContext], list[GroupNode]]:
+        node, contexts, walked_groups = self._resolve_path_with_mutation_contexts(path)
         if not isinstance(node, UnionNode):
             msg = f"{path!r} is not a UnionNode"
             raise TypeError(msg)
-        return node, walked_groups
+        return node, contexts, walked_groups
 
     def select_variant(
         self, path: str, variant_index: int, seed: Any = _UNSET_VALUE
@@ -4462,7 +4500,9 @@ class FormTree(BaseModel):
         from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
-        union, walked_groups = self._walk_to_union_with_mutation_contexts(path)
+        union, union_contexts, walked_groups = self._walk_to_union_with_mutation_contexts(
+            path
+        )
         index_result = self._validate_index_argument("variant_index", variant_index)
         if not index_result.ok:
             return index_result
@@ -4486,8 +4526,11 @@ class FormTree(BaseModel):
             return ValidationResult.fail(
                 [f"variant {variant_index!r} did not build a selected node"]
             )
-        union_errors = _validate_union_selected_against_node(
-            union, variant_index, new_selected
+        union_errors = _validate_union_selection_with_contexts(
+            union,
+            variant_index,
+            new_selected,
+            union_contexts,
         )
         if union_errors:
             return ValidationResult.fail(union_errors)

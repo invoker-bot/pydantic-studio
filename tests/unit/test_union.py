@@ -146,6 +146,24 @@ class _PlainValidatorMappingUnionHolder(BaseModel):
     ] = "start"
 
 
+class _NestedUnionPayload(BaseModel):
+    choice: int | str = 1
+
+
+def _reject_bad_nested_union_payload(value: Any) -> str | _NestedUnionPayload:
+    candidate = _NestedUnionPayload.model_validate(value) if isinstance(value, dict) else value
+    if isinstance(candidate, _NestedUnionPayload) and candidate.choice == "bad":
+        raise ValueError("payload choice blocked")
+    return candidate
+
+
+class _PlainValidatorNestedUnionHolder(BaseModel):
+    value: Annotated[
+        str | _NestedUnionPayload,
+        PlainValidator(_reject_bad_nested_union_payload),
+    ] = Field(default_factory=_NestedUnionPayload)
+
+
 def _reject_empty_variant_sequence(value: Any) -> Any:
     if value == []:
         raise ValueError("variant sequence blocked")
@@ -526,6 +544,34 @@ def test_add_item_rejects_nested_group_union_plain_validator_without_mutating() 
     assert result.ok is False
     assert result.errors == ("Value error, payload blocked",)
     assert tree.to_instance().value == _SeededListPayload(items=[1])
+    assert tree.snapshots == []
+
+
+def test_set_value_rejects_nested_union_plain_validator_without_mutating() -> None:
+    tree = build_form_tree(
+        _PlainValidatorNestedUnionHolder,
+        existing={"value": {"choice": 1}},
+    )
+
+    result = tree.set_value("value.choice", "bad")
+
+    assert result.ok is False
+    assert result.errors == ("Value error, payload choice blocked",)
+    assert tree.to_instance().value == _NestedUnionPayload(choice=1)
+    assert tree.snapshots == []
+
+
+def test_select_variant_rejects_nested_union_plain_validator_without_mutating() -> None:
+    tree = build_form_tree(
+        _PlainValidatorNestedUnionHolder,
+        existing={"value": {"choice": 1}},
+    )
+
+    result = tree.select_variant("value.choice", 1, seed="bad")
+
+    assert result.ok is False
+    assert result.errors == ("Value error, payload choice blocked",)
+    assert tree.to_instance().value == _NestedUnionPayload(choice=1)
     assert tree.snapshots == []
 
 
