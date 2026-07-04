@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import tomllib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import BaseModel, Field, SecretBytes, SecretStr
@@ -261,6 +261,37 @@ class TestSaveToml:
         assert "enabled = true" in content
         assert "note" not in content
         assert load_toml(out, ListHost).to_instance().items == [Item()]
+
+    def test_save_omits_none_values_inside_optional_scalar_lists(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class OptionalListHost(BaseModel):
+            values: list[int | None] = [1, None, 2]
+
+        out = tmp_path / "optional-list.toml"
+
+        save_toml(build_form_tree(OptionalListHost), out)
+
+        assert tomllib.loads(out.read_text(encoding="utf-8")) == {
+            "values": [1, 2]
+        }
+        assert load_toml(out, OptionalListHost).to_instance().values == [1, 2]
+
+    def test_save_omits_none_values_inside_any_lists(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class AnyListHost(BaseModel):
+            payload: Any = [1, None, 2]
+
+        out = tmp_path / "any-list.toml"
+
+        save_toml(build_form_tree(AnyListHost), out)
+
+        assert tomllib.loads(out.read_text(encoding="utf-8")) == {
+            "payload": [1, 2]
+        }
 
     def test_save_omits_none_values_inside_model_mapping_values(
         self, tmp_path: Path

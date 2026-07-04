@@ -107,8 +107,12 @@ def _omit_toml_none_mapping_values(value: Any) -> Any:
             for key, item in value.items()
             if item is not None
         }
-    if isinstance(value, list):
-        return [_omit_toml_none_mapping_values(item) for item in value]
+    if isinstance(value, (list, tuple)):
+        return [
+            _omit_toml_none_mapping_values(item)
+            for item in value
+            if item is not None
+        ]
     return value
 
 
