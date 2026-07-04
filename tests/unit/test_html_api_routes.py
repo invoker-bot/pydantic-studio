@@ -57,6 +57,10 @@ class _WithAnyPayload(BaseModel):
     payload: Any = None
 
 
+class _WithUnsupportedCallbackList(BaseModel):
+    callbacks: list[Callable[[], None]]
+
+
 class _WithUnsupportedCallbacks(BaseModel):
     callbacks: dict[str, Callable[[], None]]
 
@@ -331,6 +335,54 @@ def test_api_mutations_add_entry_with_unsupported_value_type_returns_validation_
             "path": "callbacks",
             "key": "startup",
             "value": "noop",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"]["ok"] is False
+    assert any(
+        "No NodeBuilder registered" in error
+        for error in body["mutation_result"]["errors"]
+    )
+    callbacks = server.tree.root.find("callbacks")
+    assert callbacks is not None
+    assert callbacks.entries == []
+
+
+def test_api_mutations_set_value_with_unsupported_sequence_item_returns_validation_error() -> None:
+    tree = build_form_tree(_WithUnsupportedCallbackList)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/mutations",
+        json={"op": "set_value", "path": "callbacks", "value": ["noop"]},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"]["ok"] is False
+    assert any(
+        "No NodeBuilder registered" in error
+        for error in body["mutation_result"]["errors"]
+    )
+    callbacks = server.tree.root.find("callbacks")
+    assert callbacks is not None
+    assert callbacks.items == []
+
+
+def test_api_mutations_set_value_with_unsupported_mapping_value_returns_validation_error() -> None:
+    tree = build_form_tree(_WithUnsupportedCallbacks)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/mutations",
+        json={
+            "op": "set_value",
+            "path": "callbacks",
+            "value": {"startup": "noop"},
         },
     )
 

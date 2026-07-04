@@ -185,7 +185,12 @@ def _maybe_coerce_typed_value(tree: FormTree, path: str, value: Any) -> Any:
     except Exception:
         return value  # let set_value's own path-resolution fail clearly
 
-    return _maybe_coerce_set_value_for_node(tree, node, value)
+    from pydantic_studio.exceptions import PydanticStudioError
+
+    try:
+        return _maybe_coerce_set_value_for_node(tree, node, value)
+    except PydanticStudioError:
+        return value
 
 
 def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> Any:
