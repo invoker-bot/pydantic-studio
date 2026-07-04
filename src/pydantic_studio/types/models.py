@@ -15,7 +15,6 @@ from pydantic_studio.types.aliases import (
 )
 from pydantic_studio.types.annotated import is_literal_type, is_optional_type, strip_annotated
 from pydantic_studio.types.transforms import (
-    has_transforming_validator,
     parse_existing_if_transforming,
 )
 
@@ -69,21 +68,16 @@ class GroupBuilder:
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> GroupNode:
         assert issubclass(type_, BaseModel)
         # ``UnionBuilder._preselect`` validates dict-shaped seeds against
-        # BaseModel variants and passes the resulting instance through to
-        # the inner builder. Accept that form by dumping back to the
-        # plain Python dict the per-field child builders expect — without
-        # this branch, seeded ``list[DiscriminatedUnion]`` data would lose
-        # every inner field value and ``to_instance()`` would fail with
-        # ``union_tag_not_found``.
+        # BaseModel variants and passes the resulting runtime instance
+        # through to the inner builder. Pull field attributes directly:
+        # ``model_dump(mode="python")`` still applies field serializers,
+        # which would turn runtime values back into output wire values
+        # before node construction.
         if isinstance(existing, BaseModel):
-            existing_dict: dict[str, Any] = existing.model_dump(mode="python")
-            # model_dump applies field serializers even in python mode —
-            # for transform fields (encrypt/decrypt and friends) that
-            # re-serializes the runtime value back into wire form. Pull
-            # those straight off the instance instead.
-            for fname, finfo in type(existing).model_fields.items():
-                if fname in existing_dict and has_transforming_validator(finfo):
-                    existing_dict[fname] = getattr(existing, fname)
+            existing_dict = {
+                fname: getattr(existing, fname)
+                for fname in type(existing).model_fields
+            }
         elif isinstance(existing, dict):
             existing_dict = existing
         else:

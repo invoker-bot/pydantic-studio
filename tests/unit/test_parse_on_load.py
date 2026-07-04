@@ -14,6 +14,7 @@ WrapValidator; saving re-applies the serializer exactly once.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import pytest
@@ -22,6 +23,7 @@ from pydantic import (
     PlainSerializer,
     PlainValidator,
     SecretStr,
+    field_serializer,
 )
 
 from pydantic_studio import build_form_tree, load_yaml, save_yaml
@@ -99,6 +101,18 @@ class _OptionalVaultTuple(BaseModel):
 
 class _CredentialRef(BaseModel):
     name: str
+
+
+class _SerializedEvent(BaseModel):
+    at: datetime
+
+    @field_serializer("at")
+    def serialize_at(self, value: datetime) -> str:
+        return value.strftime("%Y%m%d")
+
+
+class _UnionSerializedEvent(BaseModel):
+    event: str | _SerializedEvent
 
 
 class _UnionVault(BaseModel):
@@ -268,6 +282,26 @@ def test_sequence_true_union_transforming_variant_is_preselected() -> None:
     tree.set_value("leverage", 5)
     dumped = tree.to_instance().model_dump(mode="json")
     assert dumped["credentials"] == ["ENC[first]"]
+
+
+def test_union_model_preselect_preserves_serializer_runtime_values() -> None:
+    expected = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    tree = build_form_tree(
+        _UnionSerializedEvent,
+        existing={"event": {"at": "2026-01-02T03:04:05Z"}},
+    )
+
+    event = tree._resolve_path("event")
+    assert isinstance(event, UnionNode)
+    assert event.selected_index == 1
+    assert event.selected is not None
+    at_node = event.selected.find("at")
+    assert at_node.value == expected
+    instance = tree.to_instance()
+    assert isinstance(instance.event, _SerializedEvent)
+    assert instance.event.at == expected
+    assert instance.model_dump(mode="json")["event"]["at"] == "20260102"
 
 
 def test_plain_validator_transform_applies_to_non_secret_types() -> None:
