@@ -128,6 +128,14 @@ class _ForbidExtraAliasPathIndexSeed(BaseModel):
     )
 
 
+class _AliasPathIntSeed(BaseModel):
+    port: int = Field(default=80, validation_alias=AliasPath("auth", "port"))
+
+
+class _AliasPathIndexIntSeed(BaseModel):
+    port: int = Field(default=80, validation_alias=AliasPath("auth", 0, "port"))
+
+
 class _ForbidExtraStructuredUnionHolder(BaseModel):
     value: str | _ForbidExtraStructuredSeed
 
@@ -140,6 +148,14 @@ class _ForbidExtraAliasPathConfig(BaseModel):
 
 class _ForbidExtraAliasPathUnionHolder(BaseModel):
     value: str | _ForbidExtraAliasPathSeed
+
+
+class _AliasPathIntConfig(BaseModel):
+    profile: _AliasPathIntSeed = Field(default_factory=_AliasPathIntSeed)
+
+
+class _AliasPathIntUnionHolder(BaseModel):
+    value: str | _AliasPathIntSeed
 
 
 class _WithStructuredSeedList(BaseModel):
@@ -583,6 +599,22 @@ def test_dispatch_set_value_preserves_alias_path_extra_fields_for_validation() -
     assert any("extra seed field 'auth.stale'" in error for error in result.errors)
     assert tree.root.find("profile").find("api_key").value == "old"
     assert tree.snapshots == []
+
+
+def test_dispatch_set_value_coerces_alias_path_group_replacement_fields() -> None:
+    tree = build_form_tree(_AliasPathIntConfig)
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "set_value",
+            "path": "profile",
+            "value": {"auth": {"port": "8443"}},
+        },
+    )
+
+    assert result.ok is True
+    assert tree.root.find("profile").find("port").value == 8443
 
 
 def test_dispatch_set_value_coerces_sequence_replacement_items() -> None:
@@ -1381,6 +1413,25 @@ def test_dispatch_select_variant_preserves_alias_path_extra_fields_for_validatio
     assert val.selected.value == "seeded"
 
 
+def test_dispatch_select_variant_coerces_alias_path_seed_values() -> None:
+    tree = build_form_tree(_AliasPathIntUnionHolder, existing={"value": "seeded"})
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "select_variant",
+            "path": "value",
+            "variant_index": 1,
+            "seed": {"auth": {"port": "8443"}},
+        },
+    )
+
+    assert result.ok is True
+    val = tree.root.find("value")
+    assert val.selected_index == 1
+    assert val.selected.find("port").value == 8443
+
+
 def test_dispatch_select_variant_rejects_string_index_without_mutating() -> None:
     tree = build_form_tree(_UnionHolder, existing={"value": 42})
     result = dispatch_mutation(
@@ -1576,6 +1627,31 @@ def test_dispatch_select_root_variant_preserves_alias_path_extra_fields_for_vali
     assert tree.schema_class is _VariantEmail
     assert tree.root.find("address") is not None
     assert tree.root.find("api_key") is None
+
+
+def test_dispatch_select_root_variant_coerces_alias_path_index_seed_values() -> None:
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=_VariantEmail),
+                VariantSpec(id="alias", model=_AliasPathIndexIntSeed),
+            ]
+        ),
+        selected_id="email",
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "select_root_variant",
+            "variant_id": "alias",
+            "seed": {"auth": [{"port": "8443"}]},
+        },
+    )
+
+    assert result.ok is True
+    assert tree.schema_class is _AliasPathIndexIntSeed
+    assert tree.root.find("port").value == 8443
 
 
 def test_dispatch_select_root_variant_does_not_require_path() -> None:

@@ -9,6 +9,7 @@ from the route layer.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from pydantic_studio.tree.validation import ValidationResult
@@ -374,7 +375,15 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
             value = input_value_or_missing_for_field(seed, child.name, field_info)
             if is_missing_input_value(value):
                 continue
-            coerced_fields[child.name] = _maybe_coerce_wire_seed_for_node(child, value)
+            coerced_value = _maybe_coerce_wire_seed_for_node(child, value)
+            coerced_fields[child.name] = coerced_value
+            for input_path in field_input_paths(child.name, field_info):
+                if len(input_path) > 1:
+                    coerced_fields = _replace_seed_input_path_value(
+                        coerced_fields,
+                        input_path,
+                        coerced_value,
+                    )
         return coerced_fields
     if isinstance(node, SequenceNode):
         if not isinstance(seed, list | tuple):
@@ -426,6 +435,43 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
     if isinstance(node, UnionNode) and node.selected is not None:
         return _maybe_coerce_wire_seed_for_node(node.selected, seed)
     return _maybe_coerce_wire_value_for_node(node, seed)
+
+
+def _replace_seed_input_path_value(
+    seed: object,
+    path: tuple[str | int, ...],
+    value: Any,
+) -> dict[Any, Any]:
+    replaced = _replace_seed_path_value(seed, path, value)
+    return replaced if isinstance(replaced, dict) else {}
+
+
+def _replace_seed_path_value(
+    seed: object,
+    path: tuple[str | int, ...],
+    value: Any,
+) -> object:
+    if not path:
+        return value
+    segment = path[0]
+    tail = path[1:]
+    if isinstance(seed, Mapping):
+        if segment not in seed:
+            return seed
+        updated = dict(seed)
+        updated[segment] = _replace_seed_path_value(seed[segment], tail, value)
+        return updated
+    if (
+        isinstance(seed, Sequence)
+        and not isinstance(seed, str | bytes | bytearray)
+        and isinstance(segment, int)
+    ):
+        if segment < 0 or segment >= len(seed):
+            return seed
+        updated = list(seed)
+        updated[segment] = _replace_seed_path_value(seed[segment], tail, value)
+        return tuple(updated) if isinstance(seed, tuple) else updated
+    return seed
 
 
 def _sequence_item_arg(tree: FormTree, path: str, value: Any) -> Any:
