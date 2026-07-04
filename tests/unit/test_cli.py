@@ -6,7 +6,7 @@ import json
 import tomllib
 from typing import Any
 
-from pydantic import BaseModel, Field, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr
 from ruamel.yaml import YAML
 from typer.testing import CliRunner
 
@@ -47,6 +47,14 @@ class FillAliasInner(BaseModel):
 
 class FillAliasOuter(BaseModel):
     inner: FillAliasInner = Field(default_factory=FillAliasInner)
+
+
+class FillTagsRoot(RootModel[list[str]]):
+    pass
+
+
+class FillRootModelOuter(BaseModel):
+    tags: FillTagsRoot = FillTagsRoot(["alpha"])
 
 
 class FillBytesSchema(BaseModel):
@@ -247,6 +255,26 @@ class TestFill:
             assert result.exit_code == 0
             data = loaders[suffix](out.read_text(encoding="utf-8"))
             assert data == expected_data
+
+    def test_fill_writes_nested_root_model_values_to_yaml_json_and_toml(
+        self,
+        tmp_path,
+    ) -> None:
+        loaders = {
+            ".yaml": lambda text: yaml.load(text),
+            ".json": json.loads,
+            ".toml": tomllib.loads,
+        }
+
+        for suffix, loader in loaders.items():
+            out = tmp_path / f"root-model{suffix}"
+            result = runner.invoke(
+                app,
+                ["fill", "tests.unit.test_cli:FillRootModelOuter", "--out", str(out)],
+            )
+
+            assert result.exit_code == 0
+            assert loader(out.read_text(encoding="utf-8")) == {"tags": ["alpha"]}
 
     def test_fill_writes_non_utf8_bytes_defaults_as_hex(self, tmp_path) -> None:
         loaders = {

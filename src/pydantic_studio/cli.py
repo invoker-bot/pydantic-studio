@@ -158,6 +158,9 @@ def _stub_value(node: Any) -> Any:
     if isinstance(node, GroupNode):
         if node.omitted and not node.required:
             return None
+        if getattr(node.schema_class, "__pydantic_root_model__", False):
+            root = node.find("root")
+            return None if root is None else _stub_value(root)
         group_out: dict[str, Any] = {}
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
