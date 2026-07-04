@@ -3687,18 +3687,34 @@ class FormTree(BaseModel):
         self,
         path: str,
     ) -> tuple[Any, list[UnionValidationContext]]:
+        node, contexts, _walked_groups = self._resolve_path_with_mutation_contexts(path)
+        return node, contexts
+
+    def _resolve_path_with_mutation_contexts(
+        self,
+        path: str,
+    ) -> tuple[Any, list[UnionValidationContext], list[GroupNode]]:
         from pydantic_studio.tree.paths import Path as _Path
 
         path_obj = _Path.parse(path)
         contexts: list[UnionValidationContext] = []
+        walked_groups: list[GroupNode] = []
         if not path_obj.segments:
-            return self.root, contexts
+            return self.root, contexts, walked_groups
         node: Any = self.root
         for index, seg in enumerate(path_obj.segments):
+            if isinstance(node, GroupNode):
+                walked_groups.append(node)
             if isinstance(node, UnionNode):
                 contexts.append((node, tuple(path_obj.segments[index:])))
             node = self._descend(node, seg)
-        return node, contexts
+        return node, contexts, walked_groups
+
+    @staticmethod
+    def _activate_omitted_groups(walked_groups: list[GroupNode]) -> None:
+        for group in walked_groups:
+            if group.omitted:
+                group.omitted = False
 
     def _walk_to_sequence(self, path: str) -> SequenceNode:
         """Resolve ``path`` and return the SequenceNode at that location."""
@@ -3712,12 +3728,12 @@ class FormTree(BaseModel):
     def _walk_to_sequence_with_union_contexts(
         self,
         path: str,
-    ) -> tuple[SequenceNode, list[UnionValidationContext]]:
-        node, contexts = self._resolve_path_with_union_contexts(path)
+    ) -> tuple[SequenceNode, list[UnionValidationContext], list[GroupNode]]:
+        node, contexts, walked_groups = self._resolve_path_with_mutation_contexts(path)
         if not isinstance(node, SequenceNode):
             msg = f"{path!r} is not a SequenceNode"
             raise TypeError(msg)
-        return node, contexts
+        return node, contexts, walked_groups
 
     @staticmethod
     def _validate_sequence_length(seq: SequenceNode, new_length: int) -> ValidationResult:
@@ -3872,7 +3888,7 @@ class FormTree(BaseModel):
         from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
-        seq, union_contexts = self._walk_to_sequence_with_union_contexts(path)
+        seq, union_contexts, walked_groups = self._walk_to_sequence_with_union_contexts(path)
         if seq.origin == "tuple_fixed":
             return ValidationResult.fail(["cannot add to a fixed-length tuple"])
         item_type = _sequence_item_annotation(seq, len(seq.items))
@@ -3912,6 +3928,7 @@ class FormTree(BaseModel):
         seq.omitted = False
         seq.emit_null = False
         seq.error = None
+        self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()
@@ -3920,7 +3937,7 @@ class FormTree(BaseModel):
         """Remove the child at ``index`` from the SequenceNode at ``path``."""
         from pydantic_studio.tree import snapshots as _snap
 
-        seq, union_contexts = self._walk_to_sequence_with_union_contexts(path)
+        seq, union_contexts, walked_groups = self._walk_to_sequence_with_union_contexts(path)
         index_result = self._validate_index_argument("index", index)
         if not index_result.ok:
             return index_result
@@ -3952,6 +3969,7 @@ class FormTree(BaseModel):
         seq.omitted = False
         seq.emit_null = False
         seq.error = None
+        self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()
@@ -3964,7 +3982,7 @@ class FormTree(BaseModel):
         from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
-        seq, union_contexts = self._walk_to_sequence_with_union_contexts(path)
+        seq, union_contexts, walked_groups = self._walk_to_sequence_with_union_contexts(path)
         if seq.origin == "tuple_fixed":
             return ValidationResult.fail(
                 ["cannot insert into a fixed-length tuple"]
@@ -4010,6 +4028,7 @@ class FormTree(BaseModel):
         seq.omitted = False
         seq.emit_null = False
         seq.error = None
+        self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()
@@ -4020,7 +4039,7 @@ class FormTree(BaseModel):
         """Move the child at ``from_index`` to ``to_index`` in the SequenceNode at ``path``."""
         from pydantic_studio.tree import snapshots as _snap
 
-        seq, union_contexts = self._walk_to_sequence_with_union_contexts(path)
+        seq, union_contexts, walked_groups = self._walk_to_sequence_with_union_contexts(path)
         from_index_result = self._validate_index_argument("from_index", from_index)
         if not from_index_result.ok:
             return from_index_result
@@ -4062,6 +4081,7 @@ class FormTree(BaseModel):
         seq.omitted = False
         seq.emit_null = False
         seq.error = None
+        self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()
@@ -4078,12 +4098,12 @@ class FormTree(BaseModel):
     def _walk_to_mapping_with_union_contexts(
         self,
         path: str,
-    ) -> tuple[MappingNode, list[UnionValidationContext]]:
-        node, contexts = self._resolve_path_with_union_contexts(path)
+    ) -> tuple[MappingNode, list[UnionValidationContext], list[GroupNode]]:
+        node, contexts, walked_groups = self._resolve_path_with_mutation_contexts(path)
         if not isinstance(node, MappingNode):
             msg = f"{path!r} is not a MappingNode"
             raise TypeError(msg)
-        return node, contexts
+        return node, contexts, walked_groups
 
     @staticmethod
     def _validate_mapping_length(mp: MappingNode, new_length: int) -> ValidationResult:
@@ -4197,7 +4217,7 @@ class FormTree(BaseModel):
         from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
-        mp, union_contexts = self._walk_to_mapping_with_union_contexts(path)
+        mp, union_contexts, walked_groups = self._walk_to_mapping_with_union_contexts(path)
         length_result = self._validate_mapping_length(mp, len(mp.entries) + 1)
         if not length_result.ok:
             return length_result
@@ -4246,6 +4266,7 @@ class FormTree(BaseModel):
         mp.omitted = False
         mp.emit_null = False
         mp.error = None
+        self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()
@@ -4254,7 +4275,7 @@ class FormTree(BaseModel):
         """Remove the entry at ``index`` from the MappingNode at ``path``."""
         from pydantic_studio.tree import snapshots as _snap
 
-        mp, union_contexts = self._walk_to_mapping_with_union_contexts(path)
+        mp, union_contexts, walked_groups = self._walk_to_mapping_with_union_contexts(path)
         index_result = self._validate_index_argument("index", index)
         if not index_result.ok:
             return index_result
@@ -4284,6 +4305,7 @@ class FormTree(BaseModel):
         mp.omitted = False
         mp.emit_null = False
         mp.error = None
+        self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()
@@ -4296,7 +4318,7 @@ class FormTree(BaseModel):
         from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
-        mp, union_contexts = self._walk_to_mapping_with_union_contexts(path)
+        mp, union_contexts, walked_groups = self._walk_to_mapping_with_union_contexts(path)
         index_result = self._validate_index_argument("index", index)
         if not index_result.ok:
             return index_result
@@ -4346,6 +4368,7 @@ class FormTree(BaseModel):
         mp.omitted = False
         mp.emit_null = False
         mp.error = None
+        self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()

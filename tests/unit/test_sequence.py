@@ -21,6 +21,13 @@ class OptionalListHost(BaseModel):
     seeded: list[str] | None = Field(default_factory=lambda: ["default"])
 
 
+class OptionalGroupListHost(BaseModel):
+    class Child(BaseModel):
+        tags: list[str] = Field(default_factory=list)
+
+    child: Child | None = None
+
+
 class AnnotatedItemListHost(BaseModel):
     values: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list)
 
@@ -212,6 +219,16 @@ def test_add_item_after_existing_null_does_not_restore_seeded_default() -> None:
     assert result.ok is True
     assert tree.to_python()["seeded"] == ["new"]
     assert tree.to_instance().seeded == ["new"]
+
+
+def test_add_item_inside_omitted_optional_group_materializes_parent() -> None:
+    tree = build_form_tree(OptionalGroupListHost)
+
+    result = tree.add_item("child.tags", "new")
+
+    assert result.ok is True
+    assert tree.to_python() == {"child": {"tags": ["new"]}}
+    assert tree.to_instance().child == OptionalGroupListHost.Child(tags=["new"])
 
 
 def test_set_to_instance_round_trip() -> None:

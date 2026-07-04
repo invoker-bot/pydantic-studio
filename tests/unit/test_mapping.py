@@ -36,6 +36,13 @@ class OptionalDictHost(BaseModel):
     seeded: dict[str, int] | None = Field(default_factory=lambda: {"default": 1})
 
 
+class OptionalGroupDictHost(BaseModel):
+    class Child(BaseModel):
+        labels: dict[str, int] = Field(default_factory=dict)
+
+    child: Child | None = None
+
+
 class AnnotatedMappingHost(BaseModel):
     limits: dict[
         Annotated[str, Field(min_length=2)],
@@ -164,6 +171,16 @@ def test_add_entry_after_existing_null_does_not_restore_seeded_default() -> None
     assert result.ok is True
     assert tree.to_python()["seeded"] == {"new": 2}
     assert tree.to_instance().seeded == {"new": 2}
+
+
+def test_add_entry_inside_omitted_optional_group_materializes_parent() -> None:
+    tree = build_form_tree(OptionalGroupDictHost)
+
+    result = tree.add_entry("child.labels", "new", 2)
+
+    assert result.ok is True
+    assert tree.to_python() == {"child": {"labels": {"new": 2}}}
+    assert tree.to_instance().child == OptionalGroupDictHost.Child(labels={"new": 2})
 
 
 def test_add_entry_appends() -> None:
