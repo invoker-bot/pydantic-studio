@@ -149,13 +149,21 @@ def _reject_unroundtrippable_toml_nulls_for_field_value(
         return
 
     sequence_item_schema = _sequence_item_schema_class(field_info)
-    if isinstance(value, (list, tuple)) and sequence_item_schema is not None:
+    if isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
-            if isinstance(item, dict):
+            item_path = _toml_child_path(path, index)
+            if isinstance(item, dict) and sequence_item_schema is not None:
                 _reject_unroundtrippable_toml_nulls(
                     item,
                     sequence_item_schema,
-                    _toml_child_prefix(_toml_child_path(path, index)),
+                    _toml_child_prefix(item_path),
+                )
+            elif isinstance(item, dict):
+                _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
+            elif isinstance(item, (list, tuple)):
+                _reject_unroundtrippable_toml_mapping_nulls_in_sequence(
+                    item,
+                    item_path,
                 )
 
     mapping_value_schema = _mapping_value_schema_class(field_info)
@@ -187,6 +195,18 @@ def _reject_unroundtrippable_toml_nulls_for_unknown_value(
                 item,
                 _toml_child_path(path, key),
             )
+
+
+def _reject_unroundtrippable_toml_mapping_nulls_in_sequence(
+    value: list[Any] | tuple[Any, ...],
+    path: str,
+) -> None:
+    for index, item in enumerate(value):
+        item_path = _toml_child_path(path, index)
+        if isinstance(item, dict):
+            _reject_unroundtrippable_toml_nulls_for_unknown_value(item, item_path)
+        elif isinstance(item, (list, tuple)):
+            _reject_unroundtrippable_toml_mapping_nulls_in_sequence(item, item_path)
 
 
 def _toml_child_path(parent: str, child: Any) -> str:

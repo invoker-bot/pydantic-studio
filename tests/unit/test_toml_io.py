@@ -419,6 +419,36 @@ class TestSaveToml:
             "payload": [1, 2]
         }
 
+    def test_save_rejects_any_list_mapping_none_values_that_would_drop_keys(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class AnyListHost(BaseModel):
+            payload: Any = [{"one": None, "two": "kept"}]
+
+        out = tmp_path / "any-list-mapping-null.toml"
+
+        with pytest.raises(ValueError, match=r"cannot represent explicit null at payload\.0\.one"):
+            save_toml(build_form_tree(AnyListHost), out)
+
+        assert not out.exists()
+
+    def test_save_rejects_typed_list_mapping_none_values_that_would_drop_keys(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class TypedListHost(BaseModel):
+            payload: list[dict[str, str | None]] = [{"one": None, "two": "kept"}]
+
+        out = tmp_path / "typed-list-mapping-null.toml"
+
+        with pytest.raises(ValueError, match=r"cannot represent explicit null at payload\.0\.one"):
+            save_toml(build_form_tree(TypedListHost), out)
+
+        assert not out.exists()
+
     def test_save_omits_none_values_inside_model_mapping_values(
         self, tmp_path: Path
     ) -> None:
