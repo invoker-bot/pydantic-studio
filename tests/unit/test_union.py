@@ -177,6 +177,13 @@ class _OptionalAnnotatedHolder(BaseModel):
     maybe_name: Annotated[str, Field(min_length=2)] | None = None
 
 
+class _OptionalGroupUnionHolder(BaseModel):
+    class Child(BaseModel):
+        value: int | str = 1
+
+    child: Child | None = None
+
+
 def test_optional_demotes_to_inner_type_node() -> None:
     """``str | None`` becomes a StringNode with required=False, NOT a UnionNode."""
     tree = build_form_tree(WithOptional)
@@ -261,6 +268,16 @@ def test_select_variant_switches_to_str() -> None:
     assert val.selected_index == 1
     assert isinstance(val.selected, StringNode)
     assert val.selected.value is None  # fresh; previous int 42 is discarded
+
+
+def test_select_variant_inside_omitted_optional_group_materializes_parent() -> None:
+    tree = build_form_tree(_OptionalGroupUnionHolder)
+
+    result = tree.select_variant("child.value", 1, seed="seeded")
+
+    assert result.ok is True
+    assert tree.to_python() == {"child": {"value": "seeded"}}
+    assert tree.to_instance().child == _OptionalGroupUnionHolder.Child(value="seeded")
 
 
 def test_select_variant_current_index_is_noop_without_seed() -> None:

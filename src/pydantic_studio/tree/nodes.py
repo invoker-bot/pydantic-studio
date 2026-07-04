@@ -4443,6 +4443,13 @@ class FormTree(BaseModel):
             raise TypeError(msg)
         return node
 
+    def _walk_to_union_with_mutation_contexts(self, path: str) -> tuple[UnionNode, list[GroupNode]]:
+        node, _contexts, walked_groups = self._resolve_path_with_mutation_contexts(path)
+        if not isinstance(node, UnionNode):
+            msg = f"{path!r} is not a UnionNode"
+            raise TypeError(msg)
+        return node, walked_groups
+
     def select_variant(
         self, path: str, variant_index: int, seed: Any = _UNSET_VALUE
     ) -> ValidationResult:
@@ -4455,7 +4462,7 @@ class FormTree(BaseModel):
         from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
-        union = self._walk_to_union(path)
+        union, walked_groups = self._walk_to_union_with_mutation_contexts(path)
         index_result = self._validate_index_argument("variant_index", variant_index)
         if not index_result.ok:
             return index_result
@@ -4491,6 +4498,7 @@ class FormTree(BaseModel):
         union.selected = new_selected
         union.emit_null = False
         union.error = None
+        self._activate_omitted_groups(walked_groups)
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()
