@@ -65,6 +65,10 @@ class _RequiredUnionHolder(BaseModel):
     value: int | str
 
 
+class _IntBoolUnionHolder(BaseModel):
+    value: int | bool = True
+
+
 class _AnnotatedUnionHolder(BaseModel):
     value: Annotated[int, Field(gt=0)] | Annotated[str, Field(min_length=2)]
 
@@ -262,6 +266,29 @@ def test_union_pre_populated_from_existing_str() -> None:
     assert val.selected_index == 1
     assert isinstance(val.selected, StringNode)
     assert val.selected.value == "hi"
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_union_preselect_preserves_existing_bool_when_int_variant_is_first(
+    existing: bool,
+) -> None:
+    tree = build_form_tree(_IntBoolUnionHolder, existing={"value": existing})
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 1
+    assert isinstance(val.selected, BoolNode)
+    assert val.selected.value is existing
+    assert tree.to_instance().value is existing
+
+
+def test_union_preselect_preserves_default_bool_when_int_variant_is_first() -> None:
+    tree = build_form_tree(_IntBoolUnionHolder)
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 1
+    assert isinstance(val.selected, BoolNode)
+    assert val.selected.value is True
+    assert tree.to_instance().value is True
 
 
 def test_union_to_python_returns_inner_value() -> None:

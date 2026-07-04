@@ -107,6 +107,9 @@ class UnionBuilder:
         """
         if candidate is None:
             return None, None
+        exact = self._preselect_exact_type(variants, candidate)
+        if exact is not None:
+            return exact
         transform_fallback: tuple[int, Any] | None = None
         for i, v_type in enumerate(variants):
             variant_field_info = field_info_from_annotation(v_type)
@@ -153,3 +156,21 @@ class UnionBuilder:
         if transform_fallback is not None:
             return transform_fallback
         return None, None
+
+    def _preselect_exact_type(
+        self,
+        variants: list[Any],
+        candidate: Any,
+    ) -> tuple[int, Any] | None:
+        candidate_type = type(candidate)
+        for i, v_type in enumerate(variants):
+            concrete_type = strip_annotated(v_type)
+            if not isinstance(concrete_type, type) or candidate_type is not concrete_type:
+                continue
+            variant_field_info = field_info_from_annotation(v_type)
+            if has_transforming_validator(variant_field_info):
+                continue
+            v_builder = self._registry.find(v_type)
+            selected = v_builder.build(v_type, variant_field_info, candidate)
+            return i, selected
+        return None
