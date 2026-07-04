@@ -94,6 +94,11 @@ class FillExcludeIfFieldSchema(BaseModel):
     hidden: str = Field(default="omit", exclude_if=lambda value: value == "omit")
 
 
+class FillFragileExcludeIfSchema(BaseModel):
+    visible: str = "shown"
+    count: int | None = Field(default=None, exclude_if=lambda value: value > 0)
+
+
 def test_cli_module_docstring_describes_current_command_surface() -> None:
     docstring = cli_module.__doc__ or ""
 
@@ -472,6 +477,36 @@ class TestFill:
 
             assert result.exit_code == 0
             assert loader(out.read_text(encoding="utf-8")) == {"visible": "shown"}
+
+    def test_fill_stdout_reports_exclude_if_type_errors_cleanly(self) -> None:
+        result = runner.invoke(
+            app,
+            ["fill", "tests.unit.test_cli:FillFragileExcludeIfSchema"],
+        )
+
+        assert result.exit_code == 1
+        assert not isinstance(result.exception, TypeError)
+        assert "fill failed" in result.output.lower()
+        assert "'>' not supported" in result.output
+
+    def test_fill_out_reports_exclude_if_type_errors_cleanly(self, tmp_path) -> None:
+        out = tmp_path / "fragile.yaml"
+
+        result = runner.invoke(
+            app,
+            [
+                "fill",
+                "tests.unit.test_cli:FillFragileExcludeIfSchema",
+                "--out",
+                str(out),
+            ],
+        )
+
+        assert result.exit_code == 1
+        assert not isinstance(result.exception, TypeError)
+        assert "could not write" in result.output.lower()
+        assert "'>' not supported" in result.output
+        assert not out.exists()
 
     def test_fill_output_directory_reports_file_path(self, tmp_path) -> None:
         out = tmp_path / "config.yaml"

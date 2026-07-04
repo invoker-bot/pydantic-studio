@@ -353,7 +353,7 @@ def _write_fill_output_for_cli(tree: Any, out: Path) -> None:
             _write_text_atomic(out, payload)
         else:
             save_config(tree, out)
-    except (OSError, ValueError) as e:
+    except (OSError, TypeError, ValueError) as e:
         typer.secho(f"{out}: could not write: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from e
 
@@ -452,7 +452,7 @@ def fill(
         return
     try:
         typer.echo(_fill_yaml_payload(tree), nl=False)
-    except (OSError, ValueError) as e:
+    except (OSError, TypeError, ValueError) as e:
         typer.secho(f"fill failed: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from e
 
