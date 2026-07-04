@@ -6,7 +6,7 @@ import tomllib
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import BaseModel, Field, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, SecretBytes, SecretStr, computed_field
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server, WithOptional
@@ -191,6 +191,24 @@ class TestSaveToml:
         assert load_toml(out, SecretConfig).to_instance().token.get_secret_value() == (
             b"\xde\xad\xbe\xef"
         )
+
+    def test_save_omits_computed_fields(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class ComputedConfig(BaseModel):
+            value: int = 2
+
+            @computed_field
+            @property
+            def doubled(self) -> int:
+                return self.value * 2
+
+        out = tmp_path / "computed.toml"
+
+        save_toml(build_form_tree(ComputedConfig), out)
+
+        assert tomllib.loads(out.read_text(encoding="utf-8")) == {"value": 2}
+        assert load_toml(out, ComputedConfig).to_instance().value == 2
 
     def test_save_emits_description_comments(self, tmp_path: Path) -> None:
         from pydantic_studio.io.toml import save_toml

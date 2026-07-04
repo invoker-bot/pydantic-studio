@@ -43,6 +43,9 @@ ANY_JSON_DISPLAY_CONTEXT_KEY = "pydantic_studio_any_json_display"
 _ANY_SNAPSHOT_MARKER = "__pydantic_studio_any_snapshot__"
 _ANY_SNAPSHOT_VERSION = 1
 _ANY_SNAPSHOT_VALUE = "value"
+_MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS = (
+    "exclude_computed_fields" in (BaseModel.model_dump.__kwdefaults__ or {})
+)
 
 
 def _resolve_type_name(name: str) -> Any:
@@ -240,17 +243,32 @@ def _model_dump_json_with_bytes_fallback(
     by_alias: bool,
 ) -> dict[str, Any]:
     try:
+        if _MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS:
+            return instance.model_dump(
+                mode="json",
+                by_alias=by_alias,
+                exclude_computed_fields=True,
+                fallback=_json_safe_any_value,
+            )
         return instance.model_dump(
             mode="json",
             by_alias=by_alias,
             fallback=_json_safe_any_value,
         )
     except UnicodeDecodeError:
-        python_data = instance.model_dump(
-            mode="python",
-            by_alias=by_alias,
-            fallback=_json_safe_any_value,
-        )
+        if _MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS:
+            python_data = instance.model_dump(
+                mode="python",
+                by_alias=by_alias,
+                exclude_computed_fields=True,
+                fallback=_json_safe_any_value,
+            )
+        else:
+            python_data = instance.model_dump(
+                mode="python",
+                by_alias=by_alias,
+                fallback=_json_safe_any_value,
+            )
         return cast(
             "dict[str, Any]",
             to_jsonable_python(

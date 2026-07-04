@@ -5,7 +5,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import AliasChoices, AliasPath, BaseModel, Field, SecretBytes, SecretStr
+from pydantic import (
+    AliasChoices,
+    AliasPath,
+    BaseModel,
+    Field,
+    SecretBytes,
+    SecretStr,
+    computed_field,
+)
 
 from pydantic_studio import load_yaml
 from pydantic_studio.tree.builder import build_form_tree
@@ -466,6 +474,33 @@ class TestSaveYamlNewFile:
             "alpha": "alpha value",
             "beta": "beta value",
         }
+
+    def test_save_omits_computed_fields(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from ruamel.yaml import YAML
+
+        from pydantic_studio import save_yaml
+
+        class ComputedConfig(BaseModel):
+            value: int = 2
+
+            @computed_field
+            @property
+            def doubled(self) -> int:
+                return self.value * 2
+
+        out = tmp_path / "computed.yaml"
+
+        save_yaml(build_form_tree(ComputedConfig), out)
+        reloaded = load_yaml(out, ComputedConfig)
+        captured = capsys.readouterr()
+
+        assert YAML(typ="safe").load(out.read_text(encoding="utf-8")) == {"value": 2}
+        assert reloaded.to_instance().value == 2
+        assert captured.err == ""
 
 
 class TestSaveYamlPreservesComments:

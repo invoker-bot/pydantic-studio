@@ -6,7 +6,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import BaseModel, Field, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, SecretBytes, SecretStr, computed_field
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server
@@ -211,6 +211,24 @@ class TestSaveJson:
         save_json(build_form_tree(ExcludeIfAliasCollisionConfig), out)
 
         assert json.loads(out.read_text(encoding="utf-8")) == {"dup": "shown"}
+
+    def test_save_omits_computed_fields(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class ComputedConfig(BaseModel):
+            value: int = 2
+
+            @computed_field
+            @property
+            def doubled(self) -> int:
+                return self.value * 2
+
+        out = tmp_path / "computed.json"
+
+        save_json(build_form_tree(ComputedConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {"value": 2}
+        assert load_json(out, ComputedConfig).to_instance().value == 2
 
     def test_save_preserves_edited_alias_field_value(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import save_json
