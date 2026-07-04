@@ -26,6 +26,8 @@ from pydantic_studio.tree.nodes import (
     _field_excluded,
     _field_excluded_for_value,
     _masked_secret_mapping_key,
+    _reject_duplicate_pydantic_json_keys,
+    _schema_field_has_serializer,
 )
 
 if TYPE_CHECKING:
@@ -132,10 +134,79 @@ def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
                 "after field alias normalization"
             )
             raise ValueError(msg)
-        out[output_key] = _to_draft_output_value(child, value)
+        out[output_key] = _field_to_draft_output_value(
+            group,
+            child,
+            output_key,
+            value,
+        )
     if not out and not group.required:
         return None
     return out
+
+
+def _field_to_draft_output_value(
+    group: GroupNode,
+    child: Any,
+    output_key: str,
+    value: Any,
+) -> Any:
+    if _schema_field_has_serializer(group.schema_class, child.name):
+        serialized = _schema_field_serialized_draft_value(
+            group,
+            child.name,
+            output_key,
+        )
+        if serialized is not _NO_SCHEMA_SERIALIZER:
+            return serialized
+    return _to_draft_output_value(child, value)
+
+
+def _schema_field_serialized_draft_value(
+    group: GroupNode,
+    field_name: str,
+    output_key: str,
+) -> Any:
+    try:
+        data = group.to_python()
+        if not isinstance(data, Mapping):
+            return _NO_SCHEMA_SERIALIZER
+        instance = group.schema_class.model_construct(**data)
+        python_dump = instance.model_dump(
+            mode="python",
+            by_alias=True,
+            include={field_name},
+            warnings=False,
+            fallback=_json_safe_draft_value,
+        )
+        json_dump = instance.model_dump(
+            mode="json",
+            by_alias=True,
+            include={field_name},
+            warnings=False,
+            fallback=_json_safe_draft_value,
+        )
+    except Exception:
+        return _NO_SCHEMA_SERIALIZER
+
+    python_value = _dumped_field_value(python_dump, output_key, field_name)
+    if python_value is not _NO_SCHEMA_SERIALIZER:
+        _reject_duplicate_pydantic_json_keys(python_value)
+    return _dumped_field_value(json_dump, output_key, field_name)
+
+
+def _dumped_field_value(
+    dumped: Any,
+    output_key: str,
+    field_name: str,
+) -> Any:
+    if not isinstance(dumped, Mapping):
+        return _NO_SCHEMA_SERIALIZER
+    if output_key in dumped:
+        return dumped[output_key]
+    if field_name in dumped:
+        return dumped[field_name]
+    return _NO_SCHEMA_SERIALIZER
 
 
 def _to_draft_output_value(node: Any, value: Any) -> Any:
