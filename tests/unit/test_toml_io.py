@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from typing import TYPE_CHECKING
 
 import pytest
@@ -150,6 +151,32 @@ class TestSaveToml:
         reloaded = load_toml(out, SecretConfig).to_instance()
         assert reloaded.api_key.get_secret_value() == "change-me"
         assert reloaded.token.get_secret_value() == b"token"
+
+    def test_save_round_trips_plain_secret_mapping_keys(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class SecretKeyConfig(BaseModel):
+            values: dict[SecretStr, str] = {
+                SecretStr("alpha"): "alpha value",
+                SecretStr("beta"): "beta value",
+            }
+
+        out = tmp_path / "secret-keys.toml"
+        save_toml(build_form_tree(SecretKeyConfig), out)
+
+        assert tomllib.loads(out.read_text(encoding="utf-8")) == {
+            "values": {
+                "alpha": "alpha value",
+                "beta": "beta value",
+            }
+        }
+        reloaded = load_toml(out, SecretKeyConfig).to_instance().values
+        assert {
+            key.get_secret_value(): value for key, value in reloaded.items()
+        } == {
+            "alpha": "alpha value",
+            "beta": "beta value",
+        }
 
     def test_save_round_trips_binary_secret_bytes_as_hex(self, tmp_path: Path) -> None:
         from pydantic_studio.io.toml import load_toml, save_toml

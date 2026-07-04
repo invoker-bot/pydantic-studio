@@ -226,6 +226,68 @@ def test_save_draft_yaml_keeps_colliding_bytes_mapping_keys_distinct(
     }
 
 
+def test_save_draft_yaml_serializes_plain_secret_mapping_keys(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class SecretKeyDraft(BaseModel):
+        required_field: str
+        values: dict[SecretStr, str] = {
+            SecretStr("alpha"): "alpha value",
+            SecretStr("beta"): "beta value",
+        }
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(SecretKeyDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert "required_field" not in data
+    assert data["values"] == {
+        "alpha": "alpha value",
+        "beta": "beta value",
+    }
+    reloaded = load_yaml(out, SecretKeyDraft).root.find("values").to_python()
+    assert {
+        key.get_secret_value(): value for key, value in reloaded.items()
+    } == {
+        "alpha": "alpha value",
+        "beta": "beta value",
+    }
+
+
+def test_save_draft_yaml_serializes_binary_secret_mapping_keys_as_hex(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class SecretKeyDraft(BaseModel):
+        required_field: str
+        values: dict[SecretBytes, str] = {
+            SecretBytes(b"\xde\xad"): "binary secret bytes",
+            SecretBytes(b"dead"): "ascii secret bytes",
+        }
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(SecretKeyDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert "required_field" not in data
+    assert data["values"] == {
+        "dead": "binary secret bytes",
+        "64656164": "ascii secret bytes",
+    }
+    reloaded = load_yaml(out, SecretKeyDraft).root.find("values").to_python()
+    assert {
+        key.get_secret_value(): value for key, value in reloaded.items()
+    } == {
+        b"\xde\xad": "binary secret bytes",
+        b"dead": "ascii secret bytes",
+    }
+
+
 def test_save_draft_yaml_rejects_any_mapping_keys_that_collapse_to_duplicates(
     tmp_path: Path,
 ) -> None:

@@ -279,3 +279,55 @@ class TestSaveJson:
         assert load_json(out, SecretConfig).to_instance().token.get_secret_value() == (
             b"\xde\xad\xbe\xef"
         )
+
+    def test_save_round_trips_plain_secret_mapping_keys(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class SecretKeyConfig(BaseModel):
+            values: dict[SecretStr, str] = {
+                SecretStr("alpha"): "alpha value",
+                SecretStr("beta"): "beta value",
+            }
+
+        out = tmp_path / "secret-keys.json"
+        save_json(build_form_tree(SecretKeyConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {
+            "values": {
+                "alpha": "alpha value",
+                "beta": "beta value",
+            }
+        }
+        reloaded = load_json(out, SecretKeyConfig).to_instance().values
+        assert {
+            key.get_secret_value(): value for key, value in reloaded.items()
+        } == {
+            "alpha": "alpha value",
+            "beta": "beta value",
+        }
+
+    def test_save_round_trips_binary_secret_mapping_keys_as_hex(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class SecretKeyConfig(BaseModel):
+            values: dict[SecretBytes, str] = {
+                SecretBytes(b"\xde\xad"): "binary secret bytes",
+                SecretBytes(b"dead"): "ascii secret bytes",
+            }
+
+        out = tmp_path / "secret-byte-keys.json"
+        save_json(build_form_tree(SecretKeyConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {
+            "values": {
+                "dead": "binary secret bytes",
+                "64656164": "ascii secret bytes",
+            }
+        }
+        reloaded = load_json(out, SecretKeyConfig).to_instance().values
+        assert {
+            key.get_secret_value(): value for key, value in reloaded.items()
+        } == {
+            b"\xde\xad": "binary secret bytes",
+            b"dead": "ascii secret bytes",
+        }

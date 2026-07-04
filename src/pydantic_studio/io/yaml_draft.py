@@ -150,6 +150,15 @@ def _to_draft_mapping_key(node: Any) -> Any:
         if value is None:
             return None
         return bytes(value).hex()
+    if isinstance(node, SecretNode) and node.validation_field_info is None:
+        if node.secret_kind == "str":
+            return node.value
+        if node.value is None:
+            return None
+        assert isinstance(node.value, (bytes, bytearray)), (
+            "SecretNode(secret_kind='bytes').value must be bytes"
+        )
+        return bytes(node.value).hex()
     return _json_safe_draft_mapping_key(node.to_python())
 
 

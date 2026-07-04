@@ -439,6 +439,34 @@ class TestSaveYamlNewFile:
         assert reloaded.api_key.get_secret_value() == "change-me"
         assert reloaded.token.get_secret_value() == b"token"
 
+    def test_save_round_trips_plain_secret_mapping_keys(self, tmp_path: Path) -> None:
+        from ruamel.yaml import YAML
+
+        from pydantic_studio import save_yaml
+
+        class SecretKeyConfig(BaseModel):
+            values: dict[SecretStr, str] = {
+                SecretStr("alpha"): "alpha value",
+                SecretStr("beta"): "beta value",
+            }
+
+        out = tmp_path / "secret-keys.yaml"
+        save_yaml(build_form_tree(SecretKeyConfig), out)
+
+        assert YAML(typ="safe").load(out.read_text(encoding="utf-8")) == {
+            "values": {
+                "alpha": "alpha value",
+                "beta": "beta value",
+            }
+        }
+        reloaded = load_yaml(out, SecretKeyConfig).to_instance().values
+        assert {
+            key.get_secret_value(): value for key, value in reloaded.items()
+        } == {
+            "alpha": "alpha value",
+            "beta": "beta value",
+        }
+
 
 class TestSaveYamlPreservesComments:
     """When a source file or yaml_source exists, save_yaml must preserve

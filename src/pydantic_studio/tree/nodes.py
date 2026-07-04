@@ -1648,11 +1648,20 @@ def _utf8_decoded_bytes_key(value: Any) -> Any:
 def _reject_duplicate_mapping_json_keys(node: MappingNode) -> None:
     seen: set[str] = set()
     for key_node, _value_node in node.entries:
-        json_key = _json_safe_any_key(key_node.to_python())
+        json_key = _json_safe_mapping_node_key(key_node)
         if json_key in seen:
             msg = f"duplicate JSON key {json_key!r} after mapping key normalization"
             raise ValueError(msg)
         seen.add(json_key)
+
+
+def _json_safe_mapping_node_key(key_node: Any) -> str:
+    if (
+        isinstance(key_node, SecretNode)
+        and key_node.validation_field_info is None
+    ):
+        return _json_safe_any_key(_plain_secret_output_value(key_node, mask=False))
+    return _json_safe_any_key(key_node.to_python())
 
 
 def _validation_error_messages(exc: Exception) -> list[str]:
@@ -2307,6 +2316,40 @@ def _plain_secret_output_value(node: SecretNode, *, mask: bool) -> Any:
     return bytes(node.value).hex()
 
 
+def _dump_mapping_value_node(
+    node: Any,
+    annotation: Any,
+    *,
+    by_alias: bool,
+    mask: bool,
+) -> Any:
+    value = node.to_python()
+    if value is None:
+        return None
+    adapter = TypeAdapter(annotation)
+    validated = adapter.validate_python(value)
+    try:
+        data = adapter.dump_python(
+            validated,
+            mode="json",
+            by_alias=by_alias,
+            fallback=_json_safe_any_value,
+        )
+    except UnicodeDecodeError:
+        data = to_jsonable_python(
+            _hex_encode_python_bytes(adapter.dump_python(validated, mode="python")),
+            fallback=_json_safe_any_value,
+        )
+    data = _overlay_bytes_output_values(data, node, by_alias=by_alias)
+    data = _overlay_plain_secret_output_values(
+        data,
+        node,
+        by_alias=by_alias,
+        mask=mask,
+    )
+    return _overlay_any_output_values(data, node, by_alias=by_alias)
+
+
 def _overlay_plain_secret_output_values(
     data: Any,
     node: Any,
@@ -2344,6 +2387,33 @@ def _overlay_plain_secret_output_values(
             for item_data, item_node in zip(data, node.items, strict=False)
         ]
     if isinstance(node, MappingNode) and isinstance(data, dict):
+        if any(
+            isinstance(key_node, SecretNode)
+            and key_node.validation_field_info is None
+            for key_node, _ in node.entries
+        ):
+            value_annotation = _mapping_value_annotation(node)
+            out: dict[Any, Any] = {}
+            for key_node, value_node in node.entries:
+                if (
+                    isinstance(key_node, SecretNode)
+                    and key_node.validation_field_info is None
+                ):
+                    target_key = _json_safe_any_key(
+                        _plain_secret_output_value(key_node, mask=mask)
+                    )
+                else:
+                    target_key = _json_safe_any_key(key_node.to_python())
+                if target_key in out:
+                    msg = f"duplicate JSON key {target_key!r} after mapping key normalization"
+                    raise ValueError(msg)
+                out[target_key] = _dump_mapping_value_node(
+                    value_node,
+                    value_annotation,
+                    by_alias=by_alias,
+                    mask=mask,
+                )
+            return out
         out = dict(data)
         for key_node, value_node in node.entries:
             raw_key = key_node.to_python()
