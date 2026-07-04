@@ -25,6 +25,7 @@ from pydantic import (
     PlainValidator,
     SecretStr,
     field_serializer,
+    field_validator,
 )
 
 from pydantic_studio import build_form_tree, load_yaml, save_yaml
@@ -208,6 +209,16 @@ class _AfterNormalizing(BaseModel):
     leverage: int = 1
 
 
+class _FieldValidatorNormalizing(BaseModel):
+    tag: str = "<default>"
+    leverage: int = 1
+
+    @field_validator("tag")
+    @classmethod
+    def normalize_tag(cls, value: str) -> str:
+        return _normalize(value)
+
+
 def test_existing_wire_value_is_parsed_into_runtime_form() -> None:
     tree = build_form_tree(_Vault, existing={"api_key": "ENC[real]"})
     assert tree._resolve_path("api_key").value == "real"
@@ -384,6 +395,17 @@ def test_plain_validator_transform_applies_to_non_secret_types() -> None:
 def test_after_validator_transform_applies_to_existing_values() -> None:
     tree = build_form_tree(
         _AfterNormalizing,
+        existing={"tag": "raw", "leverage": 2},
+    )
+
+    assert tree._resolve_path("tag").value == "<raw>"
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True) == {"tag": "<raw>", "leverage": 5}
+
+
+def test_field_validator_transform_applies_to_existing_values() -> None:
+    tree = build_form_tree(
+        _FieldValidatorNormalizing,
         existing={"tag": "raw", "leverage": 2},
     )
 

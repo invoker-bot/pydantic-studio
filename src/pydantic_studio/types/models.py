@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, get_args
 
 from pydantic import (
     BaseModel,
+    ValidationError,
 )
 
 from pydantic_studio.tree.nodes import GroupNode, MappingNode, SequenceNode
@@ -58,6 +59,44 @@ def _mark_explicit_null(child: Any) -> None:
         child.value = None
 
 
+def _validated_existing_model(model_type: type[BaseModel], seed: Any) -> BaseModel | None:
+    if seed is None:
+        return None
+    if isinstance(seed, model_type):
+        return seed
+    try:
+        return model_type.model_validate(seed, by_name=True)
+    except ValidationError:
+        return None
+
+
+def _field_validator_fields(model_type: type[BaseModel]) -> set[str]:
+    decorators = getattr(model_type, "__pydantic_decorators__", None)
+    field_validators = getattr(decorators, "field_validators", {})
+    fields: set[str] = set()
+    for decorator in field_validators.values():
+        fields.update(
+            field
+            for field in decorator.info.fields
+            if isinstance(field, str)
+        )
+    if "*" in fields:
+        return set(model_type.model_fields)
+    return fields
+
+
+def _canonical_existing_input(
+    model_type: type[BaseModel],
+    existing_dict: dict[str, Any],
+) -> dict[str, Any]:
+    canonical: dict[str, Any] = {}
+    for fname, finfo in model_type.model_fields.items():
+        value = input_value_or_missing_for_field(existing_dict, fname, finfo)
+        if not is_missing_input_value(value):
+            canonical[fname] = value
+    return canonical
+
+
 class GroupBuilder:
     """Recursive builder for any ``BaseModel`` subclass.
 
@@ -99,6 +138,21 @@ class GroupBuilder:
         else:
             existing_dict = {}
 
+        validator_fields = (
+            _field_validator_fields(model_type)
+            if existing is not None
+            else set()
+        )
+        if validator_fields:
+            validation_seed = (
+                seed
+                if _is_root_model(model_type)
+                else _canonical_existing_input(model_type, existing_dict)
+            )
+            validated_seed = _validated_existing_model(model_type, validation_seed)
+        else:
+            validated_seed = None
+
         children: list[Any] = []
         for fname, finfo in model_type.model_fields.items():
             child_type = finfo.annotation
@@ -109,7 +163,12 @@ class GroupBuilder:
             explicit_null = child_existing is None
             if is_missing_input_value(child_existing):
                 child_existing = None
-            child_existing = parse_existing_if_transforming(finfo, child_existing)
+            parsed_by_model = validated_seed is not None and fname in validator_fields
+            if parsed_by_model:
+                child_existing = getattr(validated_seed, fname)
+                explicit_null = child_existing is None
+            else:
+                child_existing = parse_existing_if_transforming(finfo, child_existing)
             child = child_builder.build(child_type, finfo, child_existing)
             child.nullable = _field_allows_none(finfo)
             if explicit_null:
