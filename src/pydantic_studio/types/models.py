@@ -63,10 +63,12 @@ class GroupBuilder:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return isinstance(type_, type) and issubclass(type_, BaseModel)
+        unwrapped = strip_annotated(type_)
+        return isinstance(unwrapped, type) and issubclass(unwrapped, BaseModel)
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> GroupNode:
-        assert issubclass(type_, BaseModel)
+        model_type = strip_annotated(type_)
+        assert issubclass(model_type, BaseModel)
         # ``UnionBuilder._preselect`` validates dict-shaped seeds against
         # BaseModel variants and passes the resulting runtime instance
         # through to the inner builder. Pull field attributes directly:
@@ -84,7 +86,7 @@ class GroupBuilder:
             existing_dict = {}
 
         children: list[Any] = []
-        for fname, finfo in type_.model_fields.items():
+        for fname, finfo in model_type.model_fields.items():
             child_type = finfo.annotation
             if child_type is None:
                 child_type = str  # fallback — shouldn't happen in practice
@@ -105,9 +107,9 @@ class GroupBuilder:
             children.append(child)
 
         return GroupNode(
-            name=field_info.alias or type_.__name__,
+            name=field_info.alias or model_type.__name__,
             description=field_info.description,
             required=field_info.is_required(),
-            schema_class=type_,
+            schema_class=model_type,
             fields=children,
         )

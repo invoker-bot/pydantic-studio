@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 import pytest
 from pydantic import AliasChoices, AliasPath, BaseModel, Field
@@ -251,6 +251,22 @@ def test_build_form_tree_with_existing_dict():
     tree = build_form_tree(Simple, existing={"name": "carol", "age": 7})
     assert tree.root.find("name").value == "carol"
     assert tree.root.find("age").value == 7
+
+
+def test_build_form_tree_supports_annotated_model_items():
+    class Item(BaseModel):
+        name: str = "alpha"
+
+    class Config(BaseModel):
+        items: list[Annotated[Item, Field(description="item config")]] = [Item()]
+
+    tree = build_form_tree(Config)
+
+    items = tree.root.find("items")
+    first = items.items[0]
+    assert isinstance(first, GroupNode)
+    assert first.find("name").value == "alpha"
+    assert tree.to_instance().items == [Item(name="alpha")]
 
 
 def test_build_form_tree_populates_scalar_and_choice_defaults():
