@@ -490,7 +490,7 @@ def _declared_field_validation_fingerprint(
     except Exception:
         return _VALIDATION_FAILED
     return {
-        field_name: getattr(instance, field_name)
+        field_name: (getattr(instance, field_name), field_name in instance.model_fields_set)
         for field_name in schema.model_fields
         if hasattr(instance, field_name)
     }

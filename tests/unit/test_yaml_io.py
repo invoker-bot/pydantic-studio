@@ -512,6 +512,37 @@ class TestLoadYaml:
         assert "profile.stale.key" in captured.err
         assert "profile.legacy.tag" not in captured.err
 
+    def test_load_model_before_validator_consumed_default_value_does_not_warn(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        class Profile(BaseModel):
+            tag: str = "default"
+
+            @model_validator(mode="before")
+            @classmethod
+            def accept_legacy_tag(cls, data: Any) -> Any:
+                if isinstance(data, dict) and "tag" not in data and "legacy_tag" in data:
+                    return {"tag": data["legacy_tag"]}
+                return data
+
+        class Config(BaseModel):
+            profile: Profile
+
+        src = tmp_path / "model-before-default.yaml"
+        src.write_text(
+            "profile:\n"
+            "  legacy_tag: default\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+
+        tree = load_yaml(src, Config)
+        captured = capsys.readouterr()
+
+        assert tree.to_instance().profile.tag == "default"
+        assert "profile.stale" in captured.err
+        assert "profile.legacy_tag" not in captured.err
+
     def test_load_missing_file_raises(self, tmp_path: Path) -> None:
         src = tmp_path / "nonexistent.yaml"
         with pytest.raises(FileNotFoundError):
@@ -999,6 +1030,44 @@ class TestSaveYamlPreservesComments:
         assert "tag: raw" in content
         assert "profile.stale.key" in captured.err
         assert "profile.legacy.tag" not in captured.err
+
+    def test_model_before_validator_consumed_default_value_does_not_warn_on_save(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from pydantic_studio import save_yaml
+
+        class Profile(BaseModel):
+            tag: str = "default"
+
+            @model_validator(mode="before")
+            @classmethod
+            def accept_legacy_tag(cls, data: Any) -> Any:
+                if isinstance(data, dict) and "tag" not in data and "legacy_tag" in data:
+                    return {"tag": data["legacy_tag"]}
+                return data
+
+        class Config(BaseModel):
+            profile: Profile
+
+        src = tmp_path / "model-before-default.yaml"
+        src.write_text(
+            "profile:\n"
+            "  legacy_tag: default\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+        tree = load_yaml(src, Config)
+        capsys.readouterr()
+
+        save_yaml(tree, src)
+        captured = capsys.readouterr()
+
+        content = src.read_text(encoding="utf-8")
+        assert "legacy_tag" not in content
+        assert "stale" not in content
+        assert "tag: default" in content
+        assert "profile.stale" in captured.err
+        assert "profile.legacy_tag" not in captured.err
 
     def test_nested_unknown_field_under_field_name_source_warns_when_alias_saved(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
