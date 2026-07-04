@@ -353,6 +353,38 @@ def test_add_item_rejects_explicit_none_without_mutating() -> None:
     assert tree.snapshots == []
 
 
+def test_add_item_rejects_duplicate_set_item_without_mutating() -> None:
+    tree = build_form_tree(WithSet, existing={"flags": {"a"}})
+    flags = tree.root.find("flags")
+    assert isinstance(flags, SequenceNode)
+
+    result = tree.add_item("flags", "a")
+
+    assert result.ok is False
+    assert result.errors == ("duplicate set item 'a'",)
+    flags = tree.root.find("flags")
+    assert isinstance(flags, SequenceNode)
+    assert [cast("StringNode", item).value for item in flags.items] == ["a"]
+    assert tree.to_python()["flags"] == {"a"}
+    assert tree.snapshots == []
+
+
+def test_set_value_rejects_duplicate_set_items_without_mutating() -> None:
+    tree = build_form_tree(WithSet, existing={"flags": {"a"}})
+    flags = tree.root.find("flags")
+    assert isinstance(flags, SequenceNode)
+
+    result = tree.set_value("flags", ["b", "b"])
+
+    assert result.ok is False
+    assert result.errors == ("duplicate set item 'b'",)
+    flags = tree.root.find("flags")
+    assert isinstance(flags, SequenceNode)
+    assert [cast("StringNode", item).value for item in flags.items] == ["a"]
+    assert tree.to_python()["flags"] == {"a"}
+    assert tree.snapshots == []
+
+
 def test_remove_item_renumbers() -> None:
     tree = build_form_tree(WithList, existing={"tags": ["a", "b", "c"]})
     tree.remove_item("tags", 1)

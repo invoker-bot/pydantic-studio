@@ -1962,10 +1962,31 @@ def _validate_sequence_items_against_node(
     seq: SequenceNode,
     items: list[AnyNode],
 ) -> list[str]:
+    uniqueness_errors = _validate_set_sequence_unique_items(seq, items)
+    if uniqueness_errors:
+        return uniqueness_errors
     candidate = seq.model_copy(
         update={"items": items, "omitted": False, "emit_null": False}
     )
     return _validate_transforming_python_value_against_node(seq, candidate.to_python())
+
+
+def _validate_set_sequence_unique_items(
+    seq: SequenceNode,
+    items: list[AnyNode],
+) -> list[str]:
+    if seq.origin != "set":
+        return []
+    seen: set[Any] = set()
+    for item in items:
+        value = item.to_python()
+        try:
+            if value in seen:
+                return [f"duplicate set item {value!r}"]
+            seen.add(value)
+        except TypeError:
+            return [f"set item {value!r} is not hashable"]
+    return []
 
 
 def _validate_mapping_entries_against_node(
