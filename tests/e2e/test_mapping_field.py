@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import uvicorn
 from playwright.sync_api import Page, expect
 from pydantic import BaseModel, Field
+from ruamel.yaml import YAML
 
 from pydantic_studio import StudioServer, build_form_tree
 
@@ -169,7 +170,9 @@ def test_add_entry_uses_typed_default_key_for_int_mapping(page: Page) -> None:
         assert key_node["value"] == 443
 
         preview = page.get_by_test_id("tree-preview")
-        expect(preview).to_contain_text("443:", timeout=5000)
+        expect(preview).to_contain_text("443", timeout=5000)
+        preview_data = YAML(typ="safe").load(preview.inner_text())
+        assert preview_data["ports"].keys() == {"443"}
 
 
 def test_readonly_mapping_descendant_disables_structural_controls(

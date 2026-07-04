@@ -16,7 +16,16 @@ from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr, field_serializer
+from pydantic import (
+    BaseModel,
+    Field,
+    RootModel,
+    SecretBytes,
+    SecretStr,
+    field_serializer,
+    model_serializer,
+    model_validator,
+)
 from ruamel.yaml import YAML
 
 from pydantic_studio import build_form_tree
@@ -137,6 +146,41 @@ def test_render_yaml_preview_fallback_serializes_bytes_as_saved_hex() -> None:
 
     assert "salt: deadbeef" in out
     assert "!!binary" not in out
+
+
+def test_render_yaml_preview_fallback_preserves_nested_model_serializer_shape() -> None:
+    def encode(plain: str) -> str:
+        return f"ENC[{plain}]"
+
+    def decode(token: str) -> str:
+        if token.startswith("ENC[") and token.endswith("]"):
+            return token[4:-1]
+        raise ValueError(f"not a token: {token!r}")
+
+    class SecretValue(BaseModel):
+        api_key: str = "real"
+
+        @model_serializer
+        def serialize_model(self) -> str:
+            return encode(self.api_key)
+
+        @model_validator(mode="before")
+        @classmethod
+        def deserialize_model(cls, data: Any) -> Any:
+            if isinstance(data, str):
+                return {"api_key": decode(data)}
+            return data
+
+    class M(BaseModel):
+        required_field: str
+        token: SecretValue = SecretValue()
+        leverage: int = 1
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert not out.startswith("<preview error")
+    data = YAML(typ="safe").load(out)
+    assert data == {"token": "ENC[real]", "leverage": 1}
 
 
 def test_render_yaml_preview_inlines_enum_value() -> None:

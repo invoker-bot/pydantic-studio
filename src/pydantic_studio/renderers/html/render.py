@@ -13,9 +13,8 @@ if TYPE_CHECKING:
 def render_yaml_preview(tree: FormTree) -> str:
     """Render the FormTree as YAML for preview display.
 
-    Tries ``to_instance().model_dump(mode="json")`` first (the validated
-    canonical form). Falls back to ``tree.to_python()`` only if validation
-    hasn't passed yet. Either source is then coerced through
+    Tries ``to_output_python`` first (the validated canonical form). Falls
+    back to draft output if validation hasn't passed. Either source is then coerced through
     ``_coerce_to_yaml_safe`` so ruamel.yaml — which can't
     natively represent Enum/Decimal/UUID/time/timedelta — gets a safe
     payload. Any remaining failure returns ``<preview error: …>``
@@ -30,7 +29,10 @@ def render_yaml_preview(tree: FormTree) -> str:
     try:
         data = tree.to_output_python(by_alias=True, mask_plain_secrets=True)
     except ValidationFailedError:
-        data = tree.to_python()
+        try:
+            data = _preview_draft_output(tree)
+        except Exception as e:
+            return f"<preview error: {e}>"
     except Exception as e:
         return f"<preview error: {e}>"
     is_root_model = bool(getattr(schema, "__pydantic_root_model__", False))
@@ -47,6 +49,19 @@ def render_yaml_preview(tree: FormTree) -> str:
         return buf.getvalue()
     except Exception as e:
         return f"<preview error: {e}>"
+
+
+def _preview_draft_output(tree: FormTree) -> Any:
+    from pydantic_studio.io.yaml_draft import _draft_output_python
+    from pydantic_studio.tree.nodes import _overlay_plain_secret_output_values
+
+    data = _draft_output_python(tree)
+    return _overlay_plain_secret_output_values(
+        data,
+        tree.root,
+        by_alias=True,
+        mask=True,
+    )
 
 
 def _coerce_to_yaml_safe(obj: Any) -> Any:
