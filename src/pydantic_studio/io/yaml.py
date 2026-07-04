@@ -40,6 +40,10 @@ if TYPE_CHECKING:
     from pydantic_studio.tree.nodes import FormTree
 
 
+_PATH_NOT_FOUND = object()
+_VALIDATION_FAILED = object()
+
+
 def _yaml() -> YAML:
     """Build a ruamel YAML instance configured for round-trip I/O."""
     y = YAML(typ="rt")
@@ -434,7 +438,120 @@ def _unknown_key_paths(
             paths.append(path)
             continue
         paths.extend(_paths_unknown_to_every_candidate(candidate_path_sets))
-    return paths
+    return _filter_model_validator_consumed_unknown_paths(data, schema, paths, prefix)
+
+
+def _filter_model_validator_consumed_unknown_paths(
+    data: Mapping[Any, Any],
+    schema: type[BaseModel],
+    paths: list[str],
+    prefix: str,
+) -> list[str]:
+    if not paths or not _schema_has_pre_input_model_validator(schema):
+        return paths
+
+    original = _declared_field_validation_fingerprint(schema, data)
+    if original is _VALIDATION_FAILED:
+        return paths
+
+    filtered: list[str] = []
+    for path in paths:
+        relative = path[len(prefix) :] if prefix and path.startswith(prefix) else path
+        if not relative:
+            filtered.append(path)
+            continue
+        candidate = _without_path(data, tuple(relative.split(".")))
+        if candidate is _PATH_NOT_FOUND:
+            filtered.append(path)
+            continue
+        without_path = _declared_field_validation_fingerprint(schema, candidate)
+        if _validation_fingerprints_equal(original, without_path):
+            filtered.append(path)
+    return filtered
+
+
+def _schema_has_pre_input_model_validator(schema: type[BaseModel]) -> bool:
+    decorators = getattr(schema, "__pydantic_decorators__", None)
+    validators = getattr(decorators, "model_validators", None)
+    if not validators:
+        return False
+    return any(
+        getattr(getattr(decorator, "info", None), "mode", None) in {"before", "wrap"}
+        for decorator in validators.values()
+    )
+
+
+def _declared_field_validation_fingerprint(
+    schema: type[BaseModel],
+    data: object,
+) -> object:
+    try:
+        instance = schema.model_validate(data, by_name=True)
+    except Exception:
+        return _VALIDATION_FAILED
+    return {
+        field_name: getattr(instance, field_name)
+        for field_name in schema.model_fields
+        if hasattr(instance, field_name)
+    }
+
+
+def _validation_fingerprints_equal(left: object, right: object) -> bool:
+    if left is _VALIDATION_FAILED or right is _VALIDATION_FAILED:
+        return left is right
+    try:
+        result = left == right
+    except Exception:
+        return False
+    return bool(result) if isinstance(result, bool) else False
+
+
+def _without_path(value: object, segments: tuple[str, ...]) -> object:
+    if not segments:
+        return _PATH_NOT_FOUND
+
+    segment = segments[0]
+    tail = segments[1:]
+    if isinstance(value, Mapping):
+        key = _mapping_path_key(value, segment)
+        if key is _PATH_NOT_FOUND:
+            return _PATH_NOT_FOUND
+        updated = dict(value)
+        if tail:
+            child = _without_path(value[key], tail)
+            if child is _PATH_NOT_FOUND:
+                return _PATH_NOT_FOUND
+            updated[key] = child
+        else:
+            del updated[key]
+        return updated
+    if _is_sequence_value(value):
+        try:
+            index = int(segment)
+        except ValueError:
+            return _PATH_NOT_FOUND
+        if index < 0 or index >= len(value):
+            return _PATH_NOT_FOUND
+        updated = list(value)
+        if tail:
+            child = _without_path(value[index], tail)
+            if child is _PATH_NOT_FOUND:
+                return _PATH_NOT_FOUND
+            updated[index] = child
+        else:
+            del updated[index]
+        return updated
+    return _PATH_NOT_FOUND
+
+
+def _mapping_path_key(data: Mapping[Any, Any], segment: str) -> object:
+    if segment in data:
+        return segment
+    try:
+        int_segment = int(segment)
+    except ValueError:
+        return _PATH_NOT_FOUND
+    return int_segment if int_segment in data else _PATH_NOT_FOUND
 
 
 def _unknown_key_path_sets_for_key(

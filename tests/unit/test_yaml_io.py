@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import (
@@ -14,6 +14,7 @@ from pydantic import (
     SecretBytes,
     SecretStr,
     computed_field,
+    model_validator,
 )
 
 from pydantic_studio import load_yaml
@@ -423,6 +424,62 @@ class TestLoadYaml:
         assert tree.to_instance().api_key == "rotated"
         assert "auth.0.stale" in captured.err
         assert "auth.0.api-key" not in captured.err
+
+    def test_load_model_before_validator_consumed_key_does_not_warn_as_unknown(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        class Profile(BaseModel):
+            tag: str = "default"
+
+            @model_validator(mode="before")
+            @classmethod
+            def accept_legacy_tag(cls, data: Any) -> Any:
+                if isinstance(data, dict) and "tag" not in data and "legacy_tag" in data:
+                    return {"tag": data["legacy_tag"]}
+                return data
+
+        class Config(BaseModel):
+            profile: Profile
+
+        src = tmp_path / "model-before.yaml"
+        src.write_text("profile:\n  legacy_tag: raw\n", encoding="utf-8")
+
+        tree = load_yaml(src, Config)
+        captured = capsys.readouterr()
+
+        assert tree.to_instance().profile.tag == "raw"
+        assert captured.err == ""
+
+    def test_load_model_before_validator_still_warns_for_unconsumed_key(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        class Profile(BaseModel):
+            tag: str = "default"
+
+            @model_validator(mode="before")
+            @classmethod
+            def accept_legacy_tag(cls, data: Any) -> Any:
+                if isinstance(data, dict) and "tag" not in data and "legacy_tag" in data:
+                    return {"tag": data["legacy_tag"]}
+                return data
+
+        class Config(BaseModel):
+            profile: Profile
+
+        src = tmp_path / "model-before-stale.yaml"
+        src.write_text(
+            "profile:\n"
+            "  legacy_tag: raw\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+
+        tree = load_yaml(src, Config)
+        captured = capsys.readouterr()
+
+        assert tree.to_instance().profile.tag == "raw"
+        assert "profile.stale" in captured.err
+        assert "profile.legacy_tag" not in captured.err
 
     def test_load_missing_file_raises(self, tmp_path: Path) -> None:
         src = tmp_path / "nonexistent.yaml"
