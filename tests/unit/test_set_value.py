@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Annotated, Any
 
 import pytest
-from pydantic import AliasPath, BaseModel, ConfigDict, Field, PlainValidator
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, PlainValidator, RootModel
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.validation import ValidationResult
@@ -89,6 +89,14 @@ class NestedProfile(BaseModel):
 
 class NestedProfileSchema(BaseModel):
     profile: NestedProfile = Field(default_factory=NestedProfile)
+
+
+class TagsRoot(RootModel[list[str]]):
+    pass
+
+
+class RootModelFieldSchema(BaseModel):
+    tags: TagsRoot = TagsRoot(["alpha"])
 
 
 class AliasPathProfile(BaseModel):
@@ -419,6 +427,16 @@ def test_set_value_replaces_nested_group_fields_and_undoes() -> None:
     assert tree.to_instance().profile == NestedProfile(host="db.local", port=15432)
     assert tree.undo() is True
     assert tree.to_instance().profile == NestedProfile(host="old.local", port=5432)
+
+
+def test_set_value_replaces_root_model_field_with_root_value() -> None:
+    tree = build_form_tree(RootModelFieldSchema)
+
+    result = tree.set_value("tags", ["beta"])
+
+    assert result.ok is True
+    assert tree.to_python() == {"tags": ["beta"]}
+    assert tree.to_instance() == RootModelFieldSchema(tags=TagsRoot(["beta"]))
 
 
 def test_set_value_rejects_invalid_nested_group_field_without_mutating() -> None:

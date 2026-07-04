@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 import pytest
-from pydantic import AliasChoices, AliasPath, BaseModel, Field
+from pydantic import AliasChoices, AliasPath, BaseModel, Field, RootModel
 from pydantic.fields import FieldInfo
 
 from pydantic_studio.exceptions import NoBuilderError
@@ -233,6 +233,19 @@ def test_group_builder_recursive_existing_values():
     assert addr.find("city").value == "Townsville"
 
 
+def test_group_builder_populates_nested_model_field_default_instance():
+    class Child(BaseModel):
+        name: str = "child-default"
+
+    class Config(BaseModel):
+        child: Child = Child(name="field-default")
+
+    tree = build_form_tree(Config)
+
+    assert tree.to_python() == {"child": {"name": "field-default"}}
+    assert tree.to_instance() == Config(child=Child(name="field-default"))
+
+
 def test_build_form_tree_returns_form_tree_with_root_group():
     tree = build_form_tree(Simple)
     assert isinstance(tree, FormTree)
@@ -267,6 +280,32 @@ def test_build_form_tree_supports_annotated_model_items():
     assert isinstance(first, GroupNode)
     assert first.find("name").value == "alpha"
     assert tree.to_instance().items == [Item(name="alpha")]
+
+
+def test_build_form_tree_materializes_root_model_value():
+    class Tags(RootModel[list[str]]):
+        pass
+
+    tree = build_form_tree(Tags, existing=["alpha"])
+    default_tree = build_form_tree(Tags)
+
+    assert tree.to_python() == ["alpha"]
+    assert tree.to_instance() == Tags(["alpha"])
+    assert default_tree.to_python() == []
+    assert default_tree.to_instance() == Tags([])
+
+
+def test_build_form_tree_materializes_nested_root_model_value():
+    class Tags(RootModel[list[str]]):
+        pass
+
+    class Config(BaseModel):
+        tags: Tags = Tags(["alpha"])
+
+    tree = build_form_tree(Config)
+
+    assert tree.to_python() == {"tags": ["alpha"]}
+    assert tree.to_instance() == Config(tags=Tags(["alpha"]))
 
 
 def test_build_form_tree_populates_scalar_and_choice_defaults():

@@ -1508,7 +1508,7 @@ class GroupNode(FormNode):
                 return f
         return None
 
-    def to_python(self) -> dict[str, Any] | None:
+    def to_python(self) -> Any:
         """Collect child values into a dict keyed by child names.
 
         Filters by *omitting the key from the returned dict* whenever a
@@ -1528,8 +1528,13 @@ class GroupNode(FormNode):
         of its children: their pre-filled schema defaults are presentation
         only until the user activates the group (see ``GroupNode.omitted``).
         """
+        if self.emit_null:
+            return None
         if self.omitted and not self.required:
             return None
+        if getattr(self.schema_class, "__pydantic_root_model__", False):
+            root = self.find("root")
+            return None if root is None else root.to_python()
         out: dict[str, Any] = {}
         for f in self.fields:
             v = f.to_python()
@@ -2224,6 +2229,19 @@ def _validate_seed_against_node(
     if seed is None and none_is_absent:
         return []
     if isinstance(node, GroupNode):
+        if getattr(node.schema_class, "__pydantic_root_model__", False):
+            root = node.find("root")
+            if root is None:
+                return [f"{node.schema_class.__name__} has no root field"]
+            errors = _validate_seed_against_node(
+                root,
+                seed,
+                none_is_absent=none_is_absent,
+            )
+            if errors:
+                return errors
+            return _validate_transforming_python_value_against_node(node, seed)
+
         from pydantic_studio.types.aliases import (
             field_input_paths,
             input_value_or_missing_for_field,
@@ -3133,10 +3151,14 @@ class FormTree(BaseModel):
             raise ValueError(msg)
         return value
 
-    def to_python(self) -> dict[str, Any]:
+    def to_python(self) -> Any:
         # The root group is always required, so to_python never returns
-        # None here; the `or {}` keeps the signature honest regardless.
-        return self.root.to_python() or {}
+        # None for regular object models; RootModel may legitimately
+        # materialize falsy root values such as [] or 0.
+        value = self.root.to_python()
+        if getattr(self.root.schema_class, "__pydantic_root_model__", False):
+            return value
+        return value or {}
 
     def to_instance(self) -> BaseModel:
         """Materialize the tree into the user's schema_class.
@@ -3169,7 +3191,7 @@ class FormTree(BaseModel):
         *,
         by_alias: bool = False,
         mask_plain_secrets: bool = False,
-    ) -> dict[str, Any]:
+    ) -> Any:
         """Materialize and dump tree values, including configured variant metadata."""
         instance = self.to_instance()
         _reject_duplicate_output_keys_in_tree(self.root, by_alias=by_alias)

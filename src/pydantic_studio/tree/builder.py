@@ -131,14 +131,14 @@ def reset_default_registry() -> None:
 
 def build_form_tree(
     schema: type[BaseModel],
-    existing: dict[str, Any] | None = None,
+    existing: Any | None = None,
     registry: Registry | None = None,
 ) -> Any:
     """Build a FormTree from a Pydantic BaseModel subclass.
 
     Args:
         schema: The user's Pydantic model class.
-        existing: Optional dict to pre-populate field values.
+        existing: Optional data to pre-populate field values.
         registry: Optional custom registry (defaults to the global default).
 
     Returns:
@@ -150,7 +150,7 @@ def build_form_tree(
 
     reg = registry if registry is not None else default_registry()
     builder = reg.find(schema)
-    root = builder.build(schema, FieldInfo(annotation=schema), existing or {})
+    root = builder.build(schema, FieldInfo(annotation=schema), existing)
     assert isinstance(root, GroupNode), f"expected GroupNode for BaseModel, got {type(root)}"
     schema_name = f"{schema.__module__}:{schema.__qualname__}"
     return FormTree(

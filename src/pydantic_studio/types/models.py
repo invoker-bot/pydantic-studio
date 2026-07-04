@@ -17,11 +17,17 @@ from pydantic_studio.types.annotated import is_literal_type, is_optional_type, s
 from pydantic_studio.types.transforms import (
     parse_existing_if_transforming,
 )
+from pydantic_studio.types.utils import field_default
 
 if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.types.registry import Registry
+
+
+def _is_root_model(model_type: type[BaseModel]) -> bool:
+    return bool(getattr(model_type, "__pydantic_root_model__", False))
+
 
 def _field_allows_none(field_info: FieldInfo) -> bool:
     annotation = strip_annotated(field_info.annotation)
@@ -75,13 +81,21 @@ class GroupBuilder:
         # ``model_dump(mode="python")`` still applies field serializers,
         # which would turn runtime values back into output wire values
         # before node construction.
-        if isinstance(existing, BaseModel):
+        seed = existing if existing is not None else field_default(field_info)
+        if _is_root_model(model_type):
+            if isinstance(seed, BaseModel):
+                existing_dict = {"root": getattr(seed, "root", None)}
+            elif seed is None:
+                existing_dict = {}
+            else:
+                existing_dict = {"root": seed}
+        elif isinstance(seed, BaseModel):
             existing_dict = {
-                fname: getattr(existing, fname)
-                for fname in type(existing).model_fields
+                fname: getattr(seed, fname)
+                for fname in type(seed).model_fields
             }
-        elif isinstance(existing, dict):
-            existing_dict = existing
+        elif isinstance(seed, dict):
+            existing_dict = seed
         else:
             existing_dict = {}
 
