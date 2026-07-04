@@ -92,6 +92,39 @@ class WireString:
         raise TypeError(value)
 
 
+class StringKey:
+    """Wraps ``str`` for mapping-key fallback coverage."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def __repr__(self) -> str:
+        return f"StringKey({self.value!r})"
+
+    def __hash__(self) -> int:
+        return hash(self.value)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, StringKey) and other.value == self.value
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, _src: Any, _h: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_after_validator_function(
+            cls._validate,
+            core_schema.str_schema(),
+        )
+
+    @classmethod
+    def _validate(cls, value: Any) -> StringKey:
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, str):
+            return cls(value)
+        raise TypeError(value)
+
+
 class StringRefList:
     """Wraps ``list[str]``; uses wrap-validator semantics."""
 
@@ -469,6 +502,42 @@ def test_save_json_honors_custom_core_schema_serializer(tmp_path) -> None:
 
     assert json.loads(out.read_text(encoding="utf-8")) == {"token": "wire:plain"}
     assert load_json(out, M).to_instance().token.value == "plain"
+
+
+def test_save_json_round_trips_custom_core_schema_mapping_keys(tmp_path) -> None:
+    from pydantic_studio.io.json_ import load_json, save_json
+
+    class M(BaseModel):
+        values: dict[StringKey, int]
+
+    out = tmp_path / "keys.json"
+
+    save_json(build_form_tree(M, existing={"values": {"alpha": 1}}), out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {"values": {"alpha": 1}}
+    reloaded = load_json(out, M).to_instance()
+    assert [(key.value, value) for key, value in reloaded.values.items()] == [
+        ("alpha", 1)
+    ]
+
+
+def test_save_json_honors_custom_core_schema_mapping_key_serializer(tmp_path) -> None:
+    from pydantic_studio.io.json_ import load_json, save_json
+
+    class M(BaseModel):
+        values: dict[WireString, int]
+
+    out = tmp_path / "wire-keys.json"
+
+    save_json(build_form_tree(M, existing={"values": {"plain": 1}}), out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {
+        "values": {"wire:plain": 1}
+    }
+    reloaded = load_json(out, M).to_instance()
+    assert [(key.value, value) for key, value in reloaded.values.items()] == [
+        ("plain", 1)
+    ]
 
 
 # ---------- negative space ----------

@@ -2489,23 +2489,55 @@ def _overlay_fallback_output_values(
         ]
     if isinstance(node, MappingNode) and isinstance(data, dict):
         out = dict(data)
+        key_annotation = _mapping_key_annotation(node)
         for key_node, value_node in node.entries:
             raw_key = key_node.to_python()
             safe_key = _json_safe_any_key(raw_key)
+            fallback_key_annotation = getattr(
+                key_node,
+                "fallback_output_annotation",
+                None,
+            )
+            validated_annotation_key = _mapping_output_key_from_validated_annotation(
+                key_node,
+                key_annotation,
+            )
+            annotation_key = _mapping_output_key_from_annotation(
+                key_node,
+                key_annotation,
+            )
             for output_key in (
+                _key_present(out, validated_annotation_key),
+                _key_present(out, annotation_key),
                 _key_present(out, raw_key),
                 _key_present(out, safe_key),
                 _key_present(out, str(safe_key)),
             ):
                 if output_key is not _MISSING_KEY:
                     break
-            if output_key is not _MISSING_KEY:
-                out[output_key] = _overlay_fallback_output_values(
-                    out[output_key],
-                    value_node,
-                    by_alias=by_alias,
-                    mask=mask,
-                )
+            if output_key is _MISSING_KEY:
+                continue
+            output_value = _overlay_fallback_output_values(
+                out[output_key],
+                value_node,
+                by_alias=by_alias,
+                mask=mask,
+            )
+            if fallback_key_annotation is not None:
+                target_key = _mapping_output_key(key_node, key_annotation)
+            else:
+                target_key = output_key
+            if target_key != output_key:
+                if target_key in out:
+                    msg = (
+                        f"duplicate JSON key {target_key!r} "
+                        "after mapping key normalization"
+                    )
+                    raise ValueError(msg)
+                out.pop(output_key)
+                out[target_key] = output_value
+            else:
+                out[output_key] = output_value
         return out
     if isinstance(node, UnionNode) and node.selected is not None:
         return _overlay_fallback_output_values(
@@ -2579,7 +2611,7 @@ def _reject_duplicate_output_keys_in_tree(node: Any, *, by_alias: bool) -> None:
         _reject_duplicate_output_keys_in_tree(node.selected, by_alias=by_alias)
 
 
-def _mapping_output_key(key_node: Any, key_annotation: Any) -> Any:
+def _mapping_output_key_from_annotation(key_node: Any, key_annotation: Any) -> Any:
     if isinstance(key_node, BytesNode):
         return _json_safe_any_key(key_node.to_python())
     if isinstance(key_node, SecretNode) and key_node.validation_field_info is None:
@@ -2596,6 +2628,45 @@ def _mapping_output_key(key_node: Any, key_annotation: Any) -> Any:
     except (TypeError, ValueError, OverflowError, PydanticSerializationError):
         return _json_safe_any_key(raw_key)
     return next(iter(dumped))
+
+
+def _mapping_output_key_from_validated_annotation(
+    key_node: Any,
+    key_annotation: Any,
+) -> Any:
+    raw_key = key_node.to_python()
+    try:
+        validated_key = TypeAdapter(key_annotation).validate_python(raw_key)
+        dumped = TypeAdapter(dict[key_annotation, object]).dump_python(
+            {validated_key: None},
+            mode="json",
+            fallback=_json_safe_any_value,
+            warnings=False,
+        )
+    except (TypeError, ValueError, OverflowError, PydanticSerializationError):
+        return _MISSING_KEY
+    return next(iter(dumped))
+
+
+def _mapping_output_key(key_node: Any, key_annotation: Any) -> Any:
+    annotation = getattr(key_node, "fallback_output_annotation", None)
+    if annotation is None:
+        return _mapping_output_key_from_annotation(key_node, key_annotation)
+
+    value = key_node.to_python()
+    if value is None:
+        return _json_safe_any_key(value)
+    adapter = TypeAdapter(annotation)
+    try:
+        dumped = adapter.dump_python(
+            adapter.validate_python(value),
+            mode="json",
+            fallback=_json_safe_any_value,
+            warnings=False,
+        )
+    except (TypeError, ValueError, OverflowError, PydanticSerializationError):
+        return _json_safe_any_key(value)
+    return _json_safe_any_key(dumped)
 
 
 def _overlay_plain_secret_output_values(
