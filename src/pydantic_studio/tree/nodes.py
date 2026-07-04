@@ -467,6 +467,7 @@ class FormNode(BaseModel):
     nullable: bool = False
     emit_null: bool = False
     validation_field_info: Any | None = Field(default=None, exclude=True, repr=False)
+    serializer_field_info: Any | None = Field(default=None, exclude=True, repr=False)
     fallback_output_annotation: Any | None = Field(default=None, exclude=True, repr=False)
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
@@ -1825,6 +1826,68 @@ def _transforming_field_info(annotation: Any, field_info: Any | None = None) -> 
     return None
 
 
+def _field_info_has_serializer_metadata(field_info: Any) -> bool:
+    from pydantic import PlainSerializer, WrapSerializer
+
+    serializer_types = (PlainSerializer, WrapSerializer)
+    return any(
+        isinstance(meta, serializer_types)
+        for meta in getattr(field_info, "metadata", ())
+    )
+
+
+def _field_infos_from_runtime_annotation(annotation: Any) -> tuple[Any, ...]:
+    from pydantic_studio.types.annotated import get_optional_inner
+    from pydantic_studio.types.transforms import field_info_from_annotation
+
+    field_infos = [field_info_from_annotation(annotation)]
+    inner = get_optional_inner(annotation)
+    if inner is not annotation:
+        field_infos.append(field_info_from_annotation(inner))
+    return tuple(field_infos)
+
+
+def _serializing_field_info(annotation: Any, field_info: Any | None = None) -> Any | None:
+    if field_info is not None and _field_info_has_serializer_metadata(field_info):
+        return field_info
+
+    for candidate in _field_infos_from_runtime_annotation(annotation):
+        if field_info is not None:
+            candidate = type(field_info).merge_field_infos(field_info, candidate)
+        if _field_info_has_serializer_metadata(candidate):
+            return candidate
+    return None
+
+
+def _schema_field_has_serializer(schema_class: type[BaseModel], field_name: str) -> bool:
+    decorators = getattr(schema_class, "__pydantic_decorators__", None)
+    serializers = getattr(decorators, "field_serializers", None)
+    if not serializers:
+        return False
+    for decorator in serializers.values():
+        info = getattr(decorator, "info", None)
+        fields = getattr(info, "fields", ())
+        if "*" in fields or field_name in fields:
+            return True
+    return False
+
+
+def _bytes_node_uses_schema_output(node: Any, annotation: Any | None = None) -> bool:
+    if not isinstance(node, BytesNode):
+        return False
+    if node.validation_field_info is not None or node.serializer_field_info is not None:
+        return True
+    if annotation is None:
+        return False
+    from pydantic_studio.types.transforms import has_transforming_validator
+
+    return any(
+        has_transforming_validator(field_info)
+        or _field_info_has_serializer_metadata(field_info)
+        for field_info in _field_infos_from_runtime_annotation(annotation)
+    )
+
+
 def _attach_validation_field_info(
     node: Any,
     annotation: Any,
@@ -1832,6 +1895,15 @@ def _attach_validation_field_info(
 ) -> None:
     if hasattr(node, "validation_field_info"):
         node.validation_field_info = _transforming_field_info(annotation, field_info)
+
+
+def _attach_serializer_field_info(
+    node: Any,
+    annotation: Any,
+    field_info: Any | None = None,
+) -> None:
+    if hasattr(node, "serializer_field_info"):
+        node.serializer_field_info = _serializing_field_info(annotation, field_info)
 
 
 def _candidate_python_value(node: Any, value: Any) -> Any:
@@ -1934,6 +2006,7 @@ def _attach_runtime_annotations_to_node(
     field_info: Any | None = None,
 ) -> None:
     _attach_validation_field_info(node, annotation, field_info)
+    _attach_serializer_field_info(node, annotation, field_info)
     if hasattr(node, "fallback_output_annotation"):
         node.fallback_output_annotation = _fallback_output_annotation(annotation)
     annotation = _strip_optional_annotation(annotation)
@@ -2468,6 +2541,8 @@ def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
 
 def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
     if isinstance(node, BytesNode):
+        if _bytes_node_uses_schema_output(node):
+            return data
         return None if node.value is None else bytes(node.value).hex()
     if isinstance(node, GroupNode) and isinstance(data, dict):
         out = dict(data)
@@ -2476,6 +2551,8 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
             if field_info is None:
                 continue
             if _field_excluded_for_value(field_info, child.to_python()):
+                continue
+            if _schema_field_has_serializer(node.schema_class, child.name):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:
@@ -2487,13 +2564,34 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
             for item_data, item_node in zip(data, node.items, strict=False)
         ]
     if isinstance(node, MappingNode) and isinstance(data, dict):
-        if any(isinstance(key_node, BytesNode) for key_node, _ in node.entries):
+        key_annotation = _mapping_key_annotation(node)
+        if any(
+            isinstance(key_node, BytesNode)
+            and not _bytes_node_uses_schema_output(key_node, key_annotation)
+            for key_node, _ in node.entries
+        ):
             out: dict[Any, Any] = {}
             for key_node, value_node in node.entries:
                 raw_key = key_node.to_python()
                 safe_key = _json_safe_any_key(raw_key)
+                annotation_key = _mapping_output_key_from_annotation(
+                    key_node,
+                    key_annotation,
+                )
+                validated_annotation_key = _mapping_output_key_from_validated_annotation(
+                    key_node,
+                    key_annotation,
+                )
                 decoded_key = _utf8_decoded_bytes_key(raw_key)
-                candidates = [raw_key]
+                candidates = [
+                    candidate
+                    for candidate in (
+                        validated_annotation_key,
+                        annotation_key,
+                        raw_key,
+                    )
+                    if candidate is not _MISSING_KEY
+                ]
                 if decoded_key is not _MISSING_KEY:
                     candidates.append(decoded_key)
                 candidates.extend([safe_key, str(safe_key)])
@@ -2509,7 +2607,12 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
                     value_node,
                     by_alias=by_alias,
                 )
-                target_key = safe_key if isinstance(key_node, BytesNode) else output_key
+                target_key = (
+                    safe_key
+                    if isinstance(key_node, BytesNode)
+                    and not _bytes_node_uses_schema_output(key_node, key_annotation)
+                    else output_key
+                )
                 if target_key in out:
                     msg = f"duplicate JSON key {target_key!r} after mapping key normalization"
                     raise ValueError(msg)
@@ -2533,7 +2636,11 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
                 value_node,
                 by_alias=by_alias,
             )
-            if isinstance(key_node, BytesNode) and safe_key != output_key:
+            if (
+                isinstance(key_node, BytesNode)
+                and not _bytes_node_uses_schema_output(key_node, key_annotation)
+                and safe_key != output_key
+            ):
                 out.pop(output_key)
                 out[safe_key] = output_value
             else:
@@ -2764,7 +2871,10 @@ def _reject_duplicate_output_keys_in_tree(node: Any, *, by_alias: bool) -> None:
 
 
 def _mapping_output_key_from_annotation(key_node: Any, key_annotation: Any) -> Any:
-    if isinstance(key_node, BytesNode):
+    if isinstance(key_node, BytesNode) and not _bytes_node_uses_schema_output(
+        key_node,
+        key_annotation,
+    ):
         return _json_safe_any_key(key_node.to_python())
     if isinstance(key_node, SecretNode) and key_node.validation_field_info is None:
         return _json_safe_any_key(_plain_secret_output_value(key_node, mask=False))

@@ -59,9 +59,47 @@ _EncryptedSecret = Annotated[
 ]
 
 
+def _encode_bytes(value: bytes) -> str:
+    return f"ENC_BYTES[{value.hex()}]"
+
+
+def _decode_bytes(value: Any) -> bytes:
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    if isinstance(value, str) and value.startswith("ENC_BYTES[") and value.endswith("]"):
+        return bytes.fromhex(value[10:-1])
+    raise ValueError(f"not encoded bytes: {value!r}")
+
+
+_EncryptedBytes = Annotated[
+    bytes,
+    PlainSerializer(lambda b: _encode_bytes(bytes(b)), return_type=str),
+    PlainValidator(_decode_bytes),
+]
+
+
 class _Vault(BaseModel):
     api_key: _EncryptedSecret
     leverage: int = 1
+
+
+class _ByteVault(BaseModel):
+    blob: _EncryptedBytes
+    leverage: int = 1
+
+
+class _ByteKeyVault(BaseModel):
+    blobs: dict[_EncryptedBytes, int]
+    leverage: int = 1
+
+
+class _FieldSerializedBytesVault(BaseModel):
+    blob: bytes = b"\xde\xad\xbe\xef"
+    leverage: int = 1
+
+    @field_serializer("blob")
+    def serialize_blob(self, value: bytes) -> str:
+        return _encode_bytes(value)
 
 
 class _OptionalVault(BaseModel):
@@ -307,6 +345,36 @@ def test_union_model_preselect_preserves_serializer_runtime_values() -> None:
 def test_plain_validator_transform_applies_to_non_secret_types() -> None:
     tree = build_form_tree(_Normalizing, existing={"tag": "raw"})
     assert tree._resolve_path("tag").value == "<raw>"
+
+
+def test_transforming_bytes_output_preserves_schema_serializer() -> None:
+    tree = build_form_tree(
+        _ByteVault,
+        existing={"blob": "ENC_BYTES[deadbeef]", "leverage": 2},
+    )
+
+    assert tree._resolve_path("blob").value == b"\xde\xad\xbe\xef"
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True)["blob"] == "ENC_BYTES[deadbeef]"
+
+
+def test_transforming_bytes_mapping_key_preserves_schema_serializer() -> None:
+    tree = build_form_tree(
+        _ByteKeyVault,
+        existing={"blobs": {"ENC_BYTES[aa]": 1}, "leverage": 2},
+    )
+
+    blobs = tree._resolve_path("blobs")
+    assert blobs.entries[0][0].value == b"\xaa"
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True)["blobs"] == {"ENC_BYTES[aa]": 1}
+
+
+def test_bytes_field_serializer_output_is_not_overlaid_with_hex() -> None:
+    tree = build_form_tree(_FieldSerializedBytesVault)
+
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True)["blob"] == "ENC_BYTES[deadbeef]"
 
 
 def test_validation_error_falls_back_to_raw_value() -> None:
