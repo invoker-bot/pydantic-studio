@@ -328,7 +328,7 @@ def _load_config_for_cli(file: Path, schema: type[BaseModel]) -> Any:
 
     try:
         return load_config(file, schema)
-    except (OSError, ValueError, YAMLError, PydanticStudioError) as e:
+    except (OSError, TypeError, ValueError, YAMLError, PydanticStudioError) as e:
         typer.secho(f"{file}: could not load: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from e
 

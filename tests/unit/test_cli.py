@@ -7,7 +7,7 @@ import tomllib
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr, field_validator
 from ruamel.yaml import YAML
 from typer.testing import CliRunner
 
@@ -97,6 +97,15 @@ class FillExcludeIfFieldSchema(BaseModel):
 class FillFragileExcludeIfSchema(BaseModel):
     visible: str = "shown"
     count: int | None = Field(default=None, exclude_if=lambda value: value > 0)
+
+
+class LoadTypeErrorValidatorSchema(BaseModel):
+    value: int
+
+    @field_validator("value")
+    @classmethod
+    def reject_with_type_error(cls, value: int) -> int:
+        raise TypeError("validator exploded")
 
 
 def test_cli_module_docstring_describes_current_command_surface() -> None:
@@ -570,6 +579,21 @@ class TestRun:
         assert "could not load" in result.output.lower()
         assert "bad.yaml" in result.output
 
+    def test_run_load_type_error_reports_file_path(self, tmp_path) -> None:
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("value: 1\n", encoding="utf-8")
+
+        result = runner.invoke(
+            app,
+            ["run", "tests.unit.test_cli:LoadTypeErrorValidatorSchema", str(cfg)],
+        )
+
+        assert result.exit_code == 1
+        assert not isinstance(result.exception, TypeError)
+        assert "could not load" in result.output.lower()
+        assert "config.yaml" in result.output
+        assert "validator exploded" in result.output
+
     def test_run_input_extension_is_rejected_before_schema_import(self, tmp_path) -> None:
         cfg = tmp_path / "config.ini"
 
@@ -636,6 +660,21 @@ class TestCheck:
         assert result.exit_code == 1
         assert "could not load" in result.output.lower()
         assert "missing.yaml" in result.output
+
+    def test_check_load_type_error_reports_file_path(self, tmp_path) -> None:
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("value: 1\n", encoding="utf-8")
+
+        result = runner.invoke(
+            app,
+            ["check", "tests.unit.test_cli:LoadTypeErrorValidatorSchema", str(cfg)],
+        )
+
+        assert result.exit_code == 1
+        assert not isinstance(result.exception, TypeError)
+        assert "could not load" in result.output.lower()
+        assert "config.yaml" in result.output
+        assert "validator exploded" in result.output
 
     def test_check_input_extension_is_rejected_before_schema_import(self, tmp_path) -> None:
         cfg = tmp_path / "config.ini"
