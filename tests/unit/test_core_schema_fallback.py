@@ -9,7 +9,13 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, Any
 
 import pytest
-from pydantic import BaseModel, GetCoreSchemaHandler, PlainSerializer, field_serializer
+from pydantic import (
+    BaseModel,
+    GetCoreSchemaHandler,
+    PlainSerializer,
+    RootModel,
+    field_serializer,
+)
 from pydantic_core import core_schema
 
 if TYPE_CHECKING:
@@ -494,6 +500,44 @@ def test_save_json_round_trips_custom_core_schema_container_and_scalar_wrappers(
     assert reloaded.when.value == date(2026, 1, 2)
     assert isinstance(reloaded.amount, Money)
     assert reloaded.amount.value == Decimal("12.34")
+
+
+def test_save_json_round_trips_root_model_custom_core_schema_list_wrapper(
+    tmp_path,
+) -> None:
+    from pydantic_studio.io.json_ import load_json, save_json
+
+    class ItemsRoot(RootModel[StringRefList]):
+        root: StringRefList
+
+    out = tmp_path / "custom-list-root.json"
+    tree = build_form_tree(ItemsRoot, existing=["a", "b"])
+
+    save_json(tree, out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == ["a", "b"]
+    reloaded = load_json(out, ItemsRoot).to_instance()
+    assert isinstance(reloaded.root, StringRefList)
+    assert reloaded.root.items == ["a", "b"]
+
+
+def test_save_json_round_trips_root_model_custom_core_schema_mapping_wrapper(
+    tmp_path,
+) -> None:
+    from pydantic_studio.io.json_ import load_json, save_json
+
+    class TagsRoot(RootModel[StrToStrMap]):
+        root: StrToStrMap
+
+    out = tmp_path / "custom-map-root.json"
+    tree = build_form_tree(TagsRoot, existing={"env": "prod"})
+
+    save_json(tree, out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {"env": "prod"}
+    reloaded = load_json(out, TagsRoot).to_instance()
+    assert isinstance(reloaded.root, StrToStrMap)
+    assert reloaded.root.mapping == {"env": "prod"}
 
 
 def test_save_json_honors_custom_core_schema_serializer(tmp_path) -> None:

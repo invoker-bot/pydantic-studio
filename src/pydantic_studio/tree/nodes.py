@@ -3467,6 +3467,14 @@ def _overlay_fallback_output_values(
             by_alias=by_alias,
             mask=mask,
         )
+    root_child = _root_model_overlay_child(node)
+    if root_child is not None:
+        return _overlay_fallback_output_values(
+            data,
+            root_child,
+            by_alias=by_alias,
+            mask=mask,
+        )
     if isinstance(node, GroupNode) and isinstance(data, dict):
         if _schema_has_model_serializer(node.schema_class):
             return data
