@@ -1872,6 +1872,12 @@ def _schema_field_has_serializer(schema_class: type[BaseModel], field_name: str)
     return False
 
 
+def _schema_has_model_serializer(schema_class: type[BaseModel]) -> bool:
+    decorators = getattr(schema_class, "__pydantic_decorators__", None)
+    serializers = getattr(decorators, "model_serializers", None)
+    return bool(serializers)
+
+
 def _bytes_node_uses_schema_output(node: Any, annotation: Any | None = None) -> bool:
     if not isinstance(node, BytesNode):
         return False
@@ -2502,6 +2508,8 @@ def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
             return data
         return _json_safe_any_value(node.value)
     if isinstance(node, GroupNode) and isinstance(data, dict):
+        if _schema_has_model_serializer(node.schema_class):
+            return data
         out = dict(data)
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
@@ -2549,6 +2557,8 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
             return data
         return None if node.value is None else bytes(node.value).hex()
     if isinstance(node, GroupNode) and isinstance(data, dict):
+        if _schema_has_model_serializer(node.schema_class):
+            return data
         out = dict(data)
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
@@ -2726,6 +2736,8 @@ def _overlay_fallback_output_values(
             mask=mask,
         )
     if isinstance(node, GroupNode) and isinstance(data, dict):
+        if _schema_has_model_serializer(node.schema_class):
+            return data
         out = dict(data)
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
@@ -2951,6 +2963,8 @@ def _overlay_plain_secret_output_values(
             return data
         return _plain_secret_output_value(node, mask=mask)
     if isinstance(node, GroupNode) and isinstance(data, dict):
+        if _schema_has_model_serializer(node.schema_class):
+            return data
         out = dict(data)
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
