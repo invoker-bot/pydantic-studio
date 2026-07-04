@@ -157,6 +157,14 @@ def _reject_unroundtrippable_toml_nulls_for_field_value(
     if isinstance(value, dict) and union_schema is not None:
         _reject_unroundtrippable_toml_nulls(value, union_schema, _toml_child_prefix(path))
         return
+    union_variant_field_info = _union_variant_field_info_for_value(value, field_info)
+    if union_variant_field_info is not None:
+        _reject_unroundtrippable_toml_nulls_for_field_value(
+            value,
+            union_variant_field_info,
+            path,
+        )
+        return
 
     if isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
@@ -319,6 +327,24 @@ def _mapping_value_field_info(field_info: FieldInfo) -> FieldInfo | None:
     return field_info_from_annotation(args[1])
 
 
+def _union_variant_field_info_for_value(
+    value: Any,
+    field_info: FieldInfo,
+) -> FieldInfo | None:
+    annotation = _unwrap_schema_annotation(field_info.annotation)
+    if not _is_true_union(annotation):
+        return None
+
+    for variant in _true_union_variants(annotation):
+        variant_field_info = field_info_from_annotation(variant)
+        try:
+            validate_existing(variant_field_info, value)
+        except Exception:
+            continue
+        return variant_field_info
+    return None
+
+
 def _union_model_schema_class_for_value(
     value: Any,
     field_info: FieldInfo,
@@ -339,11 +365,15 @@ def _union_model_schema_class_for_value(
 
 
 def _is_true_union(annotation: Any) -> bool:
+    return bool(_true_union_variants(annotation))
+
+
+def _true_union_variants(annotation: Any) -> tuple[Any, ...]:
     annotation = strip_annotated(annotation)
     if not is_union_type(annotation):
-        return False
+        return ()
     variants = tuple(arg for arg in get_union_args(annotation) if arg is not type(None))
-    return len(variants) > 1
+    return variants if len(variants) > 1 else ()
 
 
 def _schema_class_from_annotation(annotation: Any) -> type[BaseModel] | None:

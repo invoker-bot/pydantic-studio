@@ -461,6 +461,48 @@ class TestSaveToml:
         assert "note" not in content
         assert load_toml(out, ListHost).to_instance().items == [VariantA()]
 
+    def test_save_omits_none_values_inside_union_model_list_variant(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class Item(BaseModel):
+            enabled: bool = True
+            note: str | None = None
+
+        class UnionListHost(BaseModel):
+            payload: list[Item] | str = Field(default_factory=lambda: [Item()])
+
+        out = tmp_path / "union-model-list-variant.toml"
+
+        save_toml(build_form_tree(UnionListHost), out)
+
+        content = out.read_text(encoding="utf-8")
+        assert "enabled = true" in content
+        assert "note" not in content
+        assert load_toml(out, UnionListHost).to_instance().payload == [Item()]
+
+    def test_save_omits_none_values_inside_union_model_mapping_variant(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class Item(BaseModel):
+            enabled: bool = True
+            note: str | None = None
+
+        class UnionMappingHost(BaseModel):
+            payload: dict[str, Item] | str = Field(default_factory=lambda: {"one": Item()})
+
+        out = tmp_path / "union-model-mapping-variant.toml"
+
+        save_toml(build_form_tree(UnionMappingHost), out)
+
+        content = out.read_text(encoding="utf-8")
+        assert "enabled = true" in content
+        assert "note" not in content
+        assert load_toml(out, UnionMappingHost).to_instance().payload == {"one": Item()}
+
     def test_save_omits_none_values_inside_optional_scalar_lists(
         self, tmp_path: Path
     ) -> None:
