@@ -8,6 +8,7 @@ from ipaddress import (
     IPv6Address,
     IPv6Network,
 )
+from typing import Annotated
 
 from pydantic import AnyHttpUrl, AnyUrl, BaseModel, EmailStr, FileUrl, HttpUrl
 
@@ -211,6 +212,10 @@ class WithEmail(BaseModel):
     fallback: EmailStr | None = None
 
 
+class WithAnnotatedEmailList(BaseModel):
+    contacts: list[Annotated[EmailStr, "contact email"]] = ["ops@example.com"]
+
+
 class TestEmailNode:
     def test_build_uses_email_node(self) -> None:
         tree = build_form_tree(WithEmail)
@@ -258,3 +263,12 @@ class TestEmailNode:
         tree = build_form_tree(WithEmail)
         instance = tree.to_instance()
         assert instance.contact == "ops@example.com"
+
+    def test_annotated_email_inside_list_uses_email_node(self) -> None:
+        tree = build_form_tree(WithAnnotatedEmailList)
+        contacts = tree.root.find("contacts")
+        contact = contacts.items[0]
+
+        assert isinstance(contact, EmailNode)
+        assert contact.value == "ops@example.com"
+        assert tree.to_instance().contacts == ["ops@example.com"]

@@ -122,9 +122,10 @@ def _is_email_str(type_: Any) -> bool:
     """Detect ``pydantic.EmailStr`` regardless of how it was annotated.
 
     EmailStr in Pydantic v2 is a plain class in ``pydantic.networks``; we
-    check the raw type directly (not via strip_annotated) so the name/module
-    check always hits the EmailStr class object itself.
+    strip ``Annotated`` wrappers first so container item annotations keep
+    the dedicated email builder instead of falling through to no builder.
     """
+    type_ = strip_annotated(type_)
     name = getattr(type_, "__name__", "")
     module = getattr(type_, "__module__", "")
     return name == "EmailStr" and module.startswith("pydantic")
