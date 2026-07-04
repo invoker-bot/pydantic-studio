@@ -14,6 +14,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 type AnyValueNode = z.infer<typeof AnyValueNodeSchema>;
+type ParsedAnyValue = {
+  value: unknown;
+  valueEncoding?: "int-string";
+};
+
+const JSON_INTEGER_RE = /^-?(0|[1-9]\d*)$/;
 
 // Display + parse the Any value as a JSON string. Mirrors the HTMX
 // route (routes.py:64-74): try JSON.parse first (covers numbers,
@@ -30,13 +36,19 @@ function stringifyAny(value: unknown): string {
   }
 }
 
-function parseAny(raw: string): unknown {
+function parseAny(raw: string): ParsedAnyValue {
   const trimmed = raw.trim();
-  if (trimmed === "") return null;
+  if (trimmed === "") return { value: null };
+  if (JSON_INTEGER_RE.test(trimmed)) {
+    const numeric = Number(trimmed);
+    if (!Number.isSafeInteger(numeric)) {
+      return { value: trimmed, valueEncoding: "int-string" };
+    }
+  }
   try {
-    return JSON.parse(trimmed);
+    return { value: JSON.parse(trimmed) };
   } catch {
-    return raw;
+    return { value: raw };
   }
 }
 
@@ -76,8 +88,16 @@ export function AnyField({
         onBlur={() => {
           const original = stringifyAny(node.value);
           if (local === original) return;
+          const parsed = parseAny(local);
           mutation.mutate(
-            { op: "set_value", path, value: parseAny(local) },
+            {
+              op: "set_value",
+              path,
+              value: parsed.value,
+              ...(parsed.valueEncoding
+                ? { value_encoding: parsed.valueEncoding }
+                : {}),
+            },
             { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
           );
         }}

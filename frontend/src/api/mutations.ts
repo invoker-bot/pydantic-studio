@@ -40,7 +40,12 @@ const MutationResponseSchema = z.object({
 // containers, variants, and history controls all share this server-
 // authoritative path.
 export type Mutation =
-  | { op: "set_value"; path: string; value: unknown }
+  | {
+      op: "set_value";
+      path: string;
+      value: unknown;
+      value_encoding?: "int-string";
+    }
   | { op: "undo" }
   | { op: "redo" }
   | { op: "add_item"; path: string }

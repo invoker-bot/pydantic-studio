@@ -59,3 +59,29 @@ def test_any_field_displays_existing_unsafe_int_without_precision_loss(
     assert value_node["kind"] == "any"
     assert value_node["mode"] == "int"
     assert value_node["value"] == str(_UNSAFE_INT)
+
+
+def test_any_field_edits_unsafe_int_without_precision_loss(
+    page: Page, fastapi_url: str
+) -> None:
+    page.goto(f"{fastapi_url}/")
+    expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
+
+    page.get_by_role("button", name="add metadata entry").click()
+    any_input = page.get_by_placeholder("any value (JSON or raw string)").first
+    expect(any_input).to_be_visible(timeout=5000)
+
+    any_input.fill(str(_UNSAFE_INT))
+    any_input.blur()
+
+    preview = page.get_by_test_id("tree-preview")
+    expect(preview).to_contain_text(f"key0: {_UNSAFE_INT}", timeout=5000)
+    response = page.context.request.get(f"{fastapi_url}/api/tree")
+    body = response.json()
+    metadata_field = next(
+        field for field in body["root"]["fields"] if field["name"] == "metadata"
+    )
+    _key_node, value_node = metadata_field["entries"][0]
+    assert value_node["kind"] == "any"
+    assert value_node["mode"] == "int"
+    assert value_node["value"] == str(_UNSAFE_INT)

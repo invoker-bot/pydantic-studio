@@ -517,6 +517,43 @@ def test_tree_to_json_serializes_unsafe_any_int_values_as_strings() -> None:
     json.dumps(data, allow_nan=False)
 
 
+def test_dispatch_set_value_decodes_encoded_unsafe_any_int() -> None:
+    tree = build_form_tree(_AnyBigIntHolder, existing={"payload": None, "nested": None})
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "set_value",
+            "path": "payload",
+            "value": "9007199254740993",
+            "value_encoding": "int-string",
+        },
+    )
+
+    assert result.ok
+    data = tree_to_json(tree)
+    fields = {field["name"]: field for field in data["root"]["fields"]}
+    assert fields["payload"]["mode"] == "int"
+    assert fields["payload"]["value"] == "9007199254740993"
+    assert tree.to_output_python()["payload"] == 9_007_199_254_740_993
+
+
+def test_dispatch_set_value_keeps_unencoded_any_int_string_as_string() -> None:
+    tree = build_form_tree(_AnyBigIntHolder, existing={"payload": None, "nested": None})
+
+    result = dispatch_mutation(
+        tree,
+        {"op": "set_value", "path": "payload", "value": "9007199254740993"},
+    )
+
+    assert result.ok
+    data = tree_to_json(tree)
+    fields = {field["name"]: field for field in data["root"]["fields"]}
+    assert fields["payload"]["mode"] == "str"
+    assert fields["payload"]["value"] == "9007199254740993"
+    assert tree.to_output_python()["payload"] == "9007199254740993"
+
+
 def test_validation_envelope_ok_for_complete_tree() -> None:
     tree = build_form_tree(_Primitive, existing={"name": "alpha", "workers": 8})
     env = validation_envelope(tree)

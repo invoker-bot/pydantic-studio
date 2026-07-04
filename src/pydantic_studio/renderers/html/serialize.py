@@ -9,6 +9,7 @@ from the route layer.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -36,6 +37,8 @@ _TREE_EXCLUDE: set[str] = {
 }
 _JS_MAX_SAFE_INTEGER = 2**53 - 1
 _INT_NODE_WIRE_FIELDS = {"value", "default", "ge", "le", "gt", "lt", "multiple_of"}
+_ANY_INT_STRING_ENCODING = "int-string"
+_JSON_INTEGER_RE = re.compile(r"^-?(0|[1-9]\d*)$")
 
 
 def tree_to_json(tree: FormTree) -> dict[str, Any]:
@@ -229,6 +232,28 @@ def _maybe_coerce_typed_value(tree: FormTree, path: str, value: Any) -> Any:
         return _maybe_coerce_set_value_for_node(tree, node, value)
     except PydanticStudioError:
         return value
+
+
+def _maybe_decode_encoded_set_value(
+    tree: FormTree,
+    path: str,
+    value: Any,
+    mutation: Mapping[str, Any],
+) -> Any:
+    if mutation.get("value_encoding") != _ANY_INT_STRING_ENCODING:
+        return value
+    if not isinstance(value, str) or _JSON_INTEGER_RE.fullmatch(value) is None:
+        return value
+    try:
+        node = _resolve(tree, path)
+    except Exception:
+        return value
+
+    from pydantic_studio.tree.nodes import AnyValueNode
+
+    if not isinstance(node, AnyValueNode):
+        return value
+    return int(value)
 
 
 def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> Any:
@@ -695,6 +720,7 @@ def dispatch_mutation(tree: FormTree, mutation: dict[str, Any]) -> ValidationRes
         if op == "set_value":
             path = _path_arg(mutation)
             value = _required_arg(mutation, "value")
+            value = _maybe_decode_encoded_set_value(tree, path, value, mutation)
             try:
                 value = _maybe_coerce_typed_value(tree, path, value)
             except ValueError as exc:
