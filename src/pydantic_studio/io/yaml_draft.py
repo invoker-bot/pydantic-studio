@@ -114,7 +114,7 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
     if isinstance(node, MappingNode):
         out: dict[Any, Any] = {}
         for key_node, value_node in node.entries:
-            key = _json_safe_draft_mapping_key(key_node.to_python())
+            key = _to_draft_mapping_key(key_node)
             if key in out:
                 msg = f"duplicate JSON key {key!r} after mapping key normalization"
                 raise ValueError(msg)
@@ -142,6 +142,15 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
         return bytes(secret_value).hex()
 
     return _json_safe_draft_value(value)
+
+
+def _to_draft_mapping_key(node: Any) -> Any:
+    if isinstance(node, BytesNode):
+        value = node.to_python()
+        if value is None:
+            return None
+        return bytes(value).hex()
+    return _json_safe_draft_mapping_key(node.to_python())
 
 
 def _json_safe_draft_value(value: Any) -> Any:

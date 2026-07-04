@@ -179,6 +179,53 @@ def test_save_draft_yaml_serializes_json_safe_mapping_keys_without_validating(
     assert data["values"] == {"1,2": "one-two"}
 
 
+def test_save_draft_yaml_serializes_bytes_mapping_keys_as_hex(tmp_path: Path) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class BytesKeyDraft(BaseModel):
+        required_field: str
+        values: dict[bytes, str] = {b"dead": "ascii bytes"}
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(BytesKeyDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert "required_field" not in data
+    assert data["values"] == {"64656164": "ascii bytes"}
+    reloaded = load_yaml(out, BytesKeyDraft)
+    assert reloaded.root.find("values").to_python() == {b"dead": "ascii bytes"}
+
+
+def test_save_draft_yaml_keeps_colliding_bytes_mapping_keys_distinct(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class BytesKeyDraft(BaseModel):
+        required_field: str
+        values: dict[bytes, str] = {
+            b"\xde\xad": "binary bytes",
+            b"dead": "ascii bytes",
+        }
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(BytesKeyDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert "required_field" not in data
+    assert data["values"] == {
+        "dead": "binary bytes",
+        "64656164": "ascii bytes",
+    }
+    reloaded = load_yaml(out, BytesKeyDraft)
+    assert reloaded.root.find("values").to_python() == {
+        b"\xde\xad": "binary bytes",
+        b"dead": "ascii bytes",
+    }
+
+
 def test_save_draft_yaml_rejects_any_mapping_keys_that_collapse_to_duplicates(
     tmp_path: Path,
 ) -> None:
