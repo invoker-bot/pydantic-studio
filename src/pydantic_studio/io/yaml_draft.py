@@ -45,12 +45,20 @@ def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
         msg = "tree.schema_class is None"
         raise ValueError(msg)
 
-    data = _group_to_draft_output_python(tree.root) or {}
+    is_root_model = bool(getattr(tree.root.schema_class, "__pydantic_root_model__", False))
+    data = (
+        _to_draft_output_value(tree.root, tree.root.to_python())
+        if is_root_model
+        else _group_to_draft_output_python(tree.root) or {}
+    )
     if (
         tree.variant is not None
         and tree.variant.persistence == "inline_discriminator"
         and tree.variant.discriminator
     ):
+        if not isinstance(data, Mapping):
+            msg = "inline discriminator requires mapping draft output"
+            raise ValueError(msg)
         if tree.variant.discriminator in data:
             msg = (
                 f"inline discriminator key {tree.variant.discriminator!r} "
@@ -58,13 +66,16 @@ def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
             )
             raise ValueError(msg)
         data = {tree.variant.discriminator: tree.variant.selected_id, **data}
-    cm = _build_commented_map(data, schema, source=None)
     yaml = _yaml()
 
     fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-draft-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            yaml.dump(cm, f)
+            if is_root_model:
+                yaml.dump(data, f)
+            else:
+                cm = _build_commented_map(data, schema, source=None)
+                yaml.dump(cm, f)
         os.replace(tmp, path)
     except Exception:
         Path(tmp).unlink(missing_ok=True)

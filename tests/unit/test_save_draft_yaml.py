@@ -232,6 +232,24 @@ def test_save_draft_yaml_serializes_nested_root_model_as_root_value(
     assert reloaded.to_instance() == RootModelDraft(tags=Tags(["alpha"]))
 
 
+def test_save_draft_yaml_serializes_top_level_root_model_as_root_value(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class Tags(RootModel[list[str]]):
+        root: list[str] = Field(default_factory=lambda: ["alpha"])
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(Tags), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert data == ["alpha"]
+    reloaded = load_yaml(out, Tags)
+    assert reloaded.to_instance() == Tags(["alpha"])
+
+
 def test_save_draft_yaml_serializes_json_safe_mapping_keys_without_validating(
     tmp_path: Path,
 ) -> None:
