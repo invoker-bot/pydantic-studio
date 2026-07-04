@@ -3044,11 +3044,17 @@ class FormTree(BaseModel):
 
         from pydantic.fields import FieldInfo
 
+        from pydantic_studio.exceptions import NoBuilderError
         from pydantic_studio.tree import snapshots as _snap
         from pydantic_studio.tree.builder import default_registry
 
-        model = _variant_option_model(option)
-        builder = default_registry().find(model)
+        try:
+            model = _variant_option_model(option)
+            builder = default_registry().find(model)
+        except (NoBuilderError, TypeError, ValueError) as exc:
+            return ValidationResult.fail(
+                [f"could not resolve root variant {variant_id!r}: {exc}"]
+            )
         root_seed = {} if seed is _UNSET_VALUE else seed
         if (
             self.variant.persistence == "inline_discriminator"

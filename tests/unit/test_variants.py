@@ -192,6 +192,27 @@ def test_select_root_variant_rejects_unknown_id_without_mutating() -> None:
     assert tree.variant.selected_id == "email"
 
 
+def test_select_root_variant_rejects_unresolvable_model_without_mutating() -> None:
+    tree = build_variant_form_tree(_registry(), selected_id="email")
+    assert tree.variant is not None
+    stale_option = tree.variant.options[1]
+    stale_option.model_class = None
+    stale_option.model_type_name = "missing.module.SlackSettings"
+
+    try:
+        result = tree.select_root_variant("slack")
+    except Exception as exc:  # pragma: no cover - assertion explains failure
+        pytest.fail(f"select_root_variant raised {exc!r}")
+
+    assert result.ok is False
+    assert any("missing.module.SlackSettings" in error for error in result.errors)
+    assert tree.schema_class is EmailSettings
+    assert tree.variant.selected_id == "email"
+    assert tree.root.find("address") is not None
+    assert tree.root.find("channel") is None
+    assert tree.snapshots == []
+
+
 def test_select_root_variant_rejects_invalid_seed_without_mutating() -> None:
     registry = VariantRegistry(
         [
