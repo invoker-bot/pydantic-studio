@@ -4577,7 +4577,13 @@ class FormTree(BaseModel):
         for index, (key_node, _value_node) in enumerate(mp.entries):
             if exclude_index is not None and index == exclude_index:
                 continue
-            if key_node.to_python() == key:
+            try:
+                duplicate = key_node.to_python() == key
+            except Exception as exc:
+                return ValidationResult.fail(
+                    [f"could not compare mapping key {key!r}: {exc}"]
+                )
+            if duplicate:
                 return ValidationResult.fail([f"duplicate key {key!r}"])
         return ValidationResult.ok()
 
@@ -4789,12 +4795,19 @@ class FormTree(BaseModel):
             return ValidationResult.fail(errors)
         if candidate_key is None:
             return ValidationResult.fail(["mapping key did not build a child node"])
-        if candidate_key.to_python() == _old_key_node.to_python():
+        normalized_key = candidate_key.to_python()
+        try:
+            is_same_key = normalized_key == _old_key_node.to_python()
+        except Exception as exc:
+            return ValidationResult.fail(
+                [f"could not compare mapping key {normalized_key!r}: {exc}"]
+            )
+        if is_same_key:
             return ValidationResult.ok()
         candidate_key.name = "key"
         unique_result = self._validate_mapping_unique_key(
             mp,
-            candidate_key.to_python(),
+            normalized_key,
             exclude_index=index,
         )
         if not unique_result.ok:

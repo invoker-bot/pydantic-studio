@@ -30,6 +30,17 @@ class WithAnyKeyDict(BaseModel):
     values: dict[Any, int] = Field(default_factory=dict)
 
 
+class ExplodingEqKey:
+    def __hash__(self) -> int:
+        return 42
+
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("comparison exploded")
+
+    def __repr__(self) -> str:
+        return "ExplodingEqKey()"
+
+
 class ConstrainedDict(BaseModel):
     settings: dict[str, int] = Field(
         default_factory=lambda: {"a": 1}, min_length=1, max_length=2
@@ -359,6 +370,22 @@ def test_add_entry_rejects_unhashable_any_key_without_mutating() -> None:
     assert tree.snapshots == []
 
 
+def test_add_entry_rejects_incomparable_any_key_without_mutating() -> None:
+    key = ExplodingEqKey()
+    tree = build_form_tree(WithAnyKeyDict, existing={"values": {key: 1}})
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+
+    result = tree.add_entry("values", "safe", 2)
+
+    assert result.ok is False
+    assert result.errors == ("could not compare mapping key 'safe': comparison exploded",)
+    assert len(values.entries) == 1
+    assert values.entries[0][0].to_python() is key
+    assert values.entries[0][1].to_python() == 1
+    assert tree.snapshots == []
+
+
 def test_remove_entry_rejects_mapping_min_length_without_mutating() -> None:
     tree = build_form_tree(ConstrainedDict, existing={"settings": {"a": 1}})
     settings = tree.root.find("settings")
@@ -457,6 +484,41 @@ def test_rename_key_rejects_unhashable_any_key_without_mutating() -> None:
     assert result.errors == ("mapping key {'nested': 'key'} is not hashable",)
     assert values.entries == entries_before
     assert values.to_python() == {"safe": 1}
+    assert tree.snapshots == []
+
+
+def test_rename_key_rejects_incomparable_any_key_without_mutating() -> None:
+    key = ExplodingEqKey()
+    tree = build_form_tree(WithAnyKeyDict, existing={"values": {key: 1, "old": 2}})
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+
+    result = tree.rename_key("values", 1, "safe")
+
+    assert result.ok is False
+    assert result.errors == ("could not compare mapping key 'safe': comparison exploded",)
+    assert len(values.entries) == 2
+    assert values.entries[0][0].to_python() is key
+    assert values.entries[0][1].to_python() == 1
+    assert values.entries[1][0].to_python() == "old"
+    assert values.entries[1][1].to_python() == 2
+    assert tree.snapshots == []
+
+
+def test_rename_key_rejects_incomparable_new_any_key_without_mutating() -> None:
+    tree = build_form_tree(WithAnyKeyDict, existing={"values": {"old": 1}})
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+
+    result = tree.rename_key("values", 0, ExplodingEqKey())
+
+    assert result.ok is False
+    assert result.errors == (
+        "could not compare mapping key ExplodingEqKey(): comparison exploded",
+    )
+    assert len(values.entries) == 1
+    assert values.entries[0][0].to_python() == "old"
+    assert values.entries[0][1].to_python() == 1
     assert tree.snapshots == []
 
 
