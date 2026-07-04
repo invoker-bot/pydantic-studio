@@ -26,6 +26,10 @@ class WithTupleStringDict(BaseModel):
     routes: dict[tuple[str, str], str] = Field(default_factory=dict)
 
 
+class WithAnyKeyDict(BaseModel):
+    values: dict[Any, int] = Field(default_factory=dict)
+
+
 class ConstrainedDict(BaseModel):
     settings: dict[str, int] = Field(
         default_factory=lambda: {"a": 1}, min_length=1, max_length=2
@@ -342,6 +346,19 @@ def test_add_entry_rejects_duplicate_key_without_mutating() -> None:
     assert tree.snapshots == []
 
 
+def test_add_entry_rejects_unhashable_any_key_without_mutating() -> None:
+    tree = build_form_tree(WithAnyKeyDict)
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+
+    result = tree.add_entry("values", {"nested": "key"}, 1)
+
+    assert result.ok is False
+    assert result.errors == ("mapping key {'nested': 'key'} is not hashable",)
+    assert values.entries == []
+    assert tree.snapshots == []
+
+
 def test_remove_entry_rejects_mapping_min_length_without_mutating() -> None:
     tree = build_form_tree(ConstrainedDict, existing={"settings": {"a": 1}})
     settings = tree.root.find("settings")
@@ -425,6 +442,21 @@ def test_rename_key_rejects_annotated_key_constraint_without_mutating() -> None:
     assert result.ok is False
     assert result.errors == ("length must be >= 2",)
     assert limits.to_python() == {"ok": 1}
+    assert tree.snapshots == []
+
+
+def test_rename_key_rejects_unhashable_any_key_without_mutating() -> None:
+    tree = build_form_tree(WithAnyKeyDict, existing={"values": {"safe": 1}})
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+    entries_before = list(values.entries)
+
+    result = tree.rename_key("values", 0, {"nested": "key"})
+
+    assert result.ok is False
+    assert result.errors == ("mapping key {'nested': 'key'} is not hashable",)
+    assert values.entries == entries_before
+    assert values.to_python() == {"safe": 1}
     assert tree.snapshots == []
 
 

@@ -2067,10 +2067,33 @@ def _validate_mapping_entries_against_node(
     mp: MappingNode,
     entries: list[tuple[AnyNode, AnyNode]],
 ) -> list[str]:
+    key_errors = _validate_mapping_entry_python_keys(entries)
+    if key_errors:
+        return key_errors
     candidate = mp.model_copy(
         update={"entries": entries, "omitted": False, "emit_null": False}
     )
     return _validate_transforming_python_value_against_node(mp, candidate.to_python())
+
+
+def _validate_mapping_entry_python_keys(
+    entries: list[tuple[AnyNode, AnyNode]],
+) -> list[str]:
+    seen: list[Any] = []
+    for key_node, _value_node in entries:
+        key = key_node.to_python()
+        try:
+            hash(key)
+        except TypeError:
+            return [f"mapping key {key!r} is not hashable"]
+        try:
+            duplicate = any(existing == key for existing in seen)
+        except Exception as exc:
+            return [f"could not compare mapping key {key!r}: {exc}"]
+        if duplicate:
+            return [f"duplicate key {key!r}"]
+        seen.append(key)
+    return []
 
 
 def _validate_union_selected_against_node(
