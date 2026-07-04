@@ -565,6 +565,6 @@ def edit(
     except ValidationFailedError as e:
         typer.secho(str(e), fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from e
-    except (OSError, ValueError) as e:
+    except (OSError, TypeError, ValueError) as e:
         typer.secho(f"edit failed: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from e

@@ -8,11 +8,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import BaseModel, Field
 from typer.testing import CliRunner
 
 from pydantic_studio.cli import app
 
 runner = CliRunner()
+
+
+class EditFragileExcludeIfSchema(BaseModel):
+    visible: str = "shown"
+    count: int | None = Field(default=None, exclude_if=lambda value: value > 0)
 
 
 def test_edit_with_existing_file(tmp_path: Path, monkeypatch) -> None:
@@ -131,6 +137,26 @@ def test_edit_console_failure_reports_clean_error(monkeypatch) -> None:
     assert result.exit_code == 1
     assert "edit failed" in result.output.lower()
     assert "disk full" in result.output
+
+
+def test_edit_console_save_type_error_reports_clean_error(tmp_path: Path) -> None:
+    out = tmp_path / "fragile.yaml"
+
+    result = runner.invoke(
+        app,
+        [
+            "edit",
+            "tests.unit.test_cli_edit:EditFragileExcludeIfSchema",
+            str(out),
+        ],
+        input="\n\n",
+    )
+
+    assert result.exit_code == 1
+    assert not isinstance(result.exception, TypeError)
+    assert "edit failed" in result.output.lower()
+    assert "'>' not supported" in result.output
+    assert not out.exists()
 
 
 def test_edit_console_validation_failure_reports_validation_error(monkeypatch) -> None:
