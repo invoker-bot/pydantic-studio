@@ -8,7 +8,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field, PlainValidator
 
 from pydantic_studio import build_form_tree
-from pydantic_studio.tree.nodes import BoolNode, IntNode, StringNode, UnionNode
+from pydantic_studio.tree.nodes import BoolNode, FloatNode, IntNode, StringNode, UnionNode
 from tests.fixtures.schemas import WithOptional, WithUnion
 
 
@@ -67,6 +67,26 @@ class _RequiredUnionHolder(BaseModel):
 
 class _IntBoolUnionHolder(BaseModel):
     value: int | bool = True
+
+
+class _BoolIntUnionHolder(BaseModel):
+    value: bool | int = False
+
+
+class _FloatIntUnionHolder(BaseModel):
+    value: float | int = 0.0
+
+
+class _RequiredIntBoolUnionHolder(BaseModel):
+    value: int | bool
+
+
+class _RequiredBoolIntUnionHolder(BaseModel):
+    value: bool | int
+
+
+class _RequiredFloatIntUnionHolder(BaseModel):
+    value: float | int
 
 
 class _AnnotatedUnionHolder(BaseModel):
@@ -289,6 +309,31 @@ def test_union_preselect_preserves_default_bool_when_int_variant_is_first() -> N
     assert isinstance(val.selected, BoolNode)
     assert val.selected.value is True
     assert tree.to_instance().value is True
+
+
+@pytest.mark.parametrize(
+    ("model", "existing", "selected_index", "node_type", "expected"),
+    [
+        (_RequiredIntBoolUnionHolder, "1", 0, IntNode, 1),
+        (_RequiredIntBoolUnionHolder, "true", 1, BoolNode, True),
+        (_RequiredBoolIntUnionHolder, "1", 0, BoolNode, True),
+        (_RequiredFloatIntUnionHolder, "1", 0, FloatNode, 1.0),
+    ],
+)
+def test_union_preselect_parses_existing_wire_values_before_required_check(
+    model: type[BaseModel],
+    existing: str,
+    selected_index: int,
+    node_type: type,
+    expected: int | float | bool,
+) -> None:
+    tree = build_form_tree(model, existing={"value": existing})
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == selected_index
+    assert isinstance(val.selected, node_type)
+    assert val.selected.value == expected
+    assert tree.to_instance().value == expected
 
 
 def test_union_to_python_returns_inner_value() -> None:

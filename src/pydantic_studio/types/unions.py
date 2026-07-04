@@ -101,9 +101,11 @@ class UnionBuilder:
     ) -> tuple[int | None, Any]:
         """Find the first variant that ``candidate`` belongs to.
 
-        Strategy: isinstance first (fast path for already-built instances);
-        for BaseModel variants where isinstance fails, try model_validate
-        (covers dict→model coercion). Build the variant node on success.
+        Strategy: exact-type first (prevents bool being captured by int),
+        then Pydantic validation for wire/config values, then isinstance
+        for already-built instances. For BaseModel variants where those
+        fail, try model_validate (covers dict→model coercion). Build the
+        variant node on success.
         """
         if candidate is None:
             return None, None
@@ -126,6 +128,14 @@ class UnionBuilder:
                     continue
                 v_builder = self._registry.find(v_type)
                 selected = v_builder.build(v_type, variant_field_info, parsed)
+                return i, selected
+            try:
+                validated = validate_existing(variant_field_info, candidate)
+            except Exception:
+                pass
+            else:
+                v_builder = self._registry.find(v_type)
+                selected = v_builder.build(v_type, variant_field_info, validated)
                 return i, selected
             try:
                 if isinstance(candidate, v_type):
