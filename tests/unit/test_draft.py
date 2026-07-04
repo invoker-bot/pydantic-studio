@@ -33,6 +33,29 @@ def test_save_and_load_draft(tmp_path: Path) -> None:
     assert port.value == 9090
 
 
+def test_save_and_load_draft_rebinds_local_schema_classes(tmp_path: Path) -> None:
+    from pydantic_studio.tree.draft import load_draft, save_draft
+
+    class LocalChild(BaseModel):
+        token: str = "child"
+
+    class LocalConfig(BaseModel):
+        name: str = "ok"
+        child: LocalChild = LocalChild()
+
+    out = tmp_path / "draft.json"
+    tree = build_form_tree(LocalConfig)
+    tree.set_value("child.token", "edited")
+
+    save_draft(tree, out)
+    reloaded = load_draft(out, LocalConfig)
+
+    assert reloaded.schema_class is LocalConfig
+    assert reloaded.root.schema_class is LocalConfig
+    assert reloaded.root.find("child").schema_class is LocalChild
+    assert reloaded.to_python() == {"name": "ok", "child": {"token": "edited"}}
+
+
 def test_save_and_load_draft_round_trips_any_mapping_with_colliding_json_keys(
     tmp_path: Path,
 ) -> None:

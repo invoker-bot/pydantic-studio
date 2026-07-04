@@ -27,13 +27,24 @@ def take(root: GroupNode) -> bytes:
     ).encode("utf-8")
 
 
-def restore(snapshot: bytes) -> GroupNode:
+def restore(
+    snapshot: bytes,
+    schema: type[BaseModel] | None = None,
+) -> GroupNode:
     """Reconstruct a root node from a snapshot."""
-    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY, GroupNode
+    from pydantic_studio.tree.nodes import (
+        ANY_SNAPSHOT_CONTEXT_KEY,
+        SCHEMA_CLASS_LOOKUP_CONTEXT_KEY,
+        GroupNode,
+        schema_class_lookup_context,
+    )
 
+    context: dict[str, object] = {ANY_SNAPSHOT_CONTEXT_KEY: True}
+    if schema is not None:
+        context[SCHEMA_CLASS_LOOKUP_CONTEXT_KEY] = schema_class_lookup_context(schema)
     return GroupNode.model_validate_json(
         snapshot,
-        context={ANY_SNAPSHOT_CONTEXT_KEY: True},
+        context=context,
     )
 
 
@@ -64,10 +75,19 @@ def draft_save(tree: FormTree, target: FsPath) -> None:
 
 def draft_load(source: FsPath, schema: type[BaseModel]) -> FormTree:
     """Load a previously-saved draft and re-bind ``schema_class`` from ``schema``."""
-    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY, FormTree
+    from pydantic_studio.tree.nodes import (
+        ANY_SNAPSHOT_CONTEXT_KEY,
+        SCHEMA_CLASS_LOOKUP_CONTEXT_KEY,
+        FormTree,
+        schema_class_lookup_context,
+    )
 
     raw = FsPath(source).read_bytes()
     return FormTree.model_validate_json(
         raw,
-        context={"schema_class": schema, ANY_SNAPSHOT_CONTEXT_KEY: True},
+        context={
+            "schema_class": schema,
+            ANY_SNAPSHOT_CONTEXT_KEY: True,
+            SCHEMA_CLASS_LOOKUP_CONTEXT_KEY: schema_class_lookup_context(schema),
+        },
     )

@@ -47,6 +47,46 @@ def test_draft_load_round_trip(tmp_path):
     assert loaded.root.find("age").value == 9
 
 
+def test_draft_load_rebinds_local_schema_classes(tmp_path):
+    class LocalChild(BaseModel):
+        token: str = "child"
+
+    class LocalConfig(BaseModel):
+        name: str = "ok"
+        child: LocalChild = LocalChild()
+
+    tree = build_form_tree(LocalConfig)
+    tree.set_value("child.token", "edited")
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+
+    assert loaded.schema_class is LocalConfig
+    assert loaded.root.schema_class is LocalConfig
+    assert loaded.root.find("child").schema_class is LocalChild
+    assert loaded.to_python() == {"name": "ok", "child": {"token": "edited"}}
+
+
+def test_undo_rebinds_local_schema_classes():
+    class LocalChild(BaseModel):
+        token: str = "child"
+
+    class LocalConfig(BaseModel):
+        name: str = "ok"
+        child: LocalChild = LocalChild()
+
+    tree = build_form_tree(LocalConfig)
+
+    assert tree.set_value("child.token", "edited").ok is True
+    assert tree.undo() is True
+
+    assert tree.schema_class is LocalConfig
+    assert tree.root.schema_class is LocalConfig
+    assert tree.root.find("child").schema_class is LocalChild
+    assert tree.to_python() == {"name": "ok", "child": {"token": "child"}}
+
+
 def test_draft_save_round_trips_any_mapping_with_colliding_json_keys(tmp_path):
     original = {1: "integer key", "1": "string key"}
     tree = build_form_tree(AnySnapshotDraft, existing={"payload": original})

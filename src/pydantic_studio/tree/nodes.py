@@ -40,12 +40,57 @@ _MISSING_KEY = object()
 _UNSET_VALUE = object()
 ANY_SNAPSHOT_CONTEXT_KEY = "pydantic_studio_any_snapshot"
 ANY_JSON_DISPLAY_CONTEXT_KEY = "pydantic_studio_any_json_display"
+SCHEMA_CLASS_LOOKUP_CONTEXT_KEY = "pydantic_studio_schema_class_lookup"
 _ANY_SNAPSHOT_MARKER = "__pydantic_studio_any_snapshot__"
 _ANY_SNAPSHOT_VERSION = 1
 _ANY_SNAPSHOT_VALUE = "value"
 _MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS = (
     "exclude_computed_fields" in (BaseModel.model_dump.__kwdefaults__ or {})
 )
+
+
+def schema_class_lookup_context(
+    schema_class: type[BaseModel],
+) -> dict[str, type[BaseModel]]:
+    lookup: dict[str, type[BaseModel]] = {}
+    _collect_schema_class_lookup(schema_class, lookup, set())
+    return lookup
+
+
+def _schema_class_lookup_key(schema_class: type[BaseModel]) -> str:
+    return f"{schema_class.__module__}.{schema_class.__name__}"
+
+
+def _collect_schema_class_lookup(
+    annotation: Any,
+    lookup: dict[str, type[BaseModel]],
+    seen: set[int],
+) -> None:
+    from pydantic_studio.types.annotated import (
+        get_union_args,
+        is_union_type,
+        strip_annotated,
+    )
+
+    annotation = strip_annotated(annotation)
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        if id(annotation) in seen:
+            return
+        seen.add(id(annotation))
+        lookup[_schema_class_lookup_key(annotation)] = annotation
+        for field_info in annotation.model_fields.values():
+            _collect_schema_class_lookup(field_info.annotation, lookup, seen)
+        return
+
+    if is_union_type(annotation):
+        for arg in get_union_args(annotation):
+            _collect_schema_class_lookup(arg, lookup, seen)
+        return
+
+    origin = get_origin(annotation)
+    if origin in {dict, list, set, frozenset, tuple}:
+        for arg in get_args(annotation):
+            _collect_schema_class_lookup(arg, lookup, seen)
 
 
 def _resolve_type_name(name: str) -> Any:
@@ -1415,12 +1460,21 @@ class GroupNode(FormNode):
 
     @field_validator("schema_class", mode="before")
     @classmethod
-    def _deserialize_schema_class(cls, v: Any) -> Any:
+    def _deserialize_schema_class(cls, v: Any, info: ValidationInfo) -> Any:
         """If ``v`` is a serialized string (`module.ClassName`), look up the
         class from ``sys.modules``. Raise ValueError with diagnostic info on
         failure so debugging draft-load problems is easier."""
         if not isinstance(v, str):
             return v  # already a class object — no change needed
+        lookup = (
+            info.context.get(SCHEMA_CLASS_LOOKUP_CONTEXT_KEY)
+            if info.context is not None
+            else None
+        )
+        if isinstance(lookup, dict):
+            found = lookup.get(v)
+            if found is not None:
+                return found
         parts = v.rsplit(".", 1)
         if len(parts) != 2:
             msg = (
@@ -4326,7 +4380,7 @@ class FormTree(BaseModel):
             self.snapshots.append(_snap.take(self.root))
             self._trim_snapshot_history()
         self.cursor -= 1
-        self.root = _snap.restore(self.snapshots[self.cursor])
+        self.root = _snap.restore(self.snapshots[self.cursor], self.schema_class)
         _attach_runtime_annotations_to_group(self.root)
         return True
 
@@ -4337,7 +4391,7 @@ class FormTree(BaseModel):
         if self.cursor + 1 >= len(self.snapshots):
             return False
         self.cursor += 1
-        self.root = _snap.restore(self.snapshots[self.cursor])
+        self.root = _snap.restore(self.snapshots[self.cursor], self.schema_class)
         _attach_runtime_annotations_to_group(self.root)
         return True
 

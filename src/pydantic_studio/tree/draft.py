@@ -46,12 +46,21 @@ def save_draft(tree: FormTree, path: str | Path) -> None:
 
 def load_draft(path: str | Path, schema: type[BaseModel]) -> FormTree:
     """Load a previously saved draft, re-binding ``schema_class``."""
-    from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY, FormTree
+    from pydantic_studio.tree.nodes import (
+        ANY_SNAPSHOT_CONTEXT_KEY,
+        SCHEMA_CLASS_LOOKUP_CONTEXT_KEY,
+        FormTree,
+        schema_class_lookup_context,
+    )
 
     raw = Path(path).read_bytes()
     return FormTree.model_validate_json(
         raw,
-        context={"schema_class": schema, ANY_SNAPSHOT_CONTEXT_KEY: True},
+        context={
+            "schema_class": schema,
+            ANY_SNAPSHOT_CONTEXT_KEY: True,
+            SCHEMA_CLASS_LOOKUP_CONTEXT_KEY: schema_class_lookup_context(schema),
+        },
     )
 
 
