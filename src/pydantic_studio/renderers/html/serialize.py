@@ -350,18 +350,22 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
         if not isinstance(seed, dict):
             return seed
         from pydantic_studio.types.aliases import (
+            field_input_paths,
             input_value_or_missing_for_field,
             is_missing_input_value,
-            top_level_input_keys,
         )
 
-        accepted_keys = {
-            key
+        input_paths = tuple(
+            path
             for field_name, field_info in node.schema_class.model_fields.items()
-            for key in top_level_input_keys(field_name, field_info)
-        }
+            for path in field_input_paths(field_name, field_info)
+        )
+        accepted_keys = {path[0] for path in input_paths if path}
+        multi_segment_keys = {path[0] for path in input_paths if len(path) > 1}
         coerced_fields: dict[str, Any] = {
-            key: value for key, value in seed.items() if key not in accepted_keys
+            key: value
+            for key, value in seed.items()
+            if key not in accepted_keys or key in multi_segment_keys
         }
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field
 
 from pydantic_studio import build_form_tree, load_yaml
 from pydantic_studio.renderers.html.serialize import (
@@ -110,8 +110,36 @@ class _ForbidExtraStructuredSeed(BaseModel):
     count: int
 
 
+class _ForbidExtraAliasPathSeed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str = Field(
+        default="secret",
+        validation_alias=AliasPath("auth", "api-key"),
+    )
+
+
+class _ForbidExtraAliasPathIndexSeed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str = Field(
+        default="secret",
+        validation_alias=AliasPath("auth", 0, "api-key"),
+    )
+
+
 class _ForbidExtraStructuredUnionHolder(BaseModel):
     value: str | _ForbidExtraStructuredSeed
+
+
+class _ForbidExtraAliasPathConfig(BaseModel):
+    profile: _ForbidExtraAliasPathSeed = Field(
+        default_factory=_ForbidExtraAliasPathSeed,
+    )
+
+
+class _ForbidExtraAliasPathUnionHolder(BaseModel):
+    value: str | _ForbidExtraAliasPathSeed
 
 
 class _WithStructuredSeedList(BaseModel):
@@ -534,6 +562,27 @@ def test_dispatch_set_value_coerces_group_replacement_fields() -> None:
     primary = tree.root.find("primary")
     assert primary.find("host").value == "db.local"
     assert primary.find("port").value == 15432
+
+
+def test_dispatch_set_value_preserves_alias_path_extra_fields_for_validation() -> None:
+    tree = build_form_tree(
+        _ForbidExtraAliasPathConfig,
+        existing={"profile": {"auth": {"api-key": "old"}}},
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "set_value",
+            "path": "profile",
+            "value": {"auth": {"api-key": "rotated", "stale": True}},
+        },
+    )
+
+    assert result.ok is False
+    assert any("extra seed field 'auth.stale'" in error for error in result.errors)
+    assert tree.root.find("profile").find("api_key").value == "old"
+    assert tree.snapshots == []
 
 
 def test_dispatch_set_value_coerces_sequence_replacement_items() -> None:
@@ -1311,6 +1360,27 @@ def test_dispatch_select_variant_preserves_extra_seed_fields_for_validation() ->
     assert val.selected.value == "seeded"
 
 
+def test_dispatch_select_variant_preserves_alias_path_extra_fields_for_validation() -> None:
+    tree = build_form_tree(_ForbidExtraAliasPathUnionHolder, existing={"value": "seeded"})
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "select_variant",
+            "path": "value",
+            "variant_index": 1,
+            "seed": {"auth": {"api-key": "rotated", "stale": True}},
+        },
+    )
+
+    assert result.ok is False
+    assert any("extra seed field 'auth.stale'" in error for error in result.errors)
+    val = tree.root.find("value")
+    assert val.selected_index == 0
+    assert val.selected.kind == "string"
+    assert val.selected.value == "seeded"
+
+
 def test_dispatch_select_variant_rejects_string_index_without_mutating() -> None:
     tree = build_form_tree(_UnionHolder, existing={"value": 42})
     result = dispatch_mutation(
@@ -1479,6 +1549,33 @@ def test_dispatch_select_root_variant_preserves_extra_seed_fields_for_validation
     assert tree.schema_class is _VariantEmail
     assert tree.root.find("address") is not None
     assert tree.root.find("port") is None
+
+
+def test_dispatch_select_root_variant_preserves_alias_path_extra_fields_for_validation() -> None:
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=_VariantEmail),
+                VariantSpec(id="alias", model=_ForbidExtraAliasPathIndexSeed),
+            ]
+        ),
+        selected_id="email",
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "select_root_variant",
+            "variant_id": "alias",
+            "seed": {"auth": [{"api-key": "rotated", "stale": True}]},
+        },
+    )
+
+    assert result.ok is False
+    assert any("extra seed field 'auth.0.stale'" in error for error in result.errors)
+    assert tree.schema_class is _VariantEmail
+    assert tree.root.find("address") is not None
+    assert tree.root.find("api_key") is None
 
 
 def test_dispatch_select_root_variant_does_not_require_path() -> None:
