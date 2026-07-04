@@ -2027,6 +2027,204 @@ def _set_validation_input_path(
         current = cast("dict[Any, Any] | list[Any]", child)
 
 
+def _validation_path_startswith(
+    path: tuple[Any, ...],
+    prefix: tuple[Any, ...],
+) -> bool:
+    return len(path) >= len(prefix) and path[: len(prefix)] == prefix
+
+
+def _value_at_validation_input_path(
+    value: Any,
+    path: tuple[Any, ...],
+) -> tuple[bool, Any]:
+    current = value
+    for segment in path:
+        if isinstance(current, Mapping):
+            if segment not in current:
+                return False, None
+            current = current[segment]
+            continue
+        if (
+            isinstance(current, Sequence)
+            and not isinstance(current, str | bytes | bytearray)
+            and isinstance(segment, int)
+        ):
+            if segment < 0 or segment >= len(current):
+                return False, None
+            current = current[segment]
+            continue
+        return False, None
+    return True, current
+
+
+def _validation_input_path_to_node(node: Any, target: Any) -> tuple[Any, ...] | None:
+    if node is target:
+        return ()
+    if isinstance(node, GroupNode):
+        for child in node.fields:
+            field_info = node.schema_class.model_fields.get(child.name)
+            child_path = _validation_input_path_to_node(child, target)
+            if child_path is not None:
+                return _field_validation_input_path(child.name, field_info) + child_path
+        return None
+    if isinstance(node, SequenceNode):
+        for index, item in enumerate(node.items):
+            child_path = _validation_input_path_to_node(item, target)
+            if child_path is not None:
+                return (index, *child_path)
+        return None
+    if isinstance(node, MappingNode):
+        for key_node, value_node in node.entries:
+            child_path = _validation_input_path_to_node(value_node, target)
+            if child_path is not None:
+                return (key_node.to_python(), *child_path)
+        return None
+    if isinstance(node, UnionNode) and node.selected is not None:
+        return _validation_input_path_to_node(node.selected, target)
+    return None
+
+
+def _append_alias_path_sync_action(
+    actions: list[tuple[Any, Any]],
+    node: Any,
+    value: Any,
+    source_node: Any,
+) -> None:
+    if node is source_node or not hasattr(node, "value"):
+        return
+    actions.append((node, value))
+
+
+def _collect_alias_path_descendant_sync_actions(
+    actions: list[tuple[Any, Any]],
+    node: Any,
+    path: tuple[Any, ...],
+    value: Any,
+    source_node: Any,
+) -> None:
+    if not path:
+        _append_alias_path_sync_action(actions, node, value, source_node)
+        return
+    segment = path[0]
+    tail = path[1:]
+    if isinstance(node, GroupNode):
+        for child in node.fields:
+            field_info = node.schema_class.model_fields.get(child.name)
+            child_path = _field_validation_input_path(child.name, field_info)
+            if _validation_path_startswith(path, child_path):
+                _collect_alias_path_descendant_sync_actions(
+                    actions,
+                    child,
+                    path[len(child_path) :],
+                    value,
+                    source_node,
+                )
+            elif _validation_path_startswith(child_path, path):
+                found, child_value = _value_at_validation_input_path(
+                    value,
+                    child_path[len(path) :],
+                )
+                if found:
+                    _append_alias_path_sync_action(
+                        actions,
+                        child,
+                        child_value,
+                        source_node,
+                    )
+        return
+    if isinstance(node, SequenceNode) and isinstance(segment, int):
+        if 0 <= segment < len(node.items):
+            _collect_alias_path_descendant_sync_actions(
+                actions,
+                node.items[segment],
+                tail,
+                value,
+                source_node,
+            )
+        return
+    if isinstance(node, MappingNode):
+        for key_node, value_node in node.entries:
+            if _input_path_segment_matches_seed_key(segment, key_node.to_python()):
+                _collect_alias_path_descendant_sync_actions(
+                    actions,
+                    value_node,
+                    tail,
+                    value,
+                    source_node,
+                )
+                return
+        return
+    if isinstance(node, UnionNode) and node.selected is not None:
+        _collect_alias_path_descendant_sync_actions(
+            actions,
+            node.selected,
+            path,
+            value,
+            source_node,
+        )
+
+
+def _alias_path_sync_actions(
+    groups: list[GroupNode],
+    source_node: Any,
+    source_value: Any,
+) -> list[tuple[Any, Any]]:
+    actions: list[tuple[Any, Any]] = []
+    for group in groups:
+        source_path = _validation_input_path_to_node(group, source_node)
+        if source_path is None:
+            continue
+        for child in group.fields:
+            field_info = group.schema_class.model_fields.get(child.name)
+            child_path = _field_validation_input_path(child.name, field_info)
+            if child_path == source_path:
+                _append_alias_path_sync_action(
+                    actions,
+                    child,
+                    source_value,
+                    source_node,
+                )
+            elif _validation_path_startswith(source_path, child_path):
+                _collect_alias_path_descendant_sync_actions(
+                    actions,
+                    child,
+                    source_path[len(child_path) :],
+                    source_value,
+                    source_node,
+                )
+            elif _validation_path_startswith(child_path, source_path):
+                found, child_value = _value_at_validation_input_path(
+                    source_value,
+                    child_path[len(source_path) :],
+                )
+                if found:
+                    _append_alias_path_sync_action(
+                        actions,
+                        child,
+                        child_value,
+                        source_node,
+                    )
+    return actions
+
+
+def _validate_alias_path_sync_actions(actions: list[tuple[Any, Any]]) -> list[str]:
+    for node, value in actions:
+        errors = _validate_value_against_node(node, value)
+        if errors:
+            return errors
+    return []
+
+
+def _apply_alias_path_sync_actions(actions: list[tuple[Any, Any]]) -> None:
+    for node, value in actions:
+        node.value = value
+        if hasattr(node, "nullable"):
+            node.emit_null = value is None and node.nullable
+        if hasattr(node, "error"):
+            node.error = None
+
+
 def _key_present(data: dict[Any, Any], key: Any) -> Any:
     with contextlib.suppress(TypeError):
         if key in data:
@@ -4276,6 +4474,17 @@ class FormTree(BaseModel):
                 target.error = union_errors[0]
                 return ValidationResult.fail(union_errors)
 
+        alias_sync_actions = _alias_path_sync_actions(
+            walked_groups,
+            write_target,
+            value,
+        )
+        sync_errors = _validate_alias_path_sync_actions(alias_sync_actions)
+        if sync_errors:
+            write_target.error = sync_errors[0]
+            target.error = sync_errors[0]
+            return ValidationResult.fail(sync_errors)
+
         # Validation passed: snapshot before mutating so undo can revert.
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
@@ -4284,6 +4493,7 @@ class FormTree(BaseModel):
         editable_target.value = value
         editable_target.emit_null = value is None and editable_target.nullable
         editable_target.error = None
+        _apply_alias_path_sync_actions(alias_sync_actions)
         # Editing any descendant activates omitted optional groups on the
         # path — from now on the group materializes instead of None.
         for group in walked_groups:

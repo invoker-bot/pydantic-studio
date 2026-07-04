@@ -103,6 +103,59 @@ def test_to_instance_preserves_alias_path_value_inside_sibling_field():
     assert instance.profile.port == 15432
 
 
+def test_set_value_syncs_alias_path_value_inside_sibling_field():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(validation_alias=AliasPath("auth", "port"))
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(
+        AppConfig,
+        existing={"profile": {"auth": {"port": "15432"}}},
+    )
+
+    result = tree.set_value("profile.port", 25432)
+
+    assert result.ok is True
+    profile = tree.root.find("profile")
+    auth = profile.find("auth")
+    assert [(key.value, value.value) for key, value in auth.entries] == [
+        ("port", 25432)
+    ]
+    instance = tree.to_instance()
+    assert instance.profile.auth == {"port": 25432}
+    assert instance.profile.port == 25432
+
+
+def test_set_value_syncs_sibling_field_back_to_alias_path_value():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(validation_alias=AliasPath("auth", "port"))
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(
+        AppConfig,
+        existing={"profile": {"auth": {"port": "15432"}}},
+    )
+
+    result = tree.set_value("profile.auth.0", 25432)
+
+    assert result.ok is True
+    profile = tree.root.find("profile")
+    assert profile.find("port").value == 25432
+    instance = tree.to_instance()
+    assert instance.profile.auth == {"port": 25432}
+    assert instance.profile.port == 25432
+
+
 def test_saved_serialization_aliases_reload_across_formats(tmp_path: Path) -> None:
     from pydantic_studio import load_config, save_config
 
