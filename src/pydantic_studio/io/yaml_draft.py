@@ -28,6 +28,7 @@ from pydantic_studio.tree.nodes import (
     _masked_secret_mapping_key,
     _reject_duplicate_pydantic_json_keys,
     _schema_field_has_serializer,
+    _schema_has_model_serializer,
 )
 
 if TYPE_CHECKING:
@@ -105,6 +106,11 @@ def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
     if group.omitted and not group.required:
         return None
 
+    if _schema_has_model_serializer(group.schema_class):
+        serialized = _schema_model_serialized_draft_value(group)
+        if serialized is not _NO_SCHEMA_SERIALIZER:
+            return serialized
+
     out: dict[str, Any] = {}
     for child in group.fields:
         field_info = group.schema_class.model_fields.get(child.name)
@@ -143,6 +149,34 @@ def _group_to_draft_output_python(group: GroupNode) -> dict[str, Any] | None:
     if not out and not group.required:
         return None
     return out
+
+
+def _schema_model_serialized_draft_value(group: GroupNode) -> Any:
+    try:
+        data = group.to_python()
+        if not isinstance(data, Mapping):
+            return _NO_SCHEMA_SERIALIZER
+        instance = group.schema_class.model_construct(**data)
+        python_dump = instance.model_dump(
+            mode="python",
+            by_alias=True,
+            warnings=False,
+            fallback=_json_safe_draft_value,
+        )
+        json_dump = instance.model_dump(
+            mode="json",
+            by_alias=True,
+            warnings=False,
+            fallback=_json_safe_draft_value,
+        )
+    except Exception:
+        return _NO_SCHEMA_SERIALIZER
+
+    if not isinstance(json_dump, Mapping):
+        return _NO_SCHEMA_SERIALIZER
+    if isinstance(python_dump, Mapping):
+        _reject_duplicate_pydantic_json_keys(python_dump)
+    return dict(json_dump)
 
 
 def _field_to_draft_output_value(
