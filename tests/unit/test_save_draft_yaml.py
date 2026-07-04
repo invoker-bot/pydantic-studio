@@ -525,6 +525,24 @@ def test_save_draft_yaml_preserves_root_field_serializer_without_required_inner_
     assert root.find("api_key").value == "real"
 
 
+def test_save_draft_yaml_skips_missing_required_field_before_exclude_if(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class MissingExcludeIfDraft(BaseModel):
+        required_field: str
+        count: int = Field(exclude_if=lambda value: value > 0)
+        name: str = "demo"
+
+    out = tmp_path / "draft.yaml"
+
+    save_draft_yaml(build_form_tree(MissingExcludeIfDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert data == {"name": "demo"}
+
+
 def test_save_draft_yaml_preserves_annotated_secret_mapping_key_serializer(
     tmp_path: Path,
 ) -> None:

@@ -3894,7 +3894,10 @@ def _overlay_plain_secret_output_values(
             field_info = node.schema_class.model_fields.get(child.name)
             if field_info is None:
                 continue
-            if _field_excluded_for_value(field_info, child.to_python()):
+            child_value = child.to_python()
+            if child_value is None and not child.emit_null:
+                continue
+            if _field_excluded_for_value(field_info, child_value):
                 continue
             if _schema_field_has_serializer(node.schema_class, child.name):
                 continue

@@ -247,6 +247,19 @@ def test_render_yaml_preview_fallback_preserves_root_field_serializer_shape() ->
     assert data == {"api_key_token": "ENC[real]"}
 
 
+def test_render_yaml_preview_skips_missing_required_field_before_exclude_if() -> None:
+    class MissingExcludeIfDraft(BaseModel):
+        required_field: str
+        count: int = Field(exclude_if=lambda value: value > 0)
+        name: str = "demo"
+
+    out = render_yaml_preview(build_form_tree(MissingExcludeIfDraft))
+
+    assert not out.startswith("<preview error")
+    data = YAML(typ="safe").load(out)
+    assert data == {"name": "demo"}
+
+
 def test_render_yaml_preview_inlines_enum_value() -> None:
     class M(BaseModel):
         level: _Level = _Level.INFO
