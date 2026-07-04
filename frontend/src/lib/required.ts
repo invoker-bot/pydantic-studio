@@ -23,9 +23,15 @@ export function isUnsetSubtree(node: FormNodeData): boolean {
         (node as GroupNodeData).fields.every(isUnsetSubtree)
       );
     case "sequence":
-      return (node as SequenceNodeData).items.length === 0;
+      return (
+        (node as SequenceNodeData).omitted ||
+        (node as SequenceNodeData).items.length === 0
+      );
     case "mapping":
-      return (node as MappingNodeData).entries.length === 0;
+      return (
+        (node as MappingNodeData).omitted ||
+        (node as MappingNodeData).entries.length === 0
+      );
     case "union":
       return (node as UnionNodeData).selected == null;
     default:
@@ -50,7 +56,12 @@ export function missingRequiredPaths(
       return out;
     }
     case "sequence": {
-      (node as SequenceNodeData).items.forEach(
+      const sequence = node as SequenceNodeData;
+      if (sequence.omitted) {
+        if (sequence.required) out.push(base);
+        return out;
+      }
+      sequence.items.forEach(
         (item: FormNodeData, idx: number) => {
           out.push(...missingRequiredPaths(item, join(idx)));
         },
@@ -58,7 +69,12 @@ export function missingRequiredPaths(
       return out;
     }
     case "mapping": {
-      (node as MappingNodeData).entries.forEach(
+      const mapping = node as MappingNodeData;
+      if (mapping.omitted) {
+        if (mapping.required) out.push(base);
+        return out;
+      }
+      mapping.entries.forEach(
         (entry: [FormNodeData, FormNodeData], idx: number) => {
           out.push(...missingRequiredPaths(entry[1], join(idx)));
         },
