@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pydantic import BaseModel, SecretStr, model_serializer
+import pytest
+from pydantic import BaseModel, SecretStr, field_serializer, model_serializer
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.io.json_ import save_json
@@ -26,6 +27,22 @@ class _ModelSerializedPayload(BaseModel):
 class _NestedModelSerializedPayload(BaseModel):
     inner: _ModelSerializedPayload = _ModelSerializedPayload()
     name: str = "config"
+
+
+class _ModelSerializedCollidingKeys(BaseModel):
+    value: int = 1
+
+    @model_serializer
+    def serialize_model(self) -> dict[Any, str]:
+        return {1: "integer key", "1": "string key"}
+
+
+class _FieldSerializedCollidingKeys(BaseModel):
+    payload: Any = {"raw": "value"}
+
+    @field_serializer("payload")
+    def serialize_payload(self, value: Any) -> dict[Any, str]:
+        return {1: "integer key", "1": "string key"}
 
 
 def test_save_json_preserves_root_model_serializer_output(tmp_path) -> None:
@@ -53,3 +70,25 @@ def test_save_json_preserves_nested_model_serializer_output(tmp_path) -> None:
         },
         "name": "config",
     }
+
+
+def test_save_json_rejects_model_serializer_keys_that_collapse_to_duplicates(
+    tmp_path,
+) -> None:
+    out = tmp_path / "model-serializer-colliding-keys.json"
+
+    with pytest.raises(ValueError, match="duplicate JSON key '1'"):
+        save_json(build_form_tree(_ModelSerializedCollidingKeys), out)
+
+    assert not out.exists()
+
+
+def test_save_json_rejects_field_serializer_keys_that_collapse_to_duplicates(
+    tmp_path,
+) -> None:
+    out = tmp_path / "field-serializer-colliding-keys.json"
+
+    with pytest.raises(ValueError, match="duplicate JSON key '1'"):
+        save_json(build_form_tree(_FieldSerializedCollidingKeys), out)
+
+    assert not out.exists()

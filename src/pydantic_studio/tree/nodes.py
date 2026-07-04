@@ -350,6 +350,175 @@ def _model_dump_json_with_bytes_fallback(
         )
 
 
+def _model_dump_python_for_serializer_key_check(
+    instance: BaseModel,
+    *,
+    by_alias: bool,
+) -> Any:
+    if _MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS:
+        return instance.model_dump(
+            mode="python",
+            by_alias=by_alias,
+            exclude_computed_fields=True,
+            warnings=False,
+            fallback=_json_safe_any_value,
+        )
+    return instance.model_dump(
+        mode="python",
+        by_alias=by_alias,
+        warnings=False,
+        fallback=_json_safe_any_value,
+    )
+
+
+def _pydantic_json_mapping_key(key: Any) -> str:
+    dumped = TypeAdapter(dict[object, object]).dump_python(
+        {key: None},
+        mode="json",
+        fallback=_json_safe_any_value,
+        warnings=False,
+    )
+    return str(next(iter(dumped)))
+
+
+def _reject_duplicate_pydantic_json_keys(value: Any) -> None:
+    if isinstance(value, Mapping):
+        seen: set[str] = set()
+        for key, item in value.items():
+            json_key = _pydantic_json_mapping_key(key)
+            if json_key in seen:
+                msg = (
+                    f"duplicate JSON key {json_key!r} "
+                    "after serializer key normalization"
+                )
+                raise ValueError(msg)
+            seen.add(json_key)
+            _reject_duplicate_pydantic_json_keys(item)
+        return
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        for item in value:
+            _reject_duplicate_pydantic_json_keys(item)
+
+
+def _node_tree_has_serializer_output(node: Any) -> bool:
+    if getattr(node, "serializer_field_info", None) is not None:
+        return True
+    if isinstance(node, GroupNode):
+        if _schema_has_model_serializer(node.schema_class):
+            return True
+        return any(
+            _schema_field_has_serializer(node.schema_class, child.name)
+            or _node_tree_has_serializer_output(child)
+            for child in node.fields
+        )
+    if isinstance(node, SequenceNode):
+        return any(_node_tree_has_serializer_output(item) for item in node.items)
+    if isinstance(node, MappingNode):
+        return any(
+            _node_tree_has_serializer_output(key_node)
+            or _node_tree_has_serializer_output(value_node)
+            for key_node, value_node in node.entries
+        )
+    if isinstance(node, UnionNode) and node.selected is not None:
+        return _node_tree_has_serializer_output(node.selected)
+    return False
+
+
+def _mapping_python_data_value(data: Mapping[Any, Any], key_node: Any) -> Any:
+    raw_key = key_node.to_python()
+    safe_key = _json_safe_any_key(raw_key)
+    for output_key in (
+        _key_present(cast("dict[Any, Any]", data), raw_key),
+        _key_present(cast("dict[Any, Any]", data), safe_key),
+        _key_present(cast("dict[Any, Any]", data), str(safe_key)),
+    ):
+        if output_key is not _MISSING_KEY:
+            return data[output_key]
+    return _MISSING_KEY
+
+
+def _reject_duplicate_serializer_json_keys_for_node(
+    data: Any,
+    node: Any,
+    *,
+    by_alias: bool,
+) -> None:
+    if getattr(node, "serializer_field_info", None) is not None:
+        _reject_duplicate_pydantic_json_keys(data)
+        return
+    if isinstance(node, GroupNode):
+        if _schema_has_model_serializer(node.schema_class):
+            _reject_duplicate_pydantic_json_keys(data)
+            return
+        if not isinstance(data, Mapping):
+            return
+        for child in node.fields:
+            field_info = node.schema_class.model_fields.get(child.name)
+            if field_info is None:
+                continue
+            if _field_excluded_for_value(field_info, child.to_python()):
+                continue
+            key = _field_output_key(child.name, field_info, by_alias=by_alias)
+            if key not in data:
+                continue
+            child_data = data[key]
+            if _schema_field_has_serializer(node.schema_class, child.name):
+                _reject_duplicate_pydantic_json_keys(child_data)
+            else:
+                _reject_duplicate_serializer_json_keys_for_node(
+                    child_data,
+                    child,
+                    by_alias=by_alias,
+                )
+        return
+    if isinstance(node, SequenceNode) and isinstance(data, Sequence):
+        if isinstance(data, str | bytes | bytearray):
+            return
+        for item_data, item_node in zip(data, node.items, strict=False):
+            _reject_duplicate_serializer_json_keys_for_node(
+                item_data,
+                item_node,
+                by_alias=by_alias,
+            )
+        return
+    if isinstance(node, MappingNode) and isinstance(data, Mapping):
+        for key_node, value_node in node.entries:
+            key_data = _mapping_python_data_value(data, key_node)
+            if key_data is _MISSING_KEY:
+                continue
+            _reject_duplicate_serializer_json_keys_for_node(
+                key_data,
+                value_node,
+                by_alias=by_alias,
+            )
+        return
+    if isinstance(node, UnionNode) and node.selected is not None:
+        _reject_duplicate_serializer_json_keys_for_node(
+            data,
+            node.selected,
+            by_alias=by_alias,
+        )
+
+
+def _reject_duplicate_serializer_json_keys(
+    instance: BaseModel,
+    root: Any,
+    *,
+    by_alias: bool,
+) -> None:
+    if not _node_tree_has_serializer_output(root):
+        return
+    python_data = _model_dump_python_for_serializer_key_check(
+        instance,
+        by_alias=by_alias,
+    )
+    _reject_duplicate_serializer_json_keys_for_node(
+        python_data,
+        root,
+        by_alias=by_alias,
+    )
+
+
 def _snapshot_serialization_error_detail(exc: BaseException) -> str:
     detail = str(exc)
     for marker in ("ValueError: ", "TypeError: ", "OverflowError: "):
@@ -3944,6 +4113,11 @@ class FormTree(BaseModel):
     ) -> Any:
         """Materialize and dump tree values, including configured variant metadata."""
         instance = self.to_instance()
+        _reject_duplicate_serializer_json_keys(
+            instance,
+            self.root,
+            by_alias=by_alias,
+        )
         _reject_duplicate_output_keys_in_tree(self.root, by_alias=by_alias)
         data = _model_dump_json_with_bytes_fallback(instance, by_alias=by_alias)
         data = _overlay_fallback_output_values(
