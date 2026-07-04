@@ -1420,6 +1420,40 @@ def test_dispatch_select_root_variant_coerces_structured_seed_values() -> None:
     assert [item.value for item in tree.root.find("replicas").items] == [1, 2]
 
 
+def test_dispatch_select_root_variant_coerces_seed_for_local_model_classes() -> None:
+    class LocalEmailSettings(BaseModel):
+        address: str = "ops@example.com"
+
+    class LocalPortSettings(BaseModel):
+        port: int = 443
+
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=LocalEmailSettings),
+                VariantSpec(id="port", model=LocalPortSettings),
+            ]
+        ),
+        selected_id="email",
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "select_root_variant",
+            "variant_id": "port",
+            "seed": {"port": "8443"},
+        },
+    )
+
+    assert result.ok is True
+    assert tree.schema_class is LocalPortSettings
+    assert tree.variant is not None
+    assert tree.variant.selected_id == "port"
+    assert tree.root.find("port").value == 8443
+    assert tree.root.find("address") is None
+
+
 def test_dispatch_select_root_variant_preserves_extra_seed_fields_for_validation() -> None:
     tree = build_variant_form_tree(
         VariantRegistry(

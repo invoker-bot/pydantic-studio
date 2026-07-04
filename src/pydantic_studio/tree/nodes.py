@@ -2839,12 +2839,23 @@ def _overlay_plain_secret_output_values(
 class VariantOption(BaseModel):
     """Serializable metadata for one selectable root model variant."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     id: str
     label: str
     description: str | None = None
     model_type_name: str
+    model_class: type[BaseModel] | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+    )
+
+
+def _variant_option_model(option: VariantOption) -> type[BaseModel]:
+    if option.model_class is not None:
+        return option.model_class
+    return cast("type[BaseModel]", _resolve_type_name(option.model_type_name))
 
 
 class VariantState(BaseModel):
@@ -2998,6 +3009,7 @@ class FormTree(BaseModel):
                 label=spec.display_label,
                 description=spec.description,
                 model_type_name=spec.model_type_name,
+                model_class=spec.model,
             )
             for spec in variants
         ]
@@ -3035,7 +3047,7 @@ class FormTree(BaseModel):
         from pydantic_studio.tree import snapshots as _snap
         from pydantic_studio.tree.builder import default_registry
 
-        model = _resolve_type_name(option.model_type_name)
+        model = _variant_option_model(option)
         builder = default_registry().find(model)
         root_seed = {} if seed is _UNSET_VALUE else seed
         if (

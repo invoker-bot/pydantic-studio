@@ -481,7 +481,7 @@ def _root_variant_seed_arg(tree: FormTree, variant_id: str, seed: Any) -> Any:
         )
         if option is None:
             return seed
-        model = _resolve_type_name(option.model_type_name)
+        model = option.model_class or _resolve_type_name(option.model_type_name)
         root_node = default_registry().find(model).build(
             model, FieldInfo(annotation=model), None
         )

@@ -132,6 +132,36 @@ def test_select_root_variant_rebuilds_schema_and_root() -> None:
     assert tree.root.find("address") is None
 
 
+def test_select_root_variant_accepts_local_model_classes() -> None:
+    class LocalEmailSettings(BaseModel):
+        address: str = "ops@example.com"
+
+    class LocalSlackSettings(BaseModel):
+        channel: str = "#ops"
+
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=LocalEmailSettings),
+                VariantSpec(id="slack", model=LocalSlackSettings),
+            ]
+        ),
+        selected_id="email",
+    )
+
+    try:
+        result = tree.select_root_variant("slack")
+    except Exception as exc:  # pragma: no cover - assertion explains failure
+        pytest.fail(f"select_root_variant raised {exc!r}")
+
+    assert result.ok is True
+    assert tree.schema_class is LocalSlackSettings
+    assert tree.variant is not None
+    assert tree.variant.selected_id == "slack"
+    assert tree.root.find("channel").value == "#ops"
+    assert tree.root.find("address") is None
+
+
 def test_select_root_variant_current_id_is_noop_without_seed() -> None:
     tree = build_variant_form_tree(_registry(), selected_id="email")
     assert tree.set_value("address", "edited@example.com").ok is True
