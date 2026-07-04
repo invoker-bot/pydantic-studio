@@ -271,6 +271,44 @@ class TestSaveToml:
 
         assert not out.exists()
 
+    def test_save_rejects_model_list_explicit_none_that_would_reload_as_default(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class Item(BaseModel):
+            name: str | None = "default"
+
+        class ListHost(BaseModel):
+            items: list[Item] = Field(default_factory=list)
+
+        out = tmp_path / "list-explicit-null.toml"
+        tree = build_form_tree(ListHost, existing={"items": [{"name": None}]})
+
+        with pytest.raises(ValueError, match=r"cannot represent explicit null at items\.0\.name"):
+            save_toml(tree, out)
+
+        assert not out.exists()
+
+    def test_save_rejects_model_mapping_explicit_none_that_would_reload_as_default(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class Item(BaseModel):
+            name: str | None = "default"
+
+        class MappingHost(BaseModel):
+            items: dict[str, Item] = Field(default_factory=dict)
+
+        out = tmp_path / "mapping-explicit-null.toml"
+        tree = build_form_tree(MappingHost, existing={"items": {"one": {"name": None}}})
+
+        with pytest.raises(ValueError, match=r"cannot represent explicit null at items\.one\.name"):
+            save_toml(tree, out)
+
+        assert not out.exists()
+
     def test_save_omits_none_values_inside_optional_nested_model(
         self, tmp_path: Path
     ) -> None:

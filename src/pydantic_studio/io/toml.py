@@ -10,8 +10,9 @@ from __future__ import annotations
 import os
 import tempfile
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args, get_origin
 
 import tomlkit
 from tomlkit import comment, document
@@ -128,6 +129,27 @@ def _reject_unroundtrippable_toml_nulls(
         nested_schema = _nested_schema_class(field_info)
         if isinstance(value, dict) and nested_schema is not None:
             _reject_unroundtrippable_toml_nulls(value, nested_schema, f"{path}.")
+        sequence_item_schema = _sequence_item_schema_class(field_info)
+        if (
+            isinstance(value, (list, tuple))
+            and sequence_item_schema is not None
+        ):
+            for index, item in enumerate(value):
+                if isinstance(item, dict):
+                    _reject_unroundtrippable_toml_nulls(
+                        item,
+                        sequence_item_schema,
+                        f"{path}.{index}.",
+                    )
+        mapping_value_schema = _mapping_value_schema_class(field_info)
+        if isinstance(value, dict) and mapping_value_schema is not None:
+            for key, item in value.items():
+                if isinstance(item, dict):
+                    _reject_unroundtrippable_toml_nulls(
+                        item,
+                        mapping_value_schema,
+                        f"{path}.{key}.",
+                    )
 
 
 def _field_omission_reloads_as_none(field_info: FieldInfo) -> bool:
@@ -181,9 +203,47 @@ def _output_key_for_field(field_name: str, field_info: FieldInfo) -> str:
 
 
 def _nested_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
+    return _schema_class_from_annotation(field_info.annotation)
+
+
+def _sequence_item_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
+    annotation = _unwrap_schema_annotation(field_info.annotation)
+    if get_origin(annotation) not in {list, tuple, set, frozenset}:
+        return None
+
+    item_annotations = [arg for arg in get_args(annotation) if arg is not Ellipsis]
+    if not item_annotations:
+        return None
+
+    item_schemas = [_schema_class_from_annotation(arg) for arg in item_annotations]
+    first = item_schemas[0]
+    if first is None or any(schema is not first for schema in item_schemas):
+        return None
+    return first
+
+
+def _mapping_value_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
+    annotation = _unwrap_schema_annotation(field_info.annotation)
+    if get_origin(annotation) not in {dict, Mapping}:
+        return None
+
+    args = get_args(annotation)
+    if len(args) < 2:
+        return None
+    return _schema_class_from_annotation(args[1])
+
+
+def _schema_class_from_annotation(annotation: Any) -> type[BaseModel] | None:
     from pydantic import BaseModel
 
-    annotation = strip_annotated(field_info.annotation)
+    annotation = _unwrap_schema_annotation(annotation)
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return annotation
+    return None
+
+
+def _unwrap_schema_annotation(annotation: Any) -> Any:
+    annotation = strip_annotated(annotation)
     if annotation is None:
         return None
     if is_optional_type(annotation):
@@ -194,6 +254,4 @@ def _nested_schema_class(field_info: FieldInfo) -> type[BaseModel] | None:
         ]
         if len(nested_args) == 1:
             annotation = nested_args[0]
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        return annotation
-    return None
+    return annotation
