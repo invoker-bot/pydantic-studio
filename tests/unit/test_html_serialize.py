@@ -733,6 +733,26 @@ def test_dispatch_set_value_preserves_alias_path_extra_fields_for_validation() -
     assert tree.snapshots == []
 
 
+def test_dispatch_set_value_accepts_alias_path_seed_without_extra_field() -> None:
+    tree = build_form_tree(
+        _ForbidExtraAliasPathConfig,
+        existing={"profile": {"auth": {"api-key": "old"}}},
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "set_value",
+            "path": "profile",
+            "value": {"auth": {"api-key": "rotated"}},
+        },
+    )
+
+    assert result.ok is True
+    assert result.errors == ()
+    assert tree.root.find("profile").find("api_key").value == "rotated"
+
+
 def test_dispatch_set_value_rejects_unconsumed_alias_choice_path_extra() -> None:
     tree = build_form_tree(
         _ForbidExtraAliasChoicesConfig,

@@ -478,8 +478,13 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
             if is_missing_input_value(value):
                 continue
             coerced_value = _maybe_coerce_wire_seed_for_node(child, value)
-            coerced_fields[child.name] = coerced_value
-            for input_path in field_input_paths(child.name, field_info):
+            input_paths = field_input_paths(child.name, field_info)
+            if child.name in seed or any(
+                len(input_path) == 1 and input_path[0] in seed
+                for input_path in input_paths
+            ):
+                coerced_fields[child.name] = coerced_value
+            for input_path in input_paths:
                 if len(input_path) > 1:
                     coerced_fields = _replace_seed_input_path_value(
                         coerced_fields,
