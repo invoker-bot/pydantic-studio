@@ -108,6 +108,7 @@ class CoreSchemaFallbackBuilder:
             raise NoBuilderError(type_)
         new_field_info = _augment_field_info(field_info, schema)
         new_field_info = _strip_or_unwrap_default(new_field_info, type_)
+        existing = _strip_or_unwrap_existing(existing, type_)
         node = self._registry.find(underlying).build(underlying, new_field_info, existing)
         node.fallback_output_annotation = _fallback_output_annotation_from_schema(schema)
         return node
@@ -304,6 +305,22 @@ def _strip_or_unwrap_default(field_info: FieldInfo, type_: type) -> FieldInfo:
     else:
         new_fi.default = unwrapped
     return new_fi
+
+
+def _strip_or_unwrap_existing(existing: Any, type_: type) -> Any:
+    if existing is None or not isinstance(type_, type) or not isinstance(existing, type_):
+        return existing
+    try:
+        unwrapped = TypeAdapter(type_).dump_python(
+            existing,
+            mode="python",
+            warnings=False,
+        )
+    except Exception:
+        return None
+    if isinstance(unwrapped, type_) or unwrapped is existing:
+        return None
+    return unwrapped
 
 
 def _extract_metadata_from_schema(schema: Any) -> list[Any]:

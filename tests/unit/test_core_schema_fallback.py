@@ -540,6 +540,31 @@ def test_save_json_honors_custom_core_schema_mapping_key_serializer(tmp_path) ->
     ]
 
 
+def test_custom_core_schema_mapping_key_defaults_build_and_save(tmp_path) -> None:
+    from pydantic_studio.io.json_ import load_json, save_json
+
+    class M(BaseModel):
+        items: list[WireString] = [WireString("item")]
+        labels: dict[str, WireString] = {"env": WireString("prod")}
+        values: dict[WireString, int] = {WireString("plain"): 1}
+
+    out = tmp_path / "key-defaults.json"
+
+    save_json(build_form_tree(M), out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {
+        "items": ["wire:item"],
+        "labels": {"env": "wire:prod"},
+        "values": {"wire:plain": 1}
+    }
+    reloaded = load_json(out, M).to_instance()
+    assert [item.value for item in reloaded.items] == ["item"]
+    assert reloaded.labels["env"].value == "prod"
+    assert [(key.value, value) for key, value in reloaded.values.items()] == [
+        ("plain", 1)
+    ]
+
+
 # ---------- negative space ----------
 
 
