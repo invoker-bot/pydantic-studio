@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, RootModel
 
 from pydantic_studio.io.yaml import save_yaml
 from pydantic_studio.variants import (
@@ -394,6 +394,27 @@ def test_save_yaml_includes_inline_discriminator(tmp_path) -> None:
     text = out.read_text(encoding="utf-8")
     assert text.splitlines()[0] == "class_name: email"
     assert "address: ops@example.com" in text
+
+
+def test_save_yaml_rejects_inline_discriminator_for_non_mapping_root_variant(
+    tmp_path,
+) -> None:
+    class Tags(RootModel[list[str]]):
+        pass
+
+    registry = VariantRegistry([VariantSpec(id="tags", model=Tags)])
+    tree = build_variant_form_tree(
+        registry,
+        selected_id="tags",
+        discriminator="class_name",
+        persistence="inline_discriminator",
+    )
+    out = tmp_path / "tags.yaml"
+
+    with pytest.raises(ValueError, match="inline discriminator requires mapping output"):
+        save_yaml(tree, out)
+
+    assert not out.exists()
 
 
 def test_inline_discriminator_rejects_model_output_key_collision() -> None:

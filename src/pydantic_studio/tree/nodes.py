@@ -3241,6 +3241,9 @@ class FormTree(BaseModel):
             and self.variant.persistence == "inline_discriminator"
             and self.variant.discriminator
         ):
+            if not isinstance(data, Mapping):
+                msg = "inline discriminator requires mapping output"
+                raise ValueError(msg)
             if self.variant.discriminator in data:
                 msg = (
                     f"inline discriminator key {self.variant.discriminator!r} "
