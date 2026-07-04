@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasPath, BaseModel, ConfigDict, Field, RootModel
+from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, RootModel
 
 from pydantic_studio import build_form_tree, load_yaml
 from pydantic_studio.renderers.html.serialize import (
@@ -144,6 +144,12 @@ class _ForbidExtraAliasPathIndexSeed(BaseModel):
     )
 
 
+class _ForbidExtraAliasChoicesSeed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    port: int = Field(validation_alias=AliasChoices("port", AliasPath("auth", "port")))
+
+
 class _AliasPathIntSeed(BaseModel):
     port: int = Field(default=80, validation_alias=AliasPath("auth", "port"))
 
@@ -164,6 +170,10 @@ class _ForbidExtraAliasPathConfig(BaseModel):
 
 class _ForbidExtraAliasPathUnionHolder(BaseModel):
     value: str | _ForbidExtraAliasPathSeed
+
+
+class _ForbidExtraAliasChoicesConfig(BaseModel):
+    profile: _ForbidExtraAliasChoicesSeed
 
 
 class _AliasPathIntConfig(BaseModel):
@@ -720,6 +730,30 @@ def test_dispatch_set_value_preserves_alias_path_extra_fields_for_validation() -
     assert result.ok is False
     assert any("extra seed field 'auth.stale'" in error for error in result.errors)
     assert tree.root.find("profile").find("api_key").value == "old"
+    assert tree.snapshots == []
+
+
+def test_dispatch_set_value_rejects_unconsumed_alias_choice_path_extra() -> None:
+    tree = build_form_tree(
+        _ForbidExtraAliasChoicesConfig,
+        existing={"profile": {"port": 80}},
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "set_value",
+            "path": "profile",
+            "value": {"port": "15432", "auth": {"port": "5432"}},
+        },
+    )
+
+    assert result.ok is False
+    assert any(
+        "auth" in error and "Extra inputs are not permitted" in error
+        for error in result.errors
+    )
+    assert tree.root.find("profile").find("port").value == 80
     assert tree.snapshots == []
 
 

@@ -19,6 +19,8 @@ from typing import Annotated, Any, Literal, cast, get_args, get_origin
 from uuid import UUID
 
 from pydantic import (
+    AliasChoices,
+    AliasPath,
     BaseModel,
     ConfigDict,
     Discriminator,
@@ -1610,14 +1612,24 @@ class GroupNode(FormNode):
         if getattr(self.schema_class, "__pydantic_root_model__", False):
             root = self.find("root")
             return None if root is None else root.to_python()
-        out: dict[str, Any] = {}
+        out: dict[Any, Any] = {}
         for f in self.fields:
             v = f.to_python()
             if v is None:
                 if f.emit_null:
-                    out[f.name] = None
+                    field_info = self.schema_class.model_fields.get(f.name)
+                    _set_validation_input_path(
+                        out,
+                        _field_validation_input_path(f.name, field_info),
+                        None,
+                    )
                 continue
-            out[f.name] = v
+            field_info = self.schema_class.model_fields.get(f.name)
+            _set_validation_input_path(
+                out,
+                _field_validation_input_path(f.name, field_info),
+                v,
+            )
         if not out and not self.required:
             return None
         return out
@@ -1916,6 +1928,105 @@ def _field_excluded_for_value(field_info: Any, value: Any) -> bool:
     return bool(exclude_if(value)) if callable(exclude_if) else False
 
 
+def _field_validation_input_path(field_name: str, field_info: Any | None) -> tuple[str | int, ...]:
+    if field_info is None:
+        return (field_name,)
+    validation_alias = getattr(field_info, "validation_alias", None)
+    if isinstance(validation_alias, str):
+        return (validation_alias,)
+    if isinstance(validation_alias, AliasPath):
+        return tuple(validation_alias.path)
+    if isinstance(validation_alias, AliasChoices):
+        for choice in validation_alias.choices:
+            if isinstance(choice, str):
+                return (choice,)
+            if isinstance(choice, AliasPath):
+                return tuple(choice.path)
+    alias = getattr(field_info, "alias", None)
+    if isinstance(alias, str) and alias:
+        return (alias,)
+    return (field_name,)
+
+
+def _container_for_input_path_segment(segment: str | int) -> dict[Any, Any] | list[Any]:
+    return [] if isinstance(segment, int) else {}
+
+
+def _container_matches_input_path_segment(value: Any, segment: str | int) -> bool:
+    if isinstance(segment, int):
+        return isinstance(value, list)
+    return isinstance(value, dict)
+
+
+def _merge_validation_input_value(value: Any, existing: Any) -> Any:
+    if isinstance(value, dict) and isinstance(existing, dict):
+        merged = dict(value)
+        for key, existing_child in existing.items():
+            if key in merged:
+                merged[key] = _merge_validation_input_value(
+                    merged[key],
+                    existing_child,
+                )
+            else:
+                merged[key] = existing_child
+        return merged
+    if isinstance(value, list) and isinstance(existing, list):
+        merged = list(value)
+        for index, existing_child in enumerate(existing):
+            if index < len(merged):
+                merged[index] = _merge_validation_input_value(
+                    merged[index],
+                    existing_child,
+                )
+            else:
+                merged.append(existing_child)
+        return merged
+    return existing
+
+
+def _set_validation_input_path(
+    out: dict[Any, Any],
+    path: tuple[str | int, ...],
+    value: Any,
+) -> None:
+    current: dict[Any, Any] | list[Any] = out
+    for index, segment in enumerate(path):
+        is_last = index == len(path) - 1
+        if isinstance(current, list):
+            if not isinstance(segment, int) or segment < 0:
+                msg = f"cannot assign validation alias path segment {segment!r}"
+                raise ValueError(msg)
+            while len(current) <= segment:
+                current.append(None)
+            if is_last:
+                current[segment] = (
+                    _merge_validation_input_value(value, current[segment])
+                    if current[segment] is not None
+                    else value
+                )
+                return
+            next_segment = path[index + 1]
+            child = current[segment]
+            if not _container_matches_input_path_segment(child, next_segment):
+                child = _container_for_input_path_segment(next_segment)
+                current[segment] = child
+            current = cast("dict[Any, Any] | list[Any]", child)
+            continue
+        if is_last:
+            current[segment] = (
+                _merge_validation_input_value(value, current[segment])
+                if segment in current
+                else value
+            )
+            return
+        next_segment = path[index + 1]
+        child = current.get(segment)
+        if not _container_matches_input_path_segment(child, next_segment):
+            child = _container_for_input_path_segment(next_segment)
+            current[segment] = child
+        current = cast("dict[Any, Any] | list[Any]", child)
+
+
 def _key_present(data: dict[Any, Any], key: Any) -> Any:
     with contextlib.suppress(TypeError):
         if key in data:
@@ -1961,6 +2072,15 @@ def _validation_error_messages(exc: Exception) -> list[str]:
         if messages:
             return messages
     return [str(exc)]
+
+
+def _validation_error_messages_with_locations(exc: ValidationError) -> list[str]:
+    messages: list[str] = []
+    for error in exc.errors():
+        loc = ".".join(str(part) for part in error.get("loc", ()))
+        message = str(error.get("msg", error))
+        messages.append(f"{loc}: {message}" if loc else message)
+    return messages
 
 
 def _transforming_field_info(annotation: Any, field_info: Any | None = None) -> Any | None:
@@ -2499,6 +2619,10 @@ def _validate_seed_against_node(
                 errors.append(f"{child.name}: {message}")
         if errors:
             return errors
+        try:
+            node.schema_class.model_validate(data, by_name=True)
+        except ValidationError as exc:
+            return _validation_error_messages_with_locations(exc)
         errors.extend(_validate_transforming_python_value_against_node(node, data))
         return errors
     if isinstance(node, SequenceNode):

@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field
 
 from pydantic_studio.exceptions import ValidationFailedError
 from pydantic_studio.tree.builder import build_form_tree
@@ -80,6 +80,27 @@ def test_to_instance_preserves_alias_field_edits():
 
     assert result.ok is True
     assert tree.to_instance().api_key == "rotated"
+
+
+def test_to_instance_preserves_alias_path_value_inside_sibling_field():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(validation_alias=AliasPath("auth", "port"))
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(
+        AppConfig,
+        existing={"profile": {"auth": {"port": "15432"}}},
+    )
+
+    instance = tree.to_instance()
+
+    assert instance.profile.auth == {"port": 15432}
+    assert instance.profile.port == 15432
 
 
 def test_saved_serialization_aliases_reload_across_formats(tmp_path: Path) -> None:
