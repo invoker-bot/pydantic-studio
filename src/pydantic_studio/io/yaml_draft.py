@@ -22,6 +22,7 @@ from pydantic_studio.tree.nodes import (
     SecretNode,
     SequenceNode,
     UnionNode,
+    _masked_secret_mapping_key,
 )
 
 if TYPE_CHECKING:
@@ -164,19 +165,41 @@ def _to_draft_mapping_key(node: Any) -> Any:
 
 def _json_safe_draft_value(value: Any) -> Any:
     if isinstance(value, Mapping):
-        out: dict[Any, Any] = {}
-        for raw_key, raw_value in value.items():
-            key = _json_safe_draft_mapping_key(raw_key)
-            if key in out:
-                msg = f"duplicate JSON key {key!r} after mapping key normalization"
-                raise ValueError(msg)
-            out[key] = _json_safe_draft_value(raw_value)
-        return out
+        return _json_safe_draft_mapping(value)
     if isinstance(value, (list, tuple, set, frozenset)):
         return [_json_safe_draft_value(item) for item in value]
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).hex()
     return to_jsonable_python(value, fallback=str)
+
+
+def _json_safe_draft_mapping(value: Mapping[Any, Any]) -> dict[Any, Any]:
+    reserved_non_secret_keys: set[Any] = set()
+    for raw_key in value:
+        if hasattr(raw_key, "get_secret_value"):
+            continue
+        key = _json_safe_draft_mapping_key(raw_key)
+        if key in reserved_non_secret_keys:
+            msg = f"duplicate JSON key {key!r} after mapping key normalization"
+            raise ValueError(msg)
+        reserved_non_secret_keys.add(key)
+
+    out: dict[Any, Any] = {}
+    masked_secret_index = 0
+    for raw_key, raw_value in value.items():
+        if hasattr(raw_key, "get_secret_value"):
+            while True:
+                key = _masked_secret_mapping_key(masked_secret_index)
+                masked_secret_index += 1
+                if key not in reserved_non_secret_keys and key not in out:
+                    break
+        else:
+            key = _json_safe_draft_mapping_key(raw_key)
+        if key in out:
+            msg = f"duplicate JSON key {key!r} after mapping key normalization"
+            raise ValueError(msg)
+        out[key] = _json_safe_draft_value(raw_value)
+    return out
 
 
 def _json_safe_draft_mapping_key(value: Any) -> Any:

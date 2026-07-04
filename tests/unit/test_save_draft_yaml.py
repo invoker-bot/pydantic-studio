@@ -303,6 +303,59 @@ def test_save_draft_yaml_rejects_any_mapping_keys_that_collapse_to_duplicates(
     assert not out.exists()
 
 
+def test_save_draft_yaml_masks_any_secret_mapping_keys_without_duplicates(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class AnyDraft(BaseModel):
+        payload: Any = {
+            SecretStr("alpha-key"): "first value",
+            SecretStr("beta-key"): "second value",
+        }
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(AnyDraft), out)
+
+    content = out.read_text(encoding="utf-8")
+    assert "alpha-key" not in content
+    assert "beta-key" not in content
+    data = YAML(typ="safe").load(content)
+    assert data == {
+        "payload": {
+            "**********": "first value",
+            "**********#2": "second value",
+        }
+    }
+
+
+def test_save_draft_yaml_masks_any_secret_bytes_mapping_keys_without_duplicates(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class AnyDraft(BaseModel):
+        payload: Any = {
+            SecretBytes(b"\xde\xad"): "binary value",
+            SecretBytes(b"token-two"): "ascii value",
+        }
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(AnyDraft), out)
+
+    content = out.read_text(encoding="utf-8")
+    assert "dead" not in content
+    assert "746f6b656e2d74776f" not in content
+    assert "b'**********'" not in content
+    data = YAML(typ="safe").load(content)
+    assert data == {
+        "payload": {
+            "**********": "binary value",
+            "**********#2": "ascii value",
+        }
+    }
+
+
 def test_save_draft_yaml_includes_inline_root_variant_discriminator(
     tmp_path: Path,
 ) -> None:
