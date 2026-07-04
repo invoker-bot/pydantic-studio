@@ -2715,6 +2715,8 @@ def _overlay_fallback_output_values(
     by_alias: bool,
     mask: bool,
 ) -> Any:
+    if getattr(node, "serializer_field_info", None) is not None:
+        return data
     annotation = getattr(node, "fallback_output_annotation", None)
     if annotation is not None:
         return _dump_mapping_value_node(
@@ -2730,6 +2732,8 @@ def _overlay_fallback_output_values(
             if field_info is None:
                 continue
             if _field_excluded_for_value(field_info, child.to_python()):
+                continue
+            if _schema_field_has_serializer(node.schema_class, child.name):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:

@@ -6,10 +6,10 @@ from __future__ import annotations
 import json
 from datetime import date
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import pytest
-from pydantic import BaseModel, GetCoreSchemaHandler
+from pydantic import BaseModel, GetCoreSchemaHandler, PlainSerializer, field_serializer
 from pydantic_core import core_schema
 
 if TYPE_CHECKING:
@@ -123,6 +123,12 @@ class StringKey:
         if isinstance(value, str):
             return cls(value)
         raise TypeError(value)
+
+
+SerializedStringKey = Annotated[
+    StringKey,
+    PlainSerializer(lambda value: f"ser:{value.value}", return_type=str),
+]
 
 
 class StringRefList:
@@ -502,6 +508,36 @@ def test_save_json_honors_custom_core_schema_serializer(tmp_path) -> None:
 
     assert json.loads(out.read_text(encoding="utf-8")) == {"token": "wire:plain"}
     assert load_json(out, M).to_instance().token.value == "plain"
+
+
+def test_save_json_preserves_annotated_fallback_serializer_output(tmp_path) -> None:
+    from pydantic_studio.io.json_ import save_json
+
+    class M(BaseModel):
+        token: SerializedStringKey
+
+    out = tmp_path / "annotated-fallback.json"
+
+    save_json(build_form_tree(M, existing={"token": "raw"}), out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {"token": "ser:raw"}
+
+
+def test_save_json_preserves_fallback_field_serializer_output(tmp_path) -> None:
+    from pydantic_studio.io.json_ import save_json
+
+    class M(BaseModel):
+        token: StringKey
+
+        @field_serializer("token")
+        def serialize_token(self, value: StringKey) -> str:
+            return f"ser:{value.value}"
+
+    out = tmp_path / "field-serializer-fallback.json"
+
+    save_json(build_form_tree(M, existing={"token": "raw"}), out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {"token": "ser:raw"}
 
 
 def test_save_json_round_trips_custom_core_schema_mapping_keys(tmp_path) -> None:
