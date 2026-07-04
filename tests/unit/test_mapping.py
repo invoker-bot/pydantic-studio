@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel, Field, PlainValidator
+from pydantic import BaseModel, Field, PlainValidator, field_validator
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.exceptions import ValidationFailedError
@@ -79,6 +79,19 @@ def _reject_empty_mapping(value: Any) -> dict[str, int]:
 
 class PlainValidatorDictHost(BaseModel):
     values: Annotated[dict[str, int], PlainValidator(_reject_empty_mapping)] = {"a": 1}
+
+
+class FieldValidatorDictHost(BaseModel):
+    values: dict[str, int] = Field(default_factory=lambda: {"a": 1, "b": 2})
+
+    @field_validator("values")
+    @classmethod
+    def reject_invalid_values(cls, value: dict[str, int]) -> dict[str, int]:
+        if not value:
+            raise TypeError("values cannot be empty")
+        if "bad" in value:
+            raise TypeError("bad key blocked")
+        return value
 
 
 def _reject_null_mapping(value: Any) -> Any:
@@ -430,6 +443,38 @@ def test_remove_entry_rejects_container_plain_validator_without_mutating() -> No
     assert tree.snapshots == []
 
 
+def test_add_entry_rejects_model_field_validator_without_mutating() -> None:
+    tree = build_form_tree(FieldValidatorDictHost)
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+    entries_before = list(values.entries)
+
+    result = tree.add_entry("values", "bad", 3)
+
+    assert result.ok is False
+    assert result.errors == ("bad key blocked",)
+    assert values.entries == entries_before
+    assert values.to_python() == {"a": 1, "b": 2}
+    assert values.error == "bad key blocked"
+    assert tree.snapshots == []
+
+
+def test_remove_entry_rejects_model_field_validator_without_mutating() -> None:
+    tree = build_form_tree(FieldValidatorDictHost, existing={"values": {"a": 1}})
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+    entries_before = list(values.entries)
+
+    result = tree.remove_entry("values", 0)
+
+    assert result.ok is False
+    assert result.errors == ("values cannot be empty",)
+    assert values.entries == entries_before
+    assert values.to_python() == {"a": 1}
+    assert values.error == "values cannot be empty"
+    assert tree.snapshots == []
+
+
 @pytest.mark.parametrize(
     ("operation", "expected_error"),
     [
@@ -556,6 +601,22 @@ def test_rename_key_rejects_normalized_duplicate_key_without_mutating() -> None:
         Path("existing.yaml"): 1,
         Path("other.yaml"): 2,
     }
+    assert tree.snapshots == []
+
+
+def test_rename_key_rejects_model_field_validator_without_mutating() -> None:
+    tree = build_form_tree(FieldValidatorDictHost)
+    values = tree.root.find("values")
+    assert isinstance(values, MappingNode)
+    entries_before = list(values.entries)
+
+    result = tree.rename_key("values", 0, "bad")
+
+    assert result.ok is False
+    assert result.errors == ("bad key blocked",)
+    assert values.entries == entries_before
+    assert values.to_python() == {"a": 1, "b": 2}
+    assert values.error == "bad key blocked"
     assert tree.snapshots == []
 
 

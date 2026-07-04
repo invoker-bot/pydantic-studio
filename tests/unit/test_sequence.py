@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, cast
 
 import pytest
-from pydantic import BaseModel, Field, PlainValidator
+from pydantic import BaseModel, Field, PlainValidator, field_validator
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import GroupNode, IntNode, SequenceNode, StringNode
@@ -60,6 +60,21 @@ def _reject_empty_sequence(value: Any) -> list[int]:
 
 class PlainValidatorListHost(BaseModel):
     values: Annotated[list[int], PlainValidator(_reject_empty_sequence)] = [1]
+
+
+class FieldValidatorListHost(BaseModel):
+    values: list[int] = Field(default_factory=lambda: [1, 2])
+
+    @field_validator("values")
+    @classmethod
+    def reject_invalid_values(cls, value: list[int]) -> list[int]:
+        if not value:
+            raise TypeError("values cannot be empty")
+        if 0 in value:
+            raise TypeError("values cannot contain zero")
+        if value != sorted(value):
+            raise TypeError("values must stay sorted")
+        return value
 
 
 def _reject_null_sequence(value: Any) -> Any:
@@ -632,6 +647,70 @@ def test_remove_item_rejects_container_plain_validator_without_mutating() -> Non
     assert result.ok is False
     assert result.errors == ("Value error, empty sequence blocked",)
     assert values.to_python() == [1]
+    assert tree.snapshots == []
+
+
+def test_add_item_rejects_model_field_validator_without_mutating() -> None:
+    tree = build_form_tree(FieldValidatorListHost)
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+    items_before = list(values.items)
+
+    result = tree.add_item("values", 0)
+
+    assert result.ok is False
+    assert result.errors == ("values cannot contain zero",)
+    assert values.items == items_before
+    assert values.to_python() == [1, 2]
+    assert values.error == "values cannot contain zero"
+    assert tree.snapshots == []
+
+
+def test_remove_item_rejects_model_field_validator_without_mutating() -> None:
+    tree = build_form_tree(FieldValidatorListHost, existing={"values": [1]})
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+    items_before = list(values.items)
+
+    result = tree.remove_item("values", 0)
+
+    assert result.ok is False
+    assert result.errors == ("values cannot be empty",)
+    assert values.items == items_before
+    assert values.to_python() == [1]
+    assert values.error == "values cannot be empty"
+    assert tree.snapshots == []
+
+
+def test_insert_item_rejects_model_field_validator_without_mutating() -> None:
+    tree = build_form_tree(FieldValidatorListHost)
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+    items_before = list(values.items)
+
+    result = tree.insert_item("values", 1, 0)
+
+    assert result.ok is False
+    assert result.errors == ("values cannot contain zero",)
+    assert values.items == items_before
+    assert values.to_python() == [1, 2]
+    assert values.error == "values cannot contain zero"
+    assert tree.snapshots == []
+
+
+def test_move_item_rejects_model_field_validator_without_mutating() -> None:
+    tree = build_form_tree(FieldValidatorListHost)
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+    items_before = list(values.items)
+
+    result = tree.move_item("values", 0, 1)
+
+    assert result.ok is False
+    assert result.errors == ("values must stay sorted",)
+    assert values.items == items_before
+    assert values.to_python() == [1, 2]
+    assert values.error == "values must stay sorted"
     assert tree.snapshots == []
 
 

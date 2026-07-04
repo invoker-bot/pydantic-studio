@@ -2718,6 +2718,22 @@ def _validate_model_field_validators_against_group(
     return []
 
 
+def _validate_model_field_validators_for_child(
+    walked_groups: list[GroupNode],
+    child: Any,
+    value: Any,
+) -> list[str]:
+    if not walked_groups:
+        return []
+    owner = walked_groups[-1]
+    field_name = getattr(child, "name", None)
+    if not isinstance(field_name, str):
+        return []
+    if owner.find(field_name) is None:
+        return []
+    return _validate_model_field_validators_against_group(owner, field_name, value)
+
+
 def _bytes_node_uses_schema_output(node: Any, annotation: Any | None = None) -> bool:
     if not isinstance(node, BytesNode):
         return False
@@ -5402,6 +5418,14 @@ class FormTree(BaseModel):
         if sync_errors:
             seq.error = sync_errors[0]
             return ValidationResult.fail(sync_errors)
+        field_errors = _validate_model_field_validators_for_child(
+            walked_groups,
+            seq,
+            candidate_seq.to_python(),
+        )
+        if field_errors:
+            seq.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -5452,6 +5476,14 @@ class FormTree(BaseModel):
         if sync_errors:
             seq.error = sync_errors[0]
             return ValidationResult.fail(sync_errors)
+        field_errors = _validate_model_field_validators_for_child(
+            walked_groups,
+            seq,
+            candidate_seq.to_python(),
+        )
+        if field_errors:
+            seq.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -5524,6 +5556,14 @@ class FormTree(BaseModel):
         if sync_errors:
             seq.error = sync_errors[0]
             return ValidationResult.fail(sync_errors)
+        field_errors = _validate_model_field_validators_for_child(
+            walked_groups,
+            seq,
+            candidate_seq.to_python(),
+        )
+        if field_errors:
+            seq.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -5587,6 +5627,14 @@ class FormTree(BaseModel):
         if sync_errors:
             seq.error = sync_errors[0]
             return ValidationResult.fail(sync_errors)
+        field_errors = _validate_model_field_validators_for_child(
+            walked_groups,
+            seq,
+            candidate_seq.to_python(),
+        )
+        if field_errors:
+            seq.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -5814,6 +5862,14 @@ class FormTree(BaseModel):
         if sync_errors:
             mp.error = sync_errors[0]
             return ValidationResult.fail(sync_errors)
+        field_errors = _validate_model_field_validators_for_child(
+            walked_groups,
+            mp,
+            candidate_mp.to_python(),
+        )
+        if field_errors:
+            mp.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -5865,6 +5921,14 @@ class FormTree(BaseModel):
         if sync_errors:
             mp.error = sync_errors[0]
             return ValidationResult.fail(sync_errors)
+        field_errors = _validate_model_field_validators_for_child(
+            walked_groups,
+            mp,
+            candidate_mp.to_python(),
+        )
+        if field_errors:
+            mp.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result
@@ -5950,6 +6014,14 @@ class FormTree(BaseModel):
         if sync_errors:
             mp.error = sync_errors[0]
             return ValidationResult.fail(sync_errors)
+        field_errors = _validate_model_field_validators_for_child(
+            walked_groups,
+            mp,
+            candidate_mp.to_python(),
+        )
+        if field_errors:
+            mp.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
         # Validation passed — push snapshot and mutate.
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
