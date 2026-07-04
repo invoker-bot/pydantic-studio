@@ -339,24 +339,15 @@ def _is_sequence_value(value: Any) -> TypeGuard[Sequence[Any]]:
     return isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray)
 
 
-def _field_info_for_key(schema: type[BaseModel], key: str) -> FieldInfo | None:
-    """Return field metadata addressed by a model field name or alias."""
-    entry = _field_entry_for_key(schema, key)
-    return None if entry is None else entry[1]
-
-
-def _field_entry_for_key(
+def _field_entries_for_key(
     schema: type[BaseModel],
     key: str,
-) -> tuple[str, FieldInfo] | None:
-    """Return the model field addressed by a model field name or alias."""
-    return next(
-        (
-            (field_name, field_info)
-            for field_name, field_info in schema.model_fields.items()
-            if key in top_level_input_keys(field_name, field_info)
-        ),
-        None,
+) -> tuple[tuple[str, FieldInfo], ...]:
+    """Return model fields addressed by a model field name or alias."""
+    return tuple(
+        (field_name, field_info)
+        for field_name, field_info in schema.model_fields.items()
+        if key in top_level_input_keys(field_name, field_info)
     )
 
 
@@ -370,45 +361,88 @@ def _unknown_key_paths(
     for key, value in data.items():
         key_str = str(key)
         path = f"{prefix}{key_str}"
-        field_info = _field_info_for_key(schema, key_str)
-        if field_info is None:
+        candidate_path_sets = _unknown_key_path_sets_for_key(
+            schema,
+            key_str,
+            value,
+            path,
+        )
+        if candidate_path_sets is None:
             paths.append(path)
             continue
-        nested_schema = _nested_schema_class(field_info)
-        if nested_schema is not None and isinstance(value, Mapping):
-            paths.extend(_unknown_key_paths(value, nested_schema, f"{path}."))
-        sequence_item_schema = _sequence_item_schema_class(field_info)
-        if sequence_item_schema is not None and _is_sequence_value(value):
-            for index, item in enumerate(value):
-                if isinstance(item, Mapping):
-                    paths.extend(
-                        _unknown_key_paths(item, sequence_item_schema, f"{path}.{index}.")
-                    )
-        mapping_value_schema = _mapping_value_schema_class(field_info)
-        if mapping_value_schema is not None and isinstance(value, Mapping):
-            for item_key, item in value.items():
-                if isinstance(item, Mapping):
-                    paths.extend(
-                        _unknown_key_paths(item, mapping_value_schema, f"{path}.{item_key}.")
-                    )
-        alias_path_tails = _alias_path_tails_for_key(schema, key_str)
-        if alias_path_tails:
-            paths.extend(_unknown_key_paths_for_input_paths(value, alias_path_tails, f"{path}."))
+        paths.extend(_paths_unknown_to_every_candidate(candidate_path_sets))
     return paths
 
 
-def _alias_path_tails_for_key(schema: type[BaseModel], key: str) -> tuple[InputPath, ...]:
-    """Return remaining input path segments after a top-level YAML key."""
-    tails: list[InputPath] = []
-    for field_name, field_info in schema.model_fields.items():
+def _unknown_key_path_sets_for_key(
+    schema: type[BaseModel],
+    key: str,
+    value: object,
+    path: str,
+) -> list[list[str]] | None:
+    """Return unknown-path candidates for every field interpretation of key."""
+    field_entries = _field_entries_for_key(schema, key)
+    if not field_entries:
+        return None
+
+    candidates: list[list[str]] = []
+    for field_name, field_info in field_entries:
         for input_path in field_input_paths(field_name, field_info):
             if (
-                len(input_path) > 1
-                and isinstance(input_path[0], str)
-                and input_path[0] == key
+                not input_path
+                or not isinstance(input_path[0], str)
+                or input_path[0] != key
             ):
-                tails.append(input_path[1:])
-    return tuple(dict.fromkeys(tails))
+                continue
+            if len(input_path) > 1:
+                candidates.append(
+                    _unknown_key_paths_for_input_paths(
+                        value,
+                        (input_path[1:],),
+                        f"{path}.",
+                    )
+                )
+            else:
+                candidates.append(
+                    _unknown_key_paths_for_field_value(value, field_info, path)
+                )
+    return candidates or [[]]
+
+
+def _unknown_key_paths_for_field_value(
+    value: object,
+    field_info: FieldInfo,
+    path: str,
+) -> list[str]:
+    paths: list[str] = []
+    nested_schema = _nested_schema_class(field_info)
+    if nested_schema is not None and isinstance(value, Mapping):
+        paths.extend(_unknown_key_paths(value, nested_schema, f"{path}."))
+    sequence_item_schema = _sequence_item_schema_class(field_info)
+    if sequence_item_schema is not None and _is_sequence_value(value):
+        for index, item in enumerate(value):
+            if isinstance(item, Mapping):
+                paths.extend(
+                    _unknown_key_paths(item, sequence_item_schema, f"{path}.{index}.")
+                )
+    mapping_value_schema = _mapping_value_schema_class(field_info)
+    if mapping_value_schema is not None and isinstance(value, Mapping):
+        for item_key, item in value.items():
+            if isinstance(item, Mapping):
+                paths.extend(
+                    _unknown_key_paths(item, mapping_value_schema, f"{path}.{item_key}.")
+                )
+    return paths
+
+
+def _paths_unknown_to_every_candidate(candidate_path_sets: list[list[str]]) -> list[str]:
+    """Return paths that no matching field interpretation covers."""
+    if not candidate_path_sets:
+        return []
+    common = set(candidate_path_sets[0])
+    for candidate_paths in candidate_path_sets[1:]:
+        common.intersection_update(candidate_paths)
+    return sorted(common)
 
 
 def _unknown_key_paths_for_input_paths(
@@ -463,70 +497,116 @@ def _dropped_source_key_paths(
     for key, value in source.items():
         key_str = str(key)
         path = f"{prefix}{key_str}"
-        field_entry = _field_entry_for_key(schema, key_str)
-        if field_entry is None:
+        candidate_path_sets = _dropped_source_key_path_sets_for_key(
+            schema,
+            key_str,
+            value,
+            data,
+            path,
+        )
+        if candidate_path_sets is None:
             if key_str not in data:
                 paths.append(path)
             continue
-        field_name, field_info = field_entry
-        output_key = _output_key_for_field(field_name, field_info)
+        paths.extend(_paths_unknown_to_every_candidate(candidate_path_sets))
+    return paths
 
-        nested_schema = _nested_schema_class(field_info)
+
+def _dropped_source_key_path_sets_for_key(
+    schema: type[BaseModel],
+    key: str,
+    value: object,
+    data: Mapping[str, Any],
+    path: str,
+) -> list[list[str]] | None:
+    """Return dropped-path candidates for every field interpretation of key."""
+    field_entries = _field_entries_for_key(schema, key)
+    if not field_entries:
+        return None
+
+    candidates: list[list[str]] = []
+    for field_name, field_info in field_entries:
+        output_key = _output_key_for_field(field_name, field_info)
         nested_data = data.get(output_key)
-        if (
-            nested_schema is not None
-            and isinstance(value, Mapping)
-            and isinstance(nested_data, Mapping)
-        ):
-            paths.extend(
-                _dropped_source_key_paths(
-                    value,
-                    nested_data,
-                    nested_schema,
-                    f"{path}.",
+        for input_path in field_input_paths(field_name, field_info):
+            if (
+                not input_path
+                or not isinstance(input_path[0], str)
+                or input_path[0] != key
+            ):
+                continue
+            if len(input_path) > 1:
+                candidates.append(
+                    _unknown_key_paths_for_input_paths(
+                        value,
+                        (input_path[1:],),
+                        f"{path}.",
+                    )
                 )
-            )
-        sequence_item_schema = _sequence_item_schema_class(field_info)
-        if (
-            sequence_item_schema is not None
-            and _is_sequence_value(value)
-            and _is_sequence_value(nested_data)
-        ):
-            for index, item in enumerate(value):
-                if index >= len(nested_data):
-                    continue
-                nested_item_data = nested_data[index]
-                if isinstance(item, Mapping) and isinstance(nested_item_data, Mapping):
-                    paths.extend(
-                        _dropped_source_key_paths(
-                            item,
-                            nested_item_data,
-                            sequence_item_schema,
-                            f"{path}.{index}.",
-                        )
+            else:
+                candidates.append(
+                    _dropped_source_key_paths_for_field_value(
+                        value,
+                        nested_data,
+                        field_info,
+                        path,
                     )
-        mapping_value_schema = _mapping_value_schema_class(field_info)
-        if (
-            mapping_value_schema is not None
-            and isinstance(value, Mapping)
-            and isinstance(nested_data, Mapping)
-        ):
-            for item_key, item in value.items():
-                if item_key not in nested_data:
-                    continue
-                nested_item_data = nested_data[item_key]
-                if isinstance(item, Mapping) and isinstance(nested_item_data, Mapping):
-                    paths.extend(
-                        _dropped_source_key_paths(
-                            item,
-                            nested_item_data,
-                            mapping_value_schema,
-                            f"{path}.{item_key}.",
-                        )
+                )
+    return candidates or [[]]
+
+
+def _dropped_source_key_paths_for_field_value(
+    value: object,
+    nested_data: object,
+    field_info: FieldInfo,
+    path: str,
+) -> list[str]:
+    paths: list[str] = []
+    nested_schema = _nested_schema_class(field_info)
+    if (
+        nested_schema is not None
+        and isinstance(value, Mapping)
+        and isinstance(nested_data, Mapping)
+    ):
+        paths.extend(_dropped_source_key_paths(value, nested_data, nested_schema, f"{path}."))
+    sequence_item_schema = _sequence_item_schema_class(field_info)
+    if (
+        sequence_item_schema is not None
+        and _is_sequence_value(value)
+        and _is_sequence_value(nested_data)
+    ):
+        for index, item in enumerate(value):
+            if index >= len(nested_data):
+                continue
+            nested_item_data = nested_data[index]
+            if isinstance(item, Mapping) and isinstance(nested_item_data, Mapping):
+                paths.extend(
+                    _dropped_source_key_paths(
+                        item,
+                        nested_item_data,
+                        sequence_item_schema,
+                        f"{path}.{index}.",
                     )
-        alias_path_tails = _alias_path_tails_for_key(schema, key_str)
-        if alias_path_tails:
-            paths.extend(_unknown_key_paths_for_input_paths(value, alias_path_tails, f"{path}."))
+                )
+    mapping_value_schema = _mapping_value_schema_class(field_info)
+    if (
+        mapping_value_schema is not None
+        and isinstance(value, Mapping)
+        and isinstance(nested_data, Mapping)
+    ):
+        for item_key, item in value.items():
+            if item_key not in nested_data:
+                continue
+            nested_item_data = nested_data[item_key]
+            if isinstance(item, Mapping) and isinstance(nested_item_data, Mapping):
+                paths.extend(
+                    _dropped_source_key_paths(
+                        item,
+                        nested_item_data,
+                        mapping_value_schema,
+                        f"{path}.{item_key}.",
+                    )
+                )
     return paths
 
 

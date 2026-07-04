@@ -264,6 +264,38 @@ class TestLoadYaml:
         assert "auth.stale" in captured.err
         assert "auth.api-key" not in captured.err
 
+    def test_load_alias_path_shared_with_nested_field_warns_only_for_unknown_siblings(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        class AuthConfig(BaseModel):
+            token: str = "default-token"
+
+        class AliasConfig(BaseModel):
+            api_key: str = Field(
+                default="secret",
+                validation_alias=AliasPath("auth", "api-key"),
+            )
+            auth: AuthConfig = Field(default_factory=AuthConfig)
+
+        src = tmp_path / "alias-path-with-nested-field.yaml"
+        src.write_text(
+            "auth:\n"
+            "  api-key: rotated\n"
+            "  token: bearer\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+
+        tree = load_yaml(src, AliasConfig)
+        captured = capsys.readouterr()
+
+        instance = tree.to_instance()
+        assert instance.api_key == "rotated"
+        assert instance.auth.token == "bearer"
+        assert "auth.stale" in captured.err
+        assert "auth.api-key" not in captured.err
+        assert "auth.token" not in captured.err
+
     def test_load_alias_path_list_warns_for_unknown_nested_sibling(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -733,6 +765,43 @@ class TestSaveYamlPreservesComments:
         assert "stale" not in content
         assert "auth.stale" in captured.err
         assert "auth.api-key" not in captured.err
+
+    def test_alias_path_shared_with_nested_field_save_warns_only_for_unknown_siblings(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from pydantic_studio import save_yaml
+
+        class AuthConfig(BaseModel):
+            token: str = "default-token"
+
+        class AliasConfig(BaseModel):
+            api_key: str = Field(
+                default="secret",
+                validation_alias=AliasPath("auth", "api-key"),
+            )
+            auth: AuthConfig = Field(default_factory=AuthConfig)
+
+        src = tmp_path / "alias-path-with-nested-field.yaml"
+        src.write_text(
+            "auth:\n"
+            "  api-key: rotated\n"
+            "  token: bearer\n"
+            "  stale: ignored\n",
+            encoding="utf-8",
+        )
+        tree = load_yaml(src, AliasConfig)
+        capsys.readouterr()
+
+        save_yaml(tree, src)
+        captured = capsys.readouterr()
+
+        content = src.read_text(encoding="utf-8")
+        assert "api_key: rotated" in content
+        assert "token: bearer" in content
+        assert "stale" not in content
+        assert "auth.stale" in captured.err
+        assert "auth.api-key" not in captured.err
+        assert "auth.token" not in captured.err
 
     def test_alias_path_list_unknown_sibling_warns_and_is_dropped_on_save(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
