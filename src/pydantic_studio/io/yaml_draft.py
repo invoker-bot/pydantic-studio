@@ -231,6 +231,30 @@ def _schema_field_serialized_draft_value(
     return _dumped_field_value(json_dump, output_key, field_name)
 
 
+def _schema_root_field_serialized_draft_value(group: GroupNode) -> Any:
+    try:
+        instance = _construct_partial_model_instance(group)
+        python_dump = instance.model_dump(
+            mode="python",
+            by_alias=True,
+            include={"root"},
+            warnings=False,
+            fallback=_json_safe_draft_value,
+        )
+        json_dump = instance.model_dump(
+            mode="json",
+            by_alias=True,
+            include={"root"},
+            warnings=False,
+            fallback=_json_safe_draft_value,
+        )
+    except Exception:
+        return _NO_SCHEMA_SERIALIZER
+
+    _reject_duplicate_pydantic_json_keys(python_dump)
+    return json_dump
+
+
 def _construct_partial_model_instance(group: GroupNode) -> Any:
     if getattr(group.schema_class, "__pydantic_root_model__", False):
         root = group.find("root")
@@ -310,6 +334,10 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
                 return serialized
         if getattr(node.schema_class, "__pydantic_root_model__", False):
             root = node.find("root")
+            if _schema_field_has_serializer(node.schema_class, "root"):
+                serialized = _schema_root_field_serialized_draft_value(node)
+                if serialized is not _NO_SCHEMA_SERIALIZER:
+                    return serialized
             return None if root is None else _to_draft_output_value(root, root.to_python())
         return _group_to_draft_output_python(node)
 

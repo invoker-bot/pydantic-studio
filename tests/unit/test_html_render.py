@@ -215,6 +215,38 @@ def test_render_yaml_preview_fallback_preserves_root_model_serializer_shape() ->
     assert data == {"api_key_token": "ENC[real]"}
 
 
+def test_render_yaml_preview_fallback_preserves_root_field_serializer_shape() -> None:
+    def encode(plain: str) -> str:
+        return f"ENC[{plain}]"
+
+    def decode(token: str) -> str:
+        if token.startswith("ENC[") and token.endswith("]"):
+            return token[4:-1]
+        raise ValueError(f"not a token: {token!r}")
+
+    class SecretValue(BaseModel):
+        required_field: str
+        api_key: str = "real"
+
+    class SecretRoot(RootModel[SecretValue]):
+        @field_serializer("root")
+        def serialize_root(self, value: SecretValue) -> dict[str, object]:
+            return {"api_key_token": encode(value.api_key)}
+
+        @model_validator(mode="before")
+        @classmethod
+        def deserialize_root(cls, data: Any) -> Any:
+            if isinstance(data, dict) and "api_key_token" in data:
+                return {"api_key": decode(data["api_key_token"])}
+            return data
+
+    out = render_yaml_preview(build_form_tree(SecretRoot))
+
+    assert not out.startswith("<preview error")
+    data = YAML(typ="safe").load(out)
+    assert data == {"api_key_token": "ENC[real]"}
+
+
 def test_render_yaml_preview_inlines_enum_value() -> None:
     class M(BaseModel):
         level: _Level = _Level.INFO
