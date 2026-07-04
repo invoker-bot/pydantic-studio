@@ -232,6 +232,26 @@ class TestLoadYaml:
         assert tree.to_instance() == expected
         assert captured.err == ""
 
+    def test_load_top_level_root_model_unknown_model_field_warns_with_path(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        class Inner(BaseModel):
+            known: str = "ok"
+
+        class Config(RootModel[Inner]):
+            pass
+
+        src = tmp_path / "root-model-unknown.yaml"
+        src.write_text("known: yes\nstale: ignored\n", encoding="utf-8")
+
+        tree = load_yaml(src, Config)
+        captured = capsys.readouterr()
+
+        assert tree.to_instance() == Config(Inner(known="yes"))
+        assert "dropping unknown YAML field(s) stale" in captured.err
+
     def test_load_alias_field_does_not_warn_as_unknown(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

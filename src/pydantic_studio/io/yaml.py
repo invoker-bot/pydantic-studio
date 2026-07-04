@@ -68,6 +68,18 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
     if cm is None:  # empty file
         cm = {}
     if is_root_model_schema(schema):
+        root_field_info = _root_model_field_info(schema)
+        if root_field_info is not None:
+            _warn_unknown_yaml_fields(
+                [
+                    _normalize_root_unknown_path(path)
+                    for path in _unknown_key_paths_for_field_value(
+                        cm,
+                        root_field_info,
+                        "",
+                    )
+                ]
+            )
         tree = build_form_tree(schema, existing=dict(cm) if isinstance(cm, Mapping) else cm)
         tree.yaml_source = cm
         return tree
@@ -461,6 +473,11 @@ def _unknown_key_paths_for_field_value(
                     _unknown_key_paths(item, mapping_value_schema, f"{path}.{item_key}.")
                 )
     return paths
+
+
+def _normalize_root_unknown_path(path: str) -> str:
+    return path[1:] if path.startswith(".") else path
+
 
 def _paths_unknown_to_every_candidate(candidate_path_sets: list[list[str]]) -> list[str]:
     """Return paths that no matching field interpretation covers."""
