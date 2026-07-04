@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretBytes, SecretStr
 from ruamel.yaml import YAML
 
 from pydantic_studio import build_form_tree
@@ -120,6 +120,46 @@ def test_save_draft_yaml_serializes_json_safe_scalar_values_without_validating(
     assert data["uid"] == "12345678-1234-5678-1234-567812345678"
     assert data["when"] == "2026-01-02T03:04:05Z"
     assert sorted(data["tags"]) == ["alpha", "beta"]
+
+
+def test_save_draft_yaml_preserves_plain_secret_values(tmp_path: Path) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class SecretDraft(BaseModel):
+        required_field: str
+        api_key: SecretStr = SecretStr("change-me")
+        token: SecretBytes = SecretBytes(b"token")
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(SecretDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert "required_field" not in data
+    assert data == {"api_key": "change-me", "token": "746f6b656e"}
+    reloaded = load_yaml(out, SecretDraft)
+    assert reloaded.root.find("api_key").value == "change-me"
+    assert reloaded.root.find("token").value == b"token"
+
+
+def test_save_draft_yaml_serializes_binary_values_as_hex(tmp_path: Path) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class BinaryDraft(BaseModel):
+        required_field: str
+        blob: bytes = b"\xde\xad\xbe\xef"
+        token: SecretBytes = SecretBytes(b"\xde\xad\xbe\xef")
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(BinaryDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert "required_field" not in data
+    assert data == {"blob": "deadbeef", "token": "deadbeef"}
+    reloaded = load_yaml(out, BinaryDraft)
+    assert reloaded.root.find("blob").value == b"\xde\xad\xbe\xef"
+    assert reloaded.root.find("token").value == b"\xde\xad\xbe\xef"
 
 
 def test_save_draft_yaml_serializes_json_safe_mapping_keys_without_validating(

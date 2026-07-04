@@ -15,7 +15,14 @@ from pydantic_studio.io.yaml import (
     _output_key_for_field,
     _yaml,
 )
-from pydantic_studio.tree.nodes import GroupNode, MappingNode, SequenceNode, UnionNode
+from pydantic_studio.tree.nodes import (
+    BytesNode,
+    GroupNode,
+    MappingNode,
+    SecretNode,
+    SequenceNode,
+    UnionNode,
+)
 
 if TYPE_CHECKING:
     from pydantic_studio.tree.nodes import FormTree
@@ -117,6 +124,23 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
             )
         return out
 
+    if isinstance(node, BytesNode):
+        return bytes(value).hex()
+
+    if isinstance(node, SecretNode) and node.validation_field_info is None:
+        secret_value = node.value
+        if secret_value is None:
+            return None
+        if node.secret_kind == "str":
+            assert isinstance(secret_value, str), (
+                "SecretNode(secret_kind='str').value must be str"
+            )
+            return secret_value
+        assert isinstance(secret_value, (bytes, bytearray)), (
+            "SecretNode(secret_kind='bytes').value must be bytes"
+        )
+        return bytes(secret_value).hex()
+
     return _json_safe_draft_value(value)
 
 
@@ -132,6 +156,8 @@ def _json_safe_draft_value(value: Any) -> Any:
         return out
     if isinstance(value, (list, tuple, set, frozenset)):
         return [_json_safe_draft_value(item) for item in value]
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
     return to_jsonable_python(value, fallback=str)
 
 
