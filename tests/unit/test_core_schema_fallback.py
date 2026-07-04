@@ -3,6 +3,7 @@ declared via ``__get_pydantic_core_schema__`` (issue #1)."""
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -383,6 +384,47 @@ def test_load_yaml_then_save_round_trip(tmp_path):
         "env": "prod",
         "region": "eu-west-1",
     }
+
+
+def test_save_json_round_trips_custom_core_schema_container_and_scalar_wrappers(
+    tmp_path,
+):
+    from pydantic_studio.io.json_ import load_json, save_json
+
+    class M(BaseModel):
+        items: StringRefList = StringRefList([])
+        tags: StrToStrMap = StrToStrMap({})
+        when: Timestamp
+        amount: Money
+
+    out = tmp_path / "custom.json"
+    tree = build_form_tree(
+        M,
+        existing={
+            "items": ["a", "b"],
+            "tags": {"env": "prod"},
+            "when": date(2026, 1, 2),
+            "amount": "12.34",
+        },
+    )
+
+    save_json(tree, out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {
+        "items": ["a", "b"],
+        "tags": {"env": "prod"},
+        "when": "2026-01-02",
+        "amount": "12.34",
+    }
+    reloaded = load_json(out, M).to_instance()
+    assert isinstance(reloaded.items, StringRefList)
+    assert reloaded.items.items == ["a", "b"]
+    assert isinstance(reloaded.tags, StrToStrMap)
+    assert reloaded.tags.mapping == {"env": "prod"}
+    assert isinstance(reloaded.when, Timestamp)
+    assert reloaded.when.value == date(2026, 1, 2)
+    assert isinstance(reloaded.amount, Money)
+    assert reloaded.amount.value == Decimal("12.34")
 
 
 # ---------- negative space ----------

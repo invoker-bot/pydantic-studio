@@ -248,11 +248,13 @@ def _model_dump_json_with_bytes_fallback(
                 mode="json",
                 by_alias=by_alias,
                 exclude_computed_fields=True,
+                warnings=False,
                 fallback=_json_safe_any_value,
             )
         return instance.model_dump(
             mode="json",
             by_alias=by_alias,
+            warnings=False,
             fallback=_json_safe_any_value,
         )
     except UnicodeDecodeError:
@@ -261,12 +263,14 @@ def _model_dump_json_with_bytes_fallback(
                 mode="python",
                 by_alias=by_alias,
                 exclude_computed_fields=True,
+                warnings=False,
                 fallback=_json_safe_any_value,
             )
         else:
             python_data = instance.model_dump(
                 mode="python",
                 by_alias=by_alias,
+                warnings=False,
                 fallback=_json_safe_any_value,
             )
         return cast(
@@ -418,6 +422,7 @@ class FormNode(BaseModel):
     nullable: bool = False
     emit_null: bool = False
     validation_field_info: Any | None = Field(default=None, exclude=True, repr=False)
+    fallback_output_annotation: Any | None = Field(default=None, exclude=True, repr=False)
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         """Return tuple of error messages for ``value`` against this node's
@@ -1869,6 +1874,8 @@ def _attach_runtime_annotations_to_node(
     field_info: Any | None = None,
 ) -> None:
     _attach_validation_field_info(node, annotation, field_info)
+    if hasattr(node, "fallback_output_annotation"):
+        node.fallback_output_annotation = _fallback_output_annotation(annotation)
     annotation = _strip_optional_annotation(annotation)
     if isinstance(node, GroupNode):
         _attach_runtime_annotations_to_group(node)
@@ -1913,6 +1920,17 @@ def _attach_runtime_annotations_to_node(
             and node.selected_index < len(args)
         ):
             _attach_runtime_annotations_to_node(node.selected, args[node.selected_index])
+
+
+def _fallback_output_annotation(annotation: Any) -> Any | None:
+    annotation = _strip_optional_annotation(annotation)
+    if not isinstance(annotation, type) or issubclass(annotation, BaseModel):
+        return None
+    if not hasattr(annotation, "__get_pydantic_core_schema__"):
+        return None
+    from pydantic_studio.types.core_schema_fallback import _resolve_underlying
+
+    return _resolve_underlying(annotation)
 
 
 def _sequence_item_annotation(seq: SequenceNode, index: int) -> Any | None:
@@ -2425,6 +2443,78 @@ def _dump_mapping_value_node(
     return _overlay_any_output_values(data, node, by_alias=by_alias)
 
 
+def _overlay_fallback_output_values(
+    data: Any,
+    node: Any,
+    *,
+    by_alias: bool,
+    mask: bool,
+) -> Any:
+    annotation = getattr(node, "fallback_output_annotation", None)
+    if annotation is not None:
+        return _dump_mapping_value_node(
+            node,
+            annotation,
+            by_alias=by_alias,
+            mask=mask,
+        )
+    if isinstance(node, GroupNode) and isinstance(data, dict):
+        out = dict(data)
+        for child in node.fields:
+            field_info = node.schema_class.model_fields.get(child.name)
+            if field_info is None:
+                continue
+            if _field_excluded_for_value(field_info, child.to_python()):
+                continue
+            key = _field_output_key(child.name, field_info, by_alias=by_alias)
+            if key in out:
+                out[key] = _overlay_fallback_output_values(
+                    out[key],
+                    child,
+                    by_alias=by_alias,
+                    mask=mask,
+                )
+        return out
+    if isinstance(node, SequenceNode) and isinstance(data, list):
+        return [
+            _overlay_fallback_output_values(
+                item_data,
+                item_node,
+                by_alias=by_alias,
+                mask=mask,
+            )
+            for item_data, item_node in zip(data, node.items, strict=False)
+        ]
+    if isinstance(node, MappingNode) and isinstance(data, dict):
+        out = dict(data)
+        for key_node, value_node in node.entries:
+            raw_key = key_node.to_python()
+            safe_key = _json_safe_any_key(raw_key)
+            for output_key in (
+                _key_present(out, raw_key),
+                _key_present(out, safe_key),
+                _key_present(out, str(safe_key)),
+            ):
+                if output_key is not _MISSING_KEY:
+                    break
+            if output_key is not _MISSING_KEY:
+                out[output_key] = _overlay_fallback_output_values(
+                    out[output_key],
+                    value_node,
+                    by_alias=by_alias,
+                    mask=mask,
+                )
+        return out
+    if isinstance(node, UnionNode) and node.selected is not None:
+        return _overlay_fallback_output_values(
+            data,
+            node.selected,
+            by_alias=by_alias,
+            mask=mask,
+        )
+    return data
+
+
 def _reject_duplicate_mapping_output_keys(node: MappingNode) -> None:
     key_annotation = _mapping_key_annotation(node)
     seen: set[Any] = set()
@@ -2714,6 +2804,12 @@ class FormTree(BaseModel):
         instance = self.to_instance()
         _reject_duplicate_output_keys_in_tree(self.root, by_alias=by_alias)
         data = _model_dump_json_with_bytes_fallback(instance, by_alias=by_alias)
+        data = _overlay_fallback_output_values(
+            data,
+            self.root,
+            by_alias=by_alias,
+            mask=mask_plain_secrets,
+        )
         data = _overlay_bytes_output_values(data, self.root, by_alias=by_alias)
         data = _overlay_plain_secret_output_values(
             data,

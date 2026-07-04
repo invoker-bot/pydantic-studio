@@ -108,7 +108,9 @@ class CoreSchemaFallbackBuilder:
             raise NoBuilderError(type_)
         new_field_info = _augment_field_info(field_info, schema)
         new_field_info = _strip_or_unwrap_default(new_field_info, type_)
-        return self._registry.find(underlying).build(underlying, new_field_info, existing)
+        node = self._registry.find(underlying).build(underlying, new_field_info, existing)
+        node.fallback_output_annotation = underlying
+        return node
 
 
 def _resolve_underlying(type_: type) -> type | None:
