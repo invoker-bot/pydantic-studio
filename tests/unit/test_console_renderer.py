@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from pydantic_studio import build_form_tree, load_yaml
+from pydantic_studio.exceptions import CancelledByUser
 from pydantic_studio.outcome import EditOutcome
 from pydantic_studio.renderers.console import run_console_app
 from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
@@ -101,6 +102,23 @@ def test_console_reprompts_after_parse_error(tmp_path) -> None:
 
     assert load_yaml(out, PromptSchema).to_instance().port == 9091
     assert "cannot parse 'abc' as int" in lines
+
+
+def test_console_eof_cancels_without_leaking_eof_error() -> None:
+    tree = build_form_tree(PromptSchema)
+    lines: list[str] = []
+
+    def input_func(_prompt: str) -> str:
+        raise EOFError
+
+    try:
+        run_console_app(tree, None, input_func=input_func, print_func=lines.append)
+    except CancelledByUser:
+        pass
+    else:  # pragma: no cover - assertion explains the expected exception
+        raise AssertionError("EOF should cancel the console session")
+
+    assert lines == ["Editing PromptSchema", "cancelled"]
 
 
 def test_console_any_preserves_non_standard_json_as_plain_text() -> None:

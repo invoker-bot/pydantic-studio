@@ -54,7 +54,7 @@ def run_console_app(
             input_func=input_func,
             print_func=print_func,
         )
-    except KeyboardInterrupt as exc:
+    except (EOFError, KeyboardInterrupt) as exc:
         print_func("cancelled")
         raise CancelledByUser() from exc
 
