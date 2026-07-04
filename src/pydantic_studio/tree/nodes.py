@@ -3929,6 +3929,8 @@ class FormTree(BaseModel):
             return snapshot_result
         union.selected_index = variant_index
         union.selected = new_selected
+        union.emit_null = False
+        union.error = None
         if self.draft_path is not None:
             _snap.draft_save(self, self.draft_path)
         return ValidationResult.ok()

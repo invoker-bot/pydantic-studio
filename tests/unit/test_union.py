@@ -335,6 +335,26 @@ def test_select_variant_with_seed_value() -> None:
     val = tree.root.find("value")
     assert isinstance(val, UnionNode)
     assert val.selected.value == "seeded"
+    assert val.error is None
+
+
+def test_select_variant_clears_stale_union_error_after_prior_failure() -> None:
+    tree = build_form_tree(WithUnion)
+    failed = tree.set_value("value", ["not", "supported"])
+    assert failed.ok is False
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.error is not None
+
+    result = tree.select_variant("value", 1, seed="recovered")
+
+    assert result.ok is True
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 1
+    assert isinstance(val.selected, StringNode)
+    assert val.selected.value == "recovered"
+    assert val.error is None
 
 
 def test_set_value_keeps_matching_selected_union_variant() -> None:

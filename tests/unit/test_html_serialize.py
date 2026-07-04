@@ -1161,6 +1161,26 @@ def test_dispatch_select_variant_passes_seed_to_tree() -> None:
     assert val.selected.value == "seeded"
 
 
+def test_dispatch_select_variant_clears_stale_union_error() -> None:
+    tree = build_form_tree(_UnionHolder, existing={"value": 42})
+    failed = dispatch_mutation(
+        tree, {"op": "set_value", "path": "value", "value": ["bad"]}
+    )
+    assert failed.ok is False
+    assert tree_to_json(tree)["root"]["fields"][0]["error"] is not None
+
+    result = dispatch_mutation(
+        tree,
+        {"op": "select_variant", "path": "value", "variant_index": 1, "seed": "ok"},
+    )
+
+    assert result.ok is True
+    field = tree_to_json(tree)["root"]["fields"][0]
+    assert field["selected_index"] == 1
+    assert field["selected"]["value"] == "ok"
+    assert field["error"] is None
+
+
 def test_dispatch_select_variant_coerces_seed_for_target_variant() -> None:
     tree = build_form_tree(_UnionHolder, existing={"value": "seeded"})
 
