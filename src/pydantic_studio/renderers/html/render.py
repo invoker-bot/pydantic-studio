@@ -61,7 +61,7 @@ def _coerce_to_yaml_safe(obj: Any) -> Any:
     from enum import Enum
 
     if isinstance(obj, dict):
-        return {k: _coerce_to_yaml_safe(v) for k, v in obj.items()}
+        return _coerce_mapping_to_yaml_safe(obj)
     if isinstance(obj, (list, tuple)):
         return [_coerce_to_yaml_safe(v) for v in obj]
     if hasattr(obj, "get_secret_value"):
@@ -75,3 +75,48 @@ def _coerce_to_yaml_safe(obj: Any) -> Any:
     ):
         return obj
     return str(obj)
+
+
+def _coerce_mapping_to_yaml_safe(value: dict[Any, Any]) -> dict[Any, Any]:
+    reserved_non_secret_keys: set[Any] = set()
+    for raw_key in value:
+        if hasattr(raw_key, "get_secret_value"):
+            continue
+        key = _coerce_mapping_key_to_yaml_safe(raw_key)
+        if key in reserved_non_secret_keys:
+            msg = f"duplicate YAML key {key!r} after preview key normalization"
+            raise ValueError(msg)
+        reserved_non_secret_keys.add(key)
+
+    out: dict[Any, Any] = {}
+    masked_secret_index = 0
+    for raw_key, raw_value in value.items():
+        if hasattr(raw_key, "get_secret_value"):
+            while True:
+                key = _masked_secret_mapping_key(masked_secret_index)
+                masked_secret_index += 1
+                if key not in reserved_non_secret_keys and key not in out:
+                    break
+        else:
+            key = _coerce_mapping_key_to_yaml_safe(raw_key)
+        if key in out:
+            msg = f"duplicate YAML key {key!r} after preview key normalization"
+            raise ValueError(msg)
+        out[key] = _coerce_to_yaml_safe(raw_value)
+    return out
+
+
+def _coerce_mapping_key_to_yaml_safe(key: Any) -> Any:
+    from datetime import date, datetime
+
+    safe_key = _coerce_to_yaml_safe(key)
+    if safe_key is None or isinstance(
+        safe_key,
+        (str, int, float, bool, bytes, bytearray, date, datetime),
+    ):
+        return safe_key
+    return str(safe_key)
+
+
+def _masked_secret_mapping_key(index: int) -> str:
+    return "**********" if index == 0 else f"**********#{index + 1}"

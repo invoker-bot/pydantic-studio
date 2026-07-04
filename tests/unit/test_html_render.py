@@ -209,3 +209,37 @@ def test_render_yaml_preview_masks_any_secret_mapping_keys_without_error() -> No
             "**********#2": "beta value",
         }
     }
+
+
+def test_render_yaml_preview_fallback_coerces_non_native_mapping_keys() -> None:
+    class M(BaseModel):
+        required_name: str
+        values: dict[Decimal, str] = {Decimal("1.5"): "one point five"}
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert not out.startswith("<preview error")
+    data = YAML(typ="safe").load(out)
+    assert data == {"values": {"1.5": "one point five"}}
+
+
+def test_render_yaml_preview_fallback_masks_secret_mapping_keys_without_error() -> None:
+    class M(BaseModel):
+        required_name: str
+        values: dict[SecretStr, str] = {
+            SecretStr("alpha-key"): "alpha value",
+            SecretStr("beta-key"): "beta value",
+        }
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert not out.startswith("<preview error")
+    assert "alpha-key" not in out
+    assert "beta-key" not in out
+    data = YAML(typ="safe").load(out)
+    assert data == {
+        "values": {
+            "**********": "alpha value",
+            "**********#2": "beta value",
+        }
+    }
