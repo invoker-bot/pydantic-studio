@@ -256,6 +256,13 @@ class _OptionalGroupUnionHolder(BaseModel):
     child: Child | None = None
 
 
+class _GroupUnionHolder(BaseModel):
+    class Child(BaseModel):
+        value: int | str = 1
+
+    child: Child = Child()
+
+
 def test_optional_demotes_to_inner_type_node() -> None:
     """``str | None`` becomes a StringNode with required=False, NOT a UnionNode."""
     tree = build_form_tree(WithOptional)
@@ -427,6 +434,20 @@ def test_select_variant_inside_omitted_optional_group_materializes_parent() -> N
     assert result.ok is True
     assert tree.to_python() == {"child": {"value": "seeded"}}
     assert tree.to_instance().child == _OptionalGroupUnionHolder.Child(value="seeded")
+
+
+def test_set_value_group_replacement_can_switch_nested_union_variant() -> None:
+    tree = build_form_tree(_GroupUnionHolder)
+
+    result = tree.set_value("child", {"value": "seeded"})
+
+    assert result.ok is True
+    value = tree.root.find("child").find("value")
+    assert isinstance(value, UnionNode)
+    assert value.selected_index == 1
+    assert isinstance(value.selected, StringNode)
+    assert value.selected.value == "seeded"
+    assert tree.to_instance().child == _GroupUnionHolder.Child(value="seeded")
 
 
 def test_select_variant_current_index_is_noop_without_seed() -> None:

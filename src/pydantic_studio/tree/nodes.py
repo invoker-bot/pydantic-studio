@@ -3005,13 +3005,90 @@ def _validate_seed_against_node(
         if errors:
             return errors
         return _validate_mapping_entries_against_node(node, entries)
-    if isinstance(node, UnionNode) and node.selected is not None:
-        return _validate_seed_against_node(
-            node.selected,
+    if isinstance(node, UnionNode):
+        return _validate_union_seed_against_node(
+            node,
             seed,
             none_is_absent=none_is_absent,
         )
     return _validate_value_against_node(node, seed)
+
+
+def _validate_union_seed_against_node(
+    union: UnionNode,
+    seed: Any,
+    *,
+    none_is_absent: bool,
+) -> list[str]:
+    if seed is None and none_is_absent:
+        return []
+    if seed is None and union.nullable:
+        return _validate_union_selected_against_node(union, None, None)
+
+    from pydantic_studio.exceptions import NoBuilderError
+    from pydantic_studio.tree.builder import default_registry
+    from pydantic_studio.types.transforms import field_info_from_annotation
+    from pydantic_studio.types.unions import UnionBuilder
+
+    registry = default_registry()
+    variants = [
+        _union_variant_annotation(union, index)
+        for index in range(len(union.variant_type_names))
+    ]
+    selected_index, selected = UnionBuilder(registry)._preselect(variants, seed)
+    if selected is not None:
+        errors = _validate_union_selected_against_node(
+            union,
+            selected_index,
+            selected,
+        )
+        if not errors:
+            return []
+        return errors
+
+    current_variant_errors: list[str] | None = None
+    union_validator_errors: list[str] | None = None
+    errors_by_variant: list[str] = []
+    for index, type_name in enumerate(union.variant_type_names):
+        variant_type = _union_variant_annotation(union, index)
+        try:
+            builder = registry.find(variant_type)
+        except NoBuilderError as exc:
+            errors = [str(exc)]
+            if index == union.selected_index:
+                current_variant_errors = errors
+            errors_by_variant.append(f"variant {index} ({type_name}): {errors[0]}")
+            continue
+
+        selected, errors = _build_seeded_node(
+            builder,
+            variant_type,
+            field_info_from_annotation(variant_type),
+            seed,
+        )
+        if errors or selected is None:
+            detail_errors = errors or ["did not build a selected node"]
+            if index == union.selected_index:
+                current_variant_errors = detail_errors
+            errors_by_variant.append(
+                f"variant {index} ({type_name}): {', '.join(detail_errors)}"
+            )
+            continue
+
+        errors = _validate_union_selected_against_node(union, index, selected)
+        if errors:
+            union_validator_errors = errors
+            errors_by_variant.append(
+                f"variant {index} ({type_name}): {', '.join(errors)}"
+            )
+            continue
+        return []
+
+    if union_validator_errors is not None:
+        return union_validator_errors
+    if current_variant_errors is not None:
+        return current_variant_errors
+    return ["no union variant accepted value: " + "; ".join(errors_by_variant)]
 
 
 def _extra_seed_field_paths(
