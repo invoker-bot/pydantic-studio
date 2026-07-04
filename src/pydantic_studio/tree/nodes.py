@@ -2338,8 +2338,40 @@ def _extra_seed_field_paths(
             continue
         if any(not tail for tail in matched_tails):
             continue
-        paths.extend(_extra_seed_field_paths(value, matched_tails, f"{path}."))
+        child_paths = _extra_seed_field_paths(value, matched_tails, f"{path}.")
+        if child_paths:
+            paths.extend(child_paths)
+        elif not _seed_has_complete_input_path(value, matched_tails):
+            paths.append(path)
     return paths
+
+
+def _seed_has_complete_input_path(
+    seed: object,
+    input_paths: tuple[tuple[str | int, ...], ...],
+) -> bool:
+    if any(not input_path for input_path in input_paths):
+        return True
+    entries: Iterable[tuple[Any, Any]]
+    if isinstance(seed, Mapping):
+        entries = seed.items()
+    elif (
+        isinstance(seed, Sequence)
+        and not isinstance(seed, str | bytes | bytearray)
+    ):
+        entries = enumerate(seed)
+    else:
+        return False
+
+    for key, value in entries:
+        matched_tails = tuple(
+            input_path[1:]
+            for input_path in input_paths
+            if input_path and _input_path_segment_matches_seed_key(input_path[0], key)
+        )
+        if matched_tails and _seed_has_complete_input_path(value, matched_tails):
+            return True
+    return False
 
 
 def _input_path_segment_matches_seed_key(segment: str | int, key: Any) -> bool:

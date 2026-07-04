@@ -452,6 +452,23 @@ def test_set_value_rejects_extra_alias_path_seed_field_without_mutating() -> Non
     assert tree.snapshots == []
 
 
+@pytest.mark.parametrize("seed", [{"auth": "bad"}, {"auth": []}])
+def test_set_value_rejects_malformed_alias_path_container_without_mutating(
+    seed: dict[str, object],
+) -> None:
+    tree = build_form_tree(
+        AliasPathProfileSchema,
+        existing={"profile": {"auth": {"api-key": "old"}}},
+    )
+
+    result = tree.set_value("profile", seed)
+
+    assert result.ok is False
+    assert any("extra seed field 'auth'" in error for error in result.errors)
+    assert tree.to_instance().profile.api_key == "old"
+    assert tree.snapshots == []
+
+
 def test_set_value_rejects_extra_alias_path_index_seed_field_without_mutating() -> None:
     tree = build_form_tree(
         AliasPathIndexedProfileSchema,
