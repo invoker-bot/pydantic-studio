@@ -6168,6 +6168,14 @@ class FormTree(BaseModel):
         )
         if union_errors:
             return ValidationResult.fail(union_errors)
+        field_errors = _validate_model_field_validators_for_child(
+            walked_groups,
+            union,
+            new_selected.to_python(),
+        )
+        if field_errors:
+            union.error = field_errors[0]
+            return ValidationResult.fail(field_errors)
         snapshot_result = self._push_current_snapshot()
         if not snapshot_result.ok:
             return snapshot_result

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, PlainValidator
+from pydantic import BaseModel, ConfigDict, Field, PlainValidator, field_validator
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import BoolNode, FloatNode, IntNode, StringNode, UnionNode
@@ -134,6 +134,17 @@ class _PlainValidatorUnionHolder(BaseModel):
         int | str,
         PlainValidator(_reject_blocked_union_value),
     ] = 1
+
+
+class _FieldValidatorUnionHolder(BaseModel):
+    value: int | str = 1
+
+    @field_validator("value")
+    @classmethod
+    def reject_bad_variant(cls, value: Any) -> Any:
+        if value == "bad":
+            raise TypeError("bad union variant blocked")
+        return value
 
 
 class _RequiredPlainValidatorUnionHolder(BaseModel):
@@ -523,6 +534,29 @@ def test_select_variant_with_seed_value() -> None:
     assert isinstance(val, UnionNode)
     assert val.selected.value == "seeded"
     assert val.error is None
+
+
+def test_select_variant_rejects_model_field_validator_without_mutating() -> None:
+    tree = build_form_tree(_FieldValidatorUnionHolder)
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 0
+    selected_before = val.selected
+    snapshots_before = list(tree.snapshots)
+    cursor_before = tree.cursor
+
+    result = tree.select_variant("value", 1, seed="bad")
+
+    assert result.ok is False
+    assert result.errors == ("bad union variant blocked",)
+    val = tree.root.find("value")
+    assert isinstance(val, UnionNode)
+    assert val.selected_index == 0
+    assert val.selected is selected_before
+    assert val.to_python() == 1
+    assert val.error == "bad union variant blocked"
+    assert tree.snapshots == snapshots_before
+    assert tree.cursor == cursor_before
 
 
 def test_select_variant_clears_stale_union_error_after_prior_failure() -> None:
