@@ -37,6 +37,10 @@ class MappingDefaultWithIntKey(BaseModel):
     payload: dict[int, str] = {1: "one"}
 
 
+class MappingDefaultWithTupleKey(BaseModel):
+    payload: dict[tuple[int, int], str] = {(1, 2): "route"}
+
+
 class FillAliasInner(BaseModel):
     api_key: str = Field(default="secret", alias="api-key")
 
@@ -540,6 +544,29 @@ class TestFillFormats:
         assert "could not write" in result.output.lower()
         assert "duplicate TOML key" in result.output
         assert not out.exists()
+
+    def test_fill_writes_mapping_defaults_with_tuple_keys(self, tmp_path) -> None:
+        expected = {"payload": {"1,2": "route"}}
+        loaders = {
+            ".yaml": lambda text: yaml.load(text),
+            ".json": json.loads,
+            ".toml": tomllib.loads,
+        }
+
+        for suffix, loader in loaders.items():
+            out = tmp_path / f"tuple-key{suffix}"
+            result = runner.invoke(
+                app,
+                [
+                    "fill",
+                    "tests.unit.test_cli:MappingDefaultWithTupleKey",
+                    "--out",
+                    str(out),
+                ],
+            )
+
+            assert result.exit_code == 0
+            assert loader(out.read_text(encoding="utf-8")) == expected
 
     def test_fill_yaml_writes_required_any_placeholders(self, tmp_path) -> None:
         out = tmp_path / "out.yaml"

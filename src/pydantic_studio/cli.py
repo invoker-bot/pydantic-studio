@@ -13,7 +13,7 @@ import json
 import math
 import os
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -163,7 +163,14 @@ def _stub_value(node: Any) -> Any:
     if isinstance(node, SequenceNode):
         return [_stub_value(item) for item in node.items]
     if isinstance(node, MappingNode):
-        return {_stub_value(key): _stub_value(value) for key, value in node.entries}
+        out: dict[Any, Any] = {}
+        for key, value in node.entries:
+            stub_key = _stub_mapping_key(node, key)
+            if stub_key in out:
+                msg = f"duplicate config key {stub_key!r} after mapping key normalization"
+                raise ValueError(msg)
+            out[stub_key] = _stub_value(value)
+        return out
     if isinstance(node, UnionNode):
         if node.selected is not None:
             return _stub_value(node.selected)
@@ -173,6 +180,29 @@ def _stub_value(node: Any) -> Any:
     if isinstance(node, AnyValueNode):
         return _json_safe_any_value(node.to_python())
     return _json_ready(node.to_python())
+
+
+def _stub_mapping_key(mapping: MappingNode, key_node: Any) -> Any:
+    key = _stub_value(key_node)
+    if isinstance(key, Hashable):
+        return key
+
+    from pydantic_studio.tree.nodes import _resolve_type_name
+
+    key_annotation = mapping.key_annotation
+    if key_annotation is None:
+        key_annotation = _resolve_type_name(mapping.key_type_name)
+    raw_key = key_node.to_python()
+    try:
+        payload = TypeAdapter(dict[key_annotation, object]).dump_python(
+            {raw_key: None},
+            mode="json",
+            warnings=False,
+        )
+    except Exception:
+        return str(_json_ready(raw_key))
+    normalized = next(iter(payload))
+    return normalized if isinstance(normalized, Hashable) else str(normalized)
 
 
 def _fill_stub_data(tree: Any) -> dict[str, Any]:
