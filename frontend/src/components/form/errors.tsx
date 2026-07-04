@@ -47,7 +47,7 @@ export function hasErrorUnder(flags: FormFlags, path: string): boolean {
 export function isReadonly(flags: FormFlags, path: string): boolean {
   if (path === "") return false;
   for (const p of flags.readonlyPaths) {
-    if (pathsEqual(path, p)) return true;
+    if (pathContains(p, path)) return true;
   }
   return false;
 }

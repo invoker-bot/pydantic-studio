@@ -25,7 +25,7 @@ export function pathsOverlap(left: string, right: string): boolean {
   const normalizedLeft = normalizePath(left);
   const normalizedRight = normalizePath(right);
   if (normalizedLeft === "" || normalizedRight === "") {
-    return normalizedLeft === normalizedRight;
+    return true;
   }
   return (
     normalizedLeft === normalizedRight ||
@@ -37,6 +37,7 @@ export function pathsOverlap(left: string, right: string): boolean {
 export function pathContains(parent: string, child: string): boolean {
   const normalizedParent = normalizePath(parent);
   const normalizedChild = normalizePath(child);
+  if (normalizedParent === "") return true;
   return (
     normalizedParent === normalizedChild ||
     normalizedChild.startsWith(`${normalizedParent}.`)
