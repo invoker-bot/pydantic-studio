@@ -1929,23 +1929,33 @@ def _field_excluded_for_value(field_info: Any, value: Any) -> bool:
 
 
 def _field_validation_input_path(field_name: str, field_info: Any | None) -> tuple[str | int, ...]:
+    return _field_validation_input_paths(field_name, field_info)[0]
+
+
+def _field_validation_input_paths(
+    field_name: str,
+    field_info: Any | None,
+) -> tuple[tuple[str | int, ...], ...]:
     if field_info is None:
-        return (field_name,)
+        return ((field_name,),)
     validation_alias = getattr(field_info, "validation_alias", None)
     if isinstance(validation_alias, str):
-        return (validation_alias,)
+        return ((validation_alias,),)
     if isinstance(validation_alias, AliasPath):
-        return tuple(validation_alias.path)
+        return (tuple(validation_alias.path),)
     if isinstance(validation_alias, AliasChoices):
+        paths: list[tuple[str | int, ...]] = []
         for choice in validation_alias.choices:
             if isinstance(choice, str):
-                return (choice,)
-            if isinstance(choice, AliasPath):
-                return tuple(choice.path)
+                paths.append((choice,))
+            elif isinstance(choice, AliasPath):
+                paths.append(tuple(choice.path))
+        if paths:
+            return tuple(dict.fromkeys(paths))
     alias = getattr(field_info, "alias", None)
     if isinstance(alias, str) and alias:
-        return (alias,)
-    return (field_name,)
+        return ((alias,),)
+    return ((field_name,),)
 
 
 def _container_for_input_path_segment(segment: str | int) -> dict[Any, Any] | list[Any]:
@@ -2058,31 +2068,54 @@ def _value_at_validation_input_path(
     return True, current
 
 
-def _validation_input_path_to_node(node: Any, target: Any) -> tuple[Any, ...] | None:
+def _validation_input_paths_to_node(
+    node: Any,
+    target: Any,
+) -> tuple[tuple[Any, ...], ...]:
     if node is target:
-        return ()
+        return ((),)
     if isinstance(node, GroupNode):
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
-            child_path = _validation_input_path_to_node(child, target)
-            if child_path is not None:
-                return _field_validation_input_path(child.name, field_info) + child_path
-        return None
+            child_paths = _validation_input_paths_to_node(child, target)
+            if child_paths:
+                return tuple(
+                    (*field_path, *child_path)
+                    for field_path in _field_validation_input_paths(
+                        child.name,
+                        field_info,
+                    )
+                    for child_path in child_paths
+                )
+        return ()
     if isinstance(node, SequenceNode):
         for index, item in enumerate(node.items):
-            child_path = _validation_input_path_to_node(item, target)
-            if child_path is not None:
-                return (index, *child_path)
-        return None
+            child_paths = _validation_input_paths_to_node(item, target)
+            if child_paths:
+                return tuple((index, *child_path) for child_path in child_paths)
+        return ()
     if isinstance(node, MappingNode):
         for key_node, value_node in node.entries:
-            child_path = _validation_input_path_to_node(value_node, target)
-            if child_path is not None:
-                return (key_node.to_python(), *child_path)
-        return None
+            child_paths = _validation_input_paths_to_node(value_node, target)
+            if child_paths:
+                return tuple(
+                    (key_node.to_python(), *child_path)
+                    for child_path in child_paths
+                )
+        return ()
     if isinstance(node, UnionNode) and node.selected is not None:
-        return _validation_input_path_to_node(node.selected, target)
-    return None
+        return _validation_input_paths_to_node(node.selected, target)
+    return ()
+
+
+def _missing_alias_path_should_sync(
+    child_paths: tuple[tuple[str | int, ...], ...],
+    source_path: tuple[Any, ...],
+) -> bool:
+    return all(
+        _validation_path_startswith(child_path, source_path)
+        for child_path in child_paths
+    )
 
 
 def _append_alias_path_sync_action(
@@ -2111,26 +2144,28 @@ def _collect_alias_path_descendant_sync_actions(
     if isinstance(node, GroupNode):
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
-            child_path = _field_validation_input_path(child.name, field_info)
-            if _validation_path_startswith(path, child_path):
-                _collect_alias_path_descendant_sync_actions(
-                    actions,
-                    child,
-                    path[len(child_path) :],
-                    value,
-                    source_node,
-                )
-            elif _validation_path_startswith(child_path, path):
-                found, child_value = _value_at_validation_input_path(
-                    value,
-                    child_path[len(path) :],
-                )
-                _append_alias_path_sync_action(
-                    actions,
-                    child,
-                    child_value if found else None,
-                    source_node,
-                )
+            child_paths = _field_validation_input_paths(child.name, field_info)
+            for child_path in child_paths:
+                if _validation_path_startswith(path, child_path):
+                    _collect_alias_path_descendant_sync_actions(
+                        actions,
+                        child,
+                        path[len(child_path) :],
+                        value,
+                        source_node,
+                    )
+                elif _validation_path_startswith(child_path, path):
+                    found, child_value = _value_at_validation_input_path(
+                        value,
+                        child_path[len(path) :],
+                    )
+                    if found or _missing_alias_path_should_sync(child_paths, path):
+                        _append_alias_path_sync_action(
+                            actions,
+                            child,
+                            child_value if found else None,
+                            source_node,
+                        )
         return
     if isinstance(node, SequenceNode) and isinstance(segment, int):
         if 0 <= segment < len(node.items):
@@ -2171,38 +2206,41 @@ def _alias_path_sync_actions(
 ) -> list[tuple[Any, Any]]:
     actions: list[tuple[Any, Any]] = []
     for group in groups:
-        source_path = _validation_input_path_to_node(group, source_node)
-        if source_path is None:
-            continue
-        for child in group.fields:
-            field_info = group.schema_class.model_fields.get(child.name)
-            child_path = _field_validation_input_path(child.name, field_info)
-            if child_path == source_path:
-                _append_alias_path_sync_action(
-                    actions,
-                    child,
-                    source_value,
-                    source_node,
-                )
-            elif _validation_path_startswith(source_path, child_path):
-                _collect_alias_path_descendant_sync_actions(
-                    actions,
-                    child,
-                    source_path[len(child_path) :],
-                    source_value,
-                    source_node,
-                )
-            elif _validation_path_startswith(child_path, source_path):
-                found, child_value = _value_at_validation_input_path(
-                    source_value,
-                    child_path[len(source_path) :],
-                )
-                _append_alias_path_sync_action(
-                    actions,
-                    child,
-                    child_value if found else None,
-                    source_node,
-                )
+        for source_path in _validation_input_paths_to_node(group, source_node):
+            for child in group.fields:
+                field_info = group.schema_class.model_fields.get(child.name)
+                child_paths = _field_validation_input_paths(child.name, field_info)
+                for child_path in child_paths:
+                    if child_path == source_path:
+                        _append_alias_path_sync_action(
+                            actions,
+                            child,
+                            source_value,
+                            source_node,
+                        )
+                    elif _validation_path_startswith(source_path, child_path):
+                        _collect_alias_path_descendant_sync_actions(
+                            actions,
+                            child,
+                            source_path[len(child_path) :],
+                            source_value,
+                            source_node,
+                        )
+                    elif _validation_path_startswith(child_path, source_path):
+                        found, child_value = _value_at_validation_input_path(
+                            source_value,
+                            child_path[len(source_path) :],
+                        )
+                        if found or _missing_alias_path_should_sync(
+                            child_paths,
+                            source_path,
+                        ):
+                            _append_alias_path_sync_action(
+                                actions,
+                                child,
+                                child_value if found else None,
+                                source_node,
+                            )
     return actions
 
 

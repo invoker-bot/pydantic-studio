@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import AliasPath, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field
 
 from pydantic_studio.exceptions import ValidationFailedError
 from pydantic_studio.tree.builder import build_form_tree
@@ -356,6 +356,63 @@ def test_mapping_structure_rejects_required_alias_path_removal_without_mutating(
     assert tree.to_instance().profile.port == 15432
     assert tree.snapshots == snapshots_before
     assert tree.cursor == cursor_before
+
+
+def test_set_value_syncs_alias_choices_path_value_into_sibling_field():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(
+            validation_alias=AliasChoices("port", AliasPath("auth", "port")),
+        )
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(
+        AppConfig,
+        existing={"profile": {"auth": {"port": "15432"}}},
+    )
+
+    result = tree.set_value("profile.auth.0", 25432)
+
+    assert result.ok is True
+    profile = tree.root.find("profile")
+    assert profile.find("port").value == 25432
+    instance = tree.to_instance()
+    assert instance.profile.auth == {"port": 25432}
+    assert instance.profile.port == 25432
+
+
+def test_set_value_syncs_alias_choices_field_back_to_existing_path_value():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(
+            validation_alias=AliasChoices("port", AliasPath("auth", "port")),
+        )
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(
+        AppConfig,
+        existing={"profile": {"auth": {"port": "15432"}}},
+    )
+
+    result = tree.set_value("profile.port", 25432)
+
+    assert result.ok is True
+    profile = tree.root.find("profile")
+    auth = profile.find("auth")
+    assert [(key.value, value.value) for key, value in auth.entries] == [
+        ("port", 25432)
+    ]
+    instance = tree.to_instance()
+    assert instance.profile.auth == {"port": 25432}
+    assert instance.profile.port == 25432
 
 
 def test_saved_serialization_aliases_reload_across_formats(tmp_path: Path) -> None:
