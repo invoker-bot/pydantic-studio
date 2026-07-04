@@ -67,6 +67,11 @@ class FillFieldAliasCollisionSchema(BaseModel):
     second: str = Field(default="two", serialization_alias="dup")
 
 
+class FillExcludedFieldSchema(BaseModel):
+    visible: str = "shown"
+    hidden: str = Field(default="secret", exclude=True)
+
+
 def test_cli_module_docstring_describes_current_command_surface() -> None:
     docstring = cli_module.__doc__ or ""
 
@@ -310,6 +315,28 @@ class TestFill:
             assert "could not write" in result.output.lower()
             assert "duplicate output key 'dup'" in result.output
             assert not out.exists()
+
+    def test_fill_omits_excluded_fields(self, tmp_path) -> None:
+        loaders = {
+            ".yaml": lambda text: yaml.load(text),
+            ".json": json.loads,
+            ".toml": tomllib.loads,
+        }
+
+        for suffix, loader in loaders.items():
+            out = tmp_path / f"excluded{suffix}"
+            result = runner.invoke(
+                app,
+                [
+                    "fill",
+                    "tests.unit.test_cli:FillExcludedFieldSchema",
+                    "--out",
+                    str(out),
+                ],
+            )
+
+            assert result.exit_code == 0
+            assert loader(out.read_text(encoding="utf-8")) == {"visible": "shown"}
 
     def test_fill_output_directory_reports_file_path(self, tmp_path) -> None:
         out = tmp_path / "config.yaml"

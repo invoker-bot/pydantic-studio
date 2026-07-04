@@ -1667,6 +1667,10 @@ def _field_output_key(field_name: str, field_info: Any, *, by_alias: bool) -> st
     return field_name
 
 
+def _field_excluded(field_info: Any) -> bool:
+    return bool(getattr(field_info, "exclude", False))
+
+
 def _key_present(data: dict[Any, Any], key: Any) -> Any:
     with contextlib.suppress(TypeError):
         if key in data:
@@ -2231,6 +2235,8 @@ def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
             field_info = node.schema_class.model_fields.get(child.name)
             if field_info is None:
                 continue
+            if _field_excluded(field_info):
+                continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:
                 out[key] = _overlay_any_output_values(out[key], child, by_alias=by_alias)
@@ -2271,6 +2277,8 @@ def _overlay_bytes_output_values(data: Any, node: Any, *, by_alias: bool) -> Any
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
             if field_info is None:
+                continue
+            if _field_excluded(field_info):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:
@@ -2412,6 +2420,8 @@ def _reject_duplicate_group_output_keys(node: GroupNode, *, by_alias: bool) -> N
     seen: set[str] = set()
     for child in node.fields:
         field_info = node.schema_class.model_fields.get(child.name)
+        if field_info is not None and _field_excluded(field_info):
+            continue
         output_key = (
             _field_output_key(child.name, field_info, by_alias=by_alias)
             if field_info is not None
@@ -2478,6 +2488,8 @@ def _overlay_plain_secret_output_values(
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
             if field_info is None:
+                continue
+            if _field_excluded(field_info):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:

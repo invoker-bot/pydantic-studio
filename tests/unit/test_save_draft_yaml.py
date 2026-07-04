@@ -85,6 +85,22 @@ def test_save_draft_yaml_rejects_duplicate_field_output_aliases(
     assert not out.exists()
 
 
+def test_save_draft_yaml_omits_excluded_fields(tmp_path: Path) -> None:
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class ExcludedDraft(BaseModel):
+        visible: str = "shown"
+        hidden: str = Field(default="secret", exclude=True)
+
+    out = tmp_path / "draft.yaml"
+
+    save_draft_yaml(build_form_tree(ExcludedDraft), out)
+
+    assert YAML(typ="safe").load(out.read_text(encoding="utf-8")) == {
+        "visible": "shown"
+    }
+
+
 def test_save_draft_yaml_uses_aliases_inside_selected_union_branch(
     tmp_path: Path,
 ) -> None:

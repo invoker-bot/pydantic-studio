@@ -176,6 +176,22 @@ class TestSaveJson:
 
         assert not out.exists()
 
+    def test_save_allows_excluded_field_output_alias_collision(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from pydantic_studio.io.json_ import save_json
+
+        class ExcludedAliasCollisionConfig(BaseModel):
+            visible: str = Field(default="shown", serialization_alias="dup")
+            hidden: str = Field(default="secret", serialization_alias="dup", exclude=True)
+
+        out = tmp_path / "out.json"
+
+        save_json(build_form_tree(ExcludedAliasCollisionConfig), out)
+
+        assert json.loads(out.read_text(encoding="utf-8")) == {"dup": "shown"}
+
     def test_save_preserves_edited_alias_field_value(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import save_json
 

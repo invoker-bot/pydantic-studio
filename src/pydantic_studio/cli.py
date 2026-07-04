@@ -29,6 +29,7 @@ from pydantic_studio.tree.nodes import (
     MappingNode,
     SequenceNode,
     UnionNode,
+    _field_excluded,
     _json_safe_any_value,
 )
 
@@ -158,6 +159,9 @@ def _stub_value(node: Any) -> Any:
             return None
         group_out: dict[str, Any] = {}
         for child in node.fields:
+            field_info = node.schema_class.model_fields.get(child.name)
+            if field_info is not None and _field_excluded(field_info):
+                continue
             output_key = _stub_output_key_for_child(node, child)
             if output_key in group_out:
                 msg = (
