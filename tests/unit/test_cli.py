@@ -108,6 +108,14 @@ class LoadTypeErrorValidatorSchema(BaseModel):
         raise TypeError("validator exploded")
 
 
+def exploding_default_factory() -> int:
+    raise TypeError("default factory exploded")
+
+
+class BuildTypeErrorDefaultFactorySchema(BaseModel):
+    value: int = Field(default_factory=exploding_default_factory)
+
+
 def test_cli_module_docstring_describes_current_command_surface() -> None:
     docstring = cli_module.__doc__ or ""
 
@@ -176,6 +184,17 @@ class TestShow:
         assert "show failed" in result.output.lower()
         assert "No NodeBuilder registered" in result.output
 
+    def test_show_default_factory_type_error_reports_readable_error(self) -> None:
+        result = runner.invoke(
+            app,
+            ["show", "tests.unit.test_cli:BuildTypeErrorDefaultFactorySchema"],
+        )
+
+        assert result.exit_code == 1
+        assert not isinstance(result.exception, TypeError)
+        assert "show failed" in result.output.lower()
+        assert "default factory exploded" in result.output
+
 
 class TestVersion:
     def test_version_subcommand_prints_version(self) -> None:
@@ -240,6 +259,17 @@ class TestFill:
         assert result.exit_code == 1
         assert "fill failed" in result.output.lower()
         assert "No NodeBuilder registered" in result.output
+
+    def test_fill_default_factory_type_error_reports_readable_error(self) -> None:
+        result = runner.invoke(
+            app,
+            ["fill", "tests.unit.test_cli:BuildTypeErrorDefaultFactorySchema"],
+        )
+
+        assert result.exit_code == 1
+        assert not isinstance(result.exception, TypeError)
+        assert "fill failed" in result.output.lower()
+        assert "default factory exploded" in result.output
 
     def test_fill_unknown_output_extension_reports_file_path(self, tmp_path) -> None:
         out = tmp_path / "config.ini"

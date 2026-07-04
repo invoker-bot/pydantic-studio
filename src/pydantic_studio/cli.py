@@ -338,7 +338,7 @@ def _build_form_tree_for_cli(schema: type[BaseModel], command: str) -> Any:
 
     try:
         return build_form_tree(schema)
-    except PydanticStudioError as e:
+    except (TypeError, ValueError, PydanticStudioError) as e:
         typer.secho(f"{command} failed: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from e
 
