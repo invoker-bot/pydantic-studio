@@ -40,7 +40,6 @@ if TYPE_CHECKING:
     from pydantic_studio.tree.nodes import FormTree
 
 
-_PATH_NOT_FOUND = object()
 _VALIDATION_FAILED = object()
 
 
@@ -460,12 +459,13 @@ def _filter_model_validator_consumed_unknown_paths(
         if not relative:
             filtered.append(path)
             continue
-        candidate = _without_path(data, tuple(relative.split(".")))
-        if candidate is _PATH_NOT_FOUND:
-            filtered.append(path)
-            continue
-        without_path = _declared_field_validation_fingerprint(schema, candidate)
-        if _validation_fingerprints_equal(original, without_path):
+        consumed = False
+        for candidate in _without_display_path_candidates(data, relative):
+            without_path = _declared_field_validation_fingerprint(schema, candidate)
+            if not _validation_fingerprints_equal(original, without_path):
+                consumed = True
+                break
+        if not consumed:
             filtered.append(path)
     return filtered
 
@@ -506,52 +506,39 @@ def _validation_fingerprints_equal(left: object, right: object) -> bool:
     return bool(result) if isinstance(result, bool) else False
 
 
-def _without_path(value: object, segments: tuple[str, ...]) -> object:
-    if not segments:
-        return _PATH_NOT_FOUND
-
-    segment = segments[0]
-    tail = segments[1:]
+def _without_display_path_candidates(value: object, display_path: str) -> list[object]:
+    candidates: list[object] = []
     if isinstance(value, Mapping):
-        key = _mapping_path_key(value, segment)
-        if key is _PATH_NOT_FOUND:
-            return _PATH_NOT_FOUND
-        updated = dict(value)
-        if tail:
-            child = _without_path(value[key], tail)
-            if child is _PATH_NOT_FOUND:
-                return _PATH_NOT_FOUND
-            updated[key] = child
-        else:
-            del updated[key]
-        return updated
+        for key, child in value.items():
+            key_path = str(key)
+            if display_path == key_path:
+                updated = dict(value)
+                del updated[key]
+                candidates.append(updated)
+            child_prefix = f"{key_path}."
+            if display_path.startswith(child_prefix):
+                child_path = display_path[len(child_prefix) :]
+                for child_candidate in _without_display_path_candidates(child, child_path):
+                    updated = dict(value)
+                    updated[key] = child_candidate
+                    candidates.append(updated)
+        return candidates
     if _is_sequence_value(value):
-        try:
-            index = int(segment)
-        except ValueError:
-            return _PATH_NOT_FOUND
-        if index < 0 or index >= len(value):
-            return _PATH_NOT_FOUND
-        updated = list(value)
-        if tail:
-            child = _without_path(value[index], tail)
-            if child is _PATH_NOT_FOUND:
-                return _PATH_NOT_FOUND
-            updated[index] = child
-        else:
-            del updated[index]
-        return updated
-    return _PATH_NOT_FOUND
-
-
-def _mapping_path_key(data: Mapping[Any, Any], segment: str) -> object:
-    if segment in data:
-        return segment
-    try:
-        int_segment = int(segment)
-    except ValueError:
-        return _PATH_NOT_FOUND
-    return int_segment if int_segment in data else _PATH_NOT_FOUND
+        for index, child in enumerate(value):
+            index_path = str(index)
+            if display_path == index_path:
+                updated = list(value)
+                del updated[index]
+                candidates.append(updated)
+            child_prefix = f"{index_path}."
+            if display_path.startswith(child_prefix):
+                child_path = display_path[len(child_prefix) :]
+                for child_candidate in _without_display_path_candidates(child, child_path):
+                    updated = list(value)
+                    updated[index] = child_candidate
+                    candidates.append(updated)
+        return candidates
+    return candidates
 
 
 def _unknown_key_path_sets_for_key(
