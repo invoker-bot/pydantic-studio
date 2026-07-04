@@ -290,6 +290,30 @@ def test_tree_to_json_omits_null_tracking_internal_fields() -> None:
     walk(data["root"])
 
 
+def test_tree_to_json_preserves_any_mapping_keys_named_like_node_internals() -> None:
+    tree = build_form_tree(
+        _AnyHolder,
+        existing={
+            "payload": {
+                "nullable": "keep-nullable",
+                "emit_null": "keep-emit-null",
+                "nested": {"nullable": "nested-keep"},
+                "other": 1,
+            }
+        },
+    )
+
+    data = tree_to_json(tree)
+
+    payload = next(f for f in data["root"]["fields"] if f["name"] == "payload")
+    assert payload["value"] == {
+        "nullable": "keep-nullable",
+        "emit_null": "keep-emit-null",
+        "nested": {"nullable": "nested-keep"},
+        "other": 1,
+    }
+
+
 def test_tree_to_json_sequence_renders_as_sequence_node_with_items() -> None:
     tree = build_form_tree(_Outer, existing={"primary": {"host": "x"}, "tags": ["a", "b"]})
     data = tree_to_json(tree)

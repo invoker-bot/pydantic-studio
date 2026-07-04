@@ -82,11 +82,17 @@ def _strip_node_internal_fields(value: Any) -> None:
     if isinstance(value, dict):
         value.pop("nullable", None)
         value.pop("emit_null", None)
-        for child in value.values():
+        for child in value.get("fields", ()):
             _strip_node_internal_fields(child)
-    elif isinstance(value, list):
-        for child in value:
+        for child in value.get("items", ()):
             _strip_node_internal_fields(child)
+        for entry in value.get("entries", ()):
+            if isinstance(entry, list | tuple):
+                for child in entry:
+                    _strip_node_internal_fields(child)
+        selected = value.get("selected")
+        if selected is not None:
+            _strip_node_internal_fields(selected)
 
 
 def validation_envelope(tree: FormTree) -> dict[str, Any]:
