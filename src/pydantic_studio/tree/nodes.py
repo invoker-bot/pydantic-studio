@@ -2939,7 +2939,7 @@ def _overlay_plain_secret_output_values(
     mask: bool,
 ) -> Any:
     if isinstance(node, SecretNode):
-        if node.validation_field_info is not None:
+        if node.validation_field_info is not None or node.serializer_field_info is not None:
             return data
         return _plain_secret_output_value(node, mask=mask)
     if isinstance(node, GroupNode) and isinstance(data, dict):
@@ -2949,6 +2949,8 @@ def _overlay_plain_secret_output_values(
             if field_info is None:
                 continue
             if _field_excluded_for_value(field_info, child.to_python()):
+                continue
+            if _schema_field_has_serializer(node.schema_class, child.name):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:

@@ -102,6 +102,26 @@ class _FieldSerializedBytesVault(BaseModel):
         return _encode_bytes(value)
 
 
+_SerializedSecret = Annotated[
+    SecretStr,
+    PlainSerializer(lambda s: _encode(s.get_secret_value()), return_type=str),
+]
+
+
+class _SerializedSecretVault(BaseModel):
+    api_key: _SerializedSecret = SecretStr("real")
+    leverage: int = 1
+
+
+class _FieldSerializedSecretVault(BaseModel):
+    api_key: SecretStr = SecretStr("real")
+    leverage: int = 1
+
+    @field_serializer("api_key")
+    def serialize_api_key(self, value: SecretStr) -> str:
+        return _encode(value.get_secret_value())
+
+
 class _OptionalVault(BaseModel):
     api_key: _EncryptedSecret | None = None
     leverage: int = 1
@@ -375,6 +395,20 @@ def test_bytes_field_serializer_output_is_not_overlaid_with_hex() -> None:
 
     tree.set_value("leverage", 5)
     assert tree.to_output_python(by_alias=True)["blob"] == "ENC_BYTES[deadbeef]"
+
+
+def test_serialized_secret_output_preserves_schema_serializer() -> None:
+    tree = build_form_tree(_SerializedSecretVault)
+
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True)["api_key"] == "ENC[real]"
+
+
+def test_secret_field_serializer_output_is_not_overlaid_with_plaintext() -> None:
+    tree = build_form_tree(_FieldSerializedSecretVault)
+
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True)["api_key"] == "ENC[real]"
 
 
 def test_validation_error_falls_back_to_raw_value() -> None:
