@@ -415,6 +415,63 @@ def test_set_value_syncs_alias_choices_field_back_to_existing_path_value():
     assert instance.profile.port == 25432
 
 
+def test_alias_choices_preserves_canonical_field_when_editing_existing_fallback_path():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(
+            validation_alias=AliasChoices("port", AliasPath("auth", "port")),
+        )
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(
+        AppConfig,
+        existing={"profile": {"port": "80", "auth": {"port": "15432"}}},
+    )
+
+    result = tree.set_value("profile.auth.0", 25432)
+
+    assert result.ok is True
+    profile = tree.root.find("profile")
+    assert profile.find("port").value == 80
+    instance = tree.to_instance()
+    assert instance.profile.auth == {"port": 25432}
+    assert instance.profile.port == 80
+
+
+def test_alias_choices_preserves_existing_fallback_path_when_editing_canonical_field():
+    class PortConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        auth: dict[str, int] = Field(default_factory=dict)
+        port: int = Field(
+            validation_alias=AliasChoices("port", AliasPath("auth", "port")),
+        )
+
+    class AppConfig(BaseModel):
+        profile: PortConfig
+
+    tree = build_form_tree(
+        AppConfig,
+        existing={"profile": {"port": "80", "auth": {"port": "15432"}}},
+    )
+
+    result = tree.set_value("profile.port", 25432)
+
+    assert result.ok is True
+    profile = tree.root.find("profile")
+    auth = profile.find("auth")
+    assert [(key.value, value.value) for key, value in auth.entries] == [
+        ("port", 15432)
+    ]
+    instance = tree.to_instance()
+    assert instance.profile.auth == {"port": 15432}
+    assert instance.profile.port == 25432
+
+
 def test_saved_serialization_aliases_reload_across_formats(tmp_path: Path) -> None:
     from pydantic_studio import load_config, save_config
 

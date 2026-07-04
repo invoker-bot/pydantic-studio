@@ -76,6 +76,18 @@ def input_value_or_missing_for_field(
     return _MISSING
 
 
+def input_path_or_missing_for_field(
+    data: Mapping[Any, Any],
+    field_name: str,
+    field_info: FieldInfo,
+) -> InputPath | object:
+    """Return the first matching input path for a field, preserving choice order."""
+    for path in field_input_paths(field_name, field_info):
+        if value_at_input_path(data, path) is not _MISSING:
+            return path
+    return _MISSING
+
+
 def is_missing_input_value(value: object) -> bool:
     """True when ``value`` is the sentinel returned for absent input paths."""
     return value is _MISSING

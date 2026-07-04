@@ -492,6 +492,7 @@ class FormNode(BaseModel):
     validation_field_info: Any | None = Field(default=None, exclude=True, repr=False)
     serializer_field_info: Any | None = Field(default=None, exclude=True, repr=False)
     fallback_output_annotation: Any | None = Field(default=None, exclude=True, repr=False)
+    validation_input_path: tuple[str | int, ...] | None = Field(default=None, repr=False)
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
         """Return tuple of error messages for ``value`` against this node's
@@ -1958,6 +1959,22 @@ def _field_validation_input_paths(
     return ((field_name,),)
 
 
+def _field_validation_input_paths_for_node(
+    node: Any,
+    field_name: str,
+    field_info: Any | None,
+    *,
+    default_to_all: bool,
+) -> tuple[tuple[str | int, ...], ...]:
+    paths = _field_validation_input_paths(field_name, field_info)
+    origin = getattr(node, "validation_input_path", None)
+    if origin is not None:
+        origin_path = tuple(origin)
+        if origin_path in paths:
+            return (origin_path,)
+    return paths if default_to_all else paths[:1]
+
+
 def _container_for_input_path_segment(segment: str | int) -> dict[Any, Any] | list[Any]:
     return [] if isinstance(segment, int) else {}
 
@@ -2081,9 +2098,11 @@ def _validation_input_paths_to_node(
             if child_paths:
                 return tuple(
                     (*field_path, *child_path)
-                    for field_path in _field_validation_input_paths(
+                    for field_path in _field_validation_input_paths_for_node(
+                        child,
                         child.name,
                         field_info,
+                        default_to_all=False,
                     )
                     for child_path in child_paths
                 )
@@ -2119,18 +2138,19 @@ def _missing_alias_path_should_sync(
 
 
 def _append_alias_path_sync_action(
-    actions: list[tuple[Any, Any]],
+    actions: list[tuple[Any, Any, tuple[str | int, ...] | None]],
     node: Any,
     value: Any,
     source_node: Any,
+    origin_path: tuple[str | int, ...] | None = None,
 ) -> None:
     if node is source_node or not hasattr(node, "value"):
         return
-    actions.append((node, value))
+    actions.append((node, value, origin_path))
 
 
 def _collect_alias_path_descendant_sync_actions(
-    actions: list[tuple[Any, Any]],
+    actions: list[tuple[Any, Any, tuple[str | int, ...] | None]],
     node: Any,
     path: tuple[Any, ...],
     value: Any,
@@ -2144,7 +2164,12 @@ def _collect_alias_path_descendant_sync_actions(
     if isinstance(node, GroupNode):
         for child in node.fields:
             field_info = node.schema_class.model_fields.get(child.name)
-            child_paths = _field_validation_input_paths(child.name, field_info)
+            child_paths = _field_validation_input_paths_for_node(
+                child,
+                child.name,
+                field_info,
+                default_to_all=True,
+            )
             for child_path in child_paths:
                 if _validation_path_startswith(path, child_path):
                     _collect_alias_path_descendant_sync_actions(
@@ -2165,6 +2190,7 @@ def _collect_alias_path_descendant_sync_actions(
                             child,
                             child_value if found else None,
                             source_node,
+                            child_path,
                         )
         return
     if isinstance(node, SequenceNode) and isinstance(segment, int):
@@ -2203,13 +2229,18 @@ def _alias_path_sync_actions(
     groups: list[GroupNode],
     source_node: Any,
     source_value: Any,
-) -> list[tuple[Any, Any]]:
-    actions: list[tuple[Any, Any]] = []
+) -> list[tuple[Any, Any, tuple[str | int, ...] | None]]:
+    actions: list[tuple[Any, Any, tuple[str | int, ...] | None]] = []
     for group in groups:
         for source_path in _validation_input_paths_to_node(group, source_node):
             for child in group.fields:
                 field_info = group.schema_class.model_fields.get(child.name)
-                child_paths = _field_validation_input_paths(child.name, field_info)
+                child_paths = _field_validation_input_paths_for_node(
+                    child,
+                    child.name,
+                    field_info,
+                    default_to_all=True,
+                )
                 for child_path in child_paths:
                     if child_path == source_path:
                         _append_alias_path_sync_action(
@@ -2217,6 +2248,7 @@ def _alias_path_sync_actions(
                             child,
                             source_value,
                             source_node,
+                            child_path,
                         )
                     elif _validation_path_startswith(source_path, child_path):
                         _collect_alias_path_descendant_sync_actions(
@@ -2240,21 +2272,28 @@ def _alias_path_sync_actions(
                                 child,
                                 child_value if found else None,
                                 source_node,
+                                child_path,
                             )
     return actions
 
 
-def _validate_alias_path_sync_actions(actions: list[tuple[Any, Any]]) -> list[str]:
-    for node, value in actions:
+def _validate_alias_path_sync_actions(
+    actions: list[tuple[Any, Any, tuple[str | int, ...] | None]],
+) -> list[str]:
+    for node, value, _origin_path in actions:
         errors = _validate_value_against_node(node, value)
         if errors:
             return errors
     return []
 
 
-def _apply_alias_path_sync_actions(actions: list[tuple[Any, Any]]) -> None:
-    for node, value in actions:
+def _apply_alias_path_sync_actions(
+    actions: list[tuple[Any, Any, tuple[str | int, ...] | None]],
+) -> None:
+    for node, value, origin_path in actions:
         node.value = value
+        if origin_path is not None and hasattr(node, "validation_input_path"):
+            node.validation_input_path = origin_path
         if hasattr(node, "nullable"):
             node.emit_null = value is None and node.nullable
         if hasattr(node, "error"):

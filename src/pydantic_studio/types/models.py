@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 from pydantic import (
     BaseModel,
@@ -11,6 +11,8 @@ from pydantic import (
 
 from pydantic_studio.tree.nodes import GroupNode, MappingNode, SequenceNode
 from pydantic_studio.types.aliases import (
+    InputPath,
+    input_path_or_missing_for_field,
     input_value_or_missing_for_field,
     is_missing_input_value,
 )
@@ -208,6 +210,11 @@ class GroupBuilder:
             if child_type is None:
                 child_type = str  # fallback — shouldn't happen in practice
             child_builder = self._registry.find(child_type)
+            child_input_path = input_path_or_missing_for_field(
+                existing_dict,
+                fname,
+                finfo,
+            )
             child_existing = input_value_or_missing_for_field(existing_dict, fname, finfo)
             explicit_null = child_existing is None
             if is_missing_input_value(child_existing):
@@ -226,6 +233,8 @@ class GroupBuilder:
             # placeholder; overwrite with the real field-attribute name from
             # the parent's ``model_fields`` so users' aliases stay untouched.
             child.name = fname
+            if not is_missing_input_value(child_input_path):
+                child.validation_input_path = cast("InputPath", child_input_path)
             children.append(child)
 
         return GroupNode(
