@@ -11,7 +11,7 @@ import contextlib
 import json
 import math
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path as FsPath
@@ -2146,9 +2146,9 @@ def _validate_seed_against_node(
         return []
     if isinstance(node, GroupNode):
         from pydantic_studio.types.aliases import (
+            field_input_paths,
             input_value_or_missing_for_field,
             is_missing_input_value,
-            top_level_input_keys,
         )
 
         if isinstance(seed, BaseModel):
@@ -2168,14 +2168,13 @@ def _validate_seed_against_node(
         errors: list[str] = []
         fields = node.schema_class.model_fields
         if node.schema_class.model_config.get("extra") == "forbid":
-            allowed_keys = {
-                key
+            input_paths = tuple(
+                path
                 for field_name, field_info in fields.items()
-                for key in top_level_input_keys(field_name, field_info)
-            }
-            for key in data:
-                if key not in allowed_keys:
-                    errors.append(f"extra seed field {key!r} is not permitted")
+                for path in field_input_paths(field_name, field_info)
+            )
+            for path in _extra_seed_field_paths(data, input_paths):
+                errors.append(f"extra seed field {path!r} is not permitted")
         for child in node.fields:
             field_info = fields.get(child.name)
             if field_info is None:
@@ -2307,6 +2306,46 @@ def _validate_seed_against_node(
             none_is_absent=none_is_absent,
         )
     return _validate_value_against_node(node, seed)
+
+
+def _extra_seed_field_paths(
+    seed: object,
+    input_paths: tuple[tuple[str | int, ...], ...],
+    prefix: str = "",
+) -> list[str]:
+    paths: list[str] = []
+    entries: Iterable[tuple[Any, Any]]
+    if isinstance(seed, Mapping):
+        entries = seed.items()
+    elif (
+        isinstance(seed, Sequence)
+        and not isinstance(seed, str | bytes | bytearray)
+    ):
+        entries = enumerate(seed)
+    else:
+        return paths
+
+    for key, value in entries:
+        key_str = str(key)
+        path = f"{prefix}{key_str}"
+        matched_tails = tuple(
+            input_path[1:]
+            for input_path in input_paths
+            if input_path and _input_path_segment_matches_seed_key(input_path[0], key)
+        )
+        if not matched_tails:
+            paths.append(path)
+            continue
+        if any(not tail for tail in matched_tails):
+            continue
+        paths.extend(_extra_seed_field_paths(value, matched_tails, f"{path}."))
+    return paths
+
+
+def _input_path_segment_matches_seed_key(segment: str | int, key: Any) -> bool:
+    if isinstance(segment, str):
+        return str(key) == segment
+    return key == segment
 
 
 def _build_seeded_node(

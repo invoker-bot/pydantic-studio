@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel, Field, PlainValidator
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, PlainValidator
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.validation import ValidationResult
@@ -89,6 +89,29 @@ class NestedProfile(BaseModel):
 
 class NestedProfileSchema(BaseModel):
     profile: NestedProfile = Field(default_factory=NestedProfile)
+
+
+class AliasPathProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str = Field(default="secret", validation_alias=AliasPath("auth", "api-key"))
+
+
+class AliasPathProfileSchema(BaseModel):
+    profile: AliasPathProfile = Field(default_factory=AliasPathProfile)
+
+
+class AliasPathIndexedProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str = Field(
+        default="secret",
+        validation_alias=AliasPath("auth", 0, "api-key"),
+    )
+
+
+class AliasPathIndexedProfileSchema(BaseModel):
+    profile: AliasPathIndexedProfile = Field(default_factory=AliasPathIndexedProfile)
 
 
 def _reject_bad_profile(value: Any) -> NestedProfile:
@@ -409,6 +432,40 @@ def test_set_value_rejects_invalid_nested_group_field_without_mutating() -> None
     assert result.ok is False
     assert result.errors == ("port: must be >= 1",)
     assert tree.to_instance().profile == NestedProfile(host="old.local", port=5432)
+    assert tree.snapshots == []
+
+
+def test_set_value_rejects_extra_alias_path_seed_field_without_mutating() -> None:
+    tree = build_form_tree(
+        AliasPathProfileSchema,
+        existing={"profile": {"auth": {"api-key": "old"}}},
+    )
+
+    result = tree.set_value(
+        "profile",
+        {"auth": {"api-key": "rotated", "stale": "ignored"}},
+    )
+
+    assert result.ok is False
+    assert any("extra seed field 'auth.stale'" in error for error in result.errors)
+    assert tree.to_instance().profile.api_key == "old"
+    assert tree.snapshots == []
+
+
+def test_set_value_rejects_extra_alias_path_index_seed_field_without_mutating() -> None:
+    tree = build_form_tree(
+        AliasPathIndexedProfileSchema,
+        existing={"profile": {"auth": [{"api-key": "old"}]}},
+    )
+
+    result = tree.set_value(
+        "profile",
+        {"auth": [{"api-key": "rotated", "stale": "ignored"}]},
+    )
+
+    assert result.ok is False
+    assert any("extra seed field 'auth.0.stale'" in error for error in result.errors)
+    assert tree.to_instance().profile.api_key == "old"
     assert tree.snapshots == []
 
 
