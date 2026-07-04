@@ -53,6 +53,11 @@ class _WithNonFiniteFloat(BaseModel):
     value: float = float("nan")
 
 
+class _WithFragileExcludeIf(BaseModel):
+    name: str = "alpha"
+    count: int | None = Field(default=None, exclude_if=lambda value: value > 0)
+
+
 class _WithAnyPayload(BaseModel):
     payload: Any = None
 
@@ -178,6 +183,28 @@ def test_api_mutations_set_value_returns_updated_tree() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["validation"] == {"ok": True, "errors": []}
+    name_field = next(f for f in body["tree"]["root"]["fields"] if f["name"] == "name")
+    assert name_field["value"] == "after"
+
+
+def test_api_mutations_output_type_error_returns_validation_envelope() -> None:
+    tree = build_form_tree(_WithFragileExcludeIf)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/mutations",
+        json={"op": "set_value", "path": "name", "value": "after"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"] == {"ok": True, "errors": []}
+    assert body["validation"]["ok"] is False
+    assert any(
+        "'>' not supported" in error["message"]
+        for error in body["validation"]["errors"]
+    )
     name_field = next(f for f in body["tree"]["root"]["fields"] if f["name"] == "name")
     assert name_field["value"] == "after"
 

@@ -165,7 +165,7 @@ def validation_envelope(tree: FormTree) -> dict[str, Any]:
                 for err in e.errors()
             ],
         }
-    except ValueError as e:
+    except (ValueError, TypeError) as e:
         return {"ok": False, "errors": [{"path": "", "message": str(e)}]}
     return {"ok": True, "errors": []}
 
