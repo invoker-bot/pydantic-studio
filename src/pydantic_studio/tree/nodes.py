@@ -2498,6 +2498,8 @@ def _reset_group_to_schema_defaults(group: GroupNode) -> None:
 
 def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
     if isinstance(node, AnyValueNode):
+        if node.serializer_field_info is not None:
+            return data
         return _json_safe_any_value(node.value)
     if isinstance(node, GroupNode) and isinstance(data, dict):
         out = dict(data)
@@ -2506,6 +2508,8 @@ def _overlay_any_output_values(data: Any, node: Any, *, by_alias: bool) -> Any:
             if field_info is None:
                 continue
             if _field_excluded_for_value(field_info, child.to_python()):
+                continue
+            if _schema_field_has_serializer(node.schema_class, child.name):
                 continue
             key = _field_output_key(child.name, field_info, by_alias=by_alias)
             if key in out:

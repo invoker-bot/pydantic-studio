@@ -2,16 +2,34 @@ from __future__ import annotations
 
 import json
 import tomllib
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, PlainSerializer, field_serializer
 
 from pydantic_studio import build_form_tree, load_yaml
 
 
 class _AnyConfig(BaseModel):
     payload: Any = None
+
+
+_SerializedAny = Annotated[
+    Any,
+    PlainSerializer(lambda value: f"SER:{value['secret']}", return_type=str),
+]
+
+
+class _SerializedAnyConfig(BaseModel):
+    payload: _SerializedAny = {"secret": "raw"}
+
+
+class _FieldSerializedAnyConfig(BaseModel):
+    payload: Any = {"secret": "raw"}
+
+    @field_serializer("payload")
+    def serialize_payload(self, value: Any) -> str:
+        return f"SER:{value['secret']}"
 
 
 class _OpaqueValue:
@@ -39,6 +57,26 @@ def test_save_json_serializes_non_json_native_any_value(tmp_path) -> None:
     save_json(_tree_with_opaque_any(), out)
 
     assert json.loads(out.read_text(encoding="utf-8")) == {"payload": "opaque-value"}
+
+
+def test_save_json_preserves_annotated_any_serializer_output(tmp_path) -> None:
+    from pydantic_studio.io.json_ import save_json
+
+    out = tmp_path / "config.json"
+
+    save_json(build_form_tree(_SerializedAnyConfig), out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {"payload": "SER:raw"}
+
+
+def test_save_json_preserves_any_field_serializer_output(tmp_path) -> None:
+    from pydantic_studio.io.json_ import save_json
+
+    out = tmp_path / "config.json"
+
+    save_json(build_form_tree(_FieldSerializedAnyConfig), out)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {"payload": "SER:raw"}
 
 
 def test_save_yaml_serializes_non_json_native_any_value(tmp_path) -> None:
