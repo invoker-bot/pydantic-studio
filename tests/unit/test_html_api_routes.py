@@ -548,6 +548,28 @@ def test_api_tree_disables_readonly_undo_for_lossless_any_snapshot_state() -> No
     assert response.json()["history"] == {"can_undo": False, "can_redo": False}
 
 
+def test_api_tree_readonly_history_supports_local_schema_classes() -> None:
+    class LocalChild(BaseModel):
+        token: str = "child"
+
+    class LocalConfig(BaseModel):
+        child: LocalChild = Field(default_factory=LocalChild)
+
+    tree = build_form_tree(LocalConfig)
+    assert tree.set_value("child.token", "edited").ok is True
+    server = StudioServer(
+        tree=tree,
+        save_path=None,
+        readonly_paths={"child.token"},
+    )
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.get("/api/tree")
+
+    assert response.status_code == 200
+    assert response.json()["history"] == {"can_undo": False, "can_redo": False}
+
+
 def test_api_tree_disables_readonly_redo_when_next_snapshot_changes_readonly_path() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     assert tree.set_value("name", "beta").ok is True

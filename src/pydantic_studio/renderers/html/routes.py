@@ -83,11 +83,11 @@ def _history_target_root(tree: Any, op: str) -> Any | None:
     if op == "undo":
         if tree.cursor == 0:
             return None
-        return _snap.restore(tree.snapshots[tree.cursor - 1])
+        return _snap.restore(tree.snapshots[tree.cursor - 1], tree.schema_class)
     if op == "redo":
         if tree.cursor + 1 >= len(tree.snapshots):
             return None
-        return _snap.restore(tree.snapshots[tree.cursor + 1])
+        return _snap.restore(tree.snapshots[tree.cursor + 1], tree.schema_class)
     return None
 
 
