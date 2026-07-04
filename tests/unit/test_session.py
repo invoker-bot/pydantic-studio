@@ -27,6 +27,10 @@ class _OpaqueAnySchema(BaseModel):
     value: Any = None
 
 
+class _TupleStringKeyDictSchema(BaseModel):
+    routes: dict[tuple[str, str], str]
+
+
 class _OpaqueValue:
     def __str__(self) -> str:
         return "opaque-value"
@@ -83,6 +87,25 @@ def test_submit_success_resets_dirty_baseline() -> None:
 
     assert result == SubmitResult(ok=True, outcome=EditOutcome("submitted"))
     assert session.dirty is False
+
+
+def test_submit_without_save_path_rejects_collapsed_mapping_output_keys() -> None:
+    tree = build_form_tree(
+        _TupleStringKeyDictSchema,
+        existing={"routes": {("a,b", "c"): "first", ("a", "b,c"): "second"}},
+    )
+    session = EditSession(tree=tree)
+
+    result = session.submit()
+
+    assert result.ok is False
+    assert result.outcome is None
+    assert result.paths == ()
+    assert result.errors == (
+        "duplicate JSON key 'a,b,c' after mapping key normalization",
+    )
+    assert session.outcome is None
+    assert session.done is False
 
 
 def test_submit_after_success_is_idempotent_and_does_not_rewrite(

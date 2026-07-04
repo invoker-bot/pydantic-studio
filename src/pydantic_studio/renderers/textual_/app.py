@@ -186,7 +186,7 @@ class StudioApp(App):
     def action_save(self) -> None:
         """Ctrl+S — submit the session.
 
-        Validates via ``to_instance``; on success writes ``save_path``
+        Validates the materialized output; on success writes ``save_path``
         (when configured) and exits with a ``submitted`` outcome — the
         caller persists trees edited without a ``save_path``. On
         validation failure the ErrorsScreen lists every problem and,

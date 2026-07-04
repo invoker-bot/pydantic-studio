@@ -87,7 +87,7 @@ class EditSession:
                         errors=(f"could not save to {self.save_path}: {exc}",),
                     )
             else:
-                self.tree.to_instance()
+                self.tree.to_output_python(by_alias=True)
         except ValidationFailedError as exc:
             return SubmitResult(
                 ok=False,
@@ -101,6 +101,8 @@ class EditSession:
                 for err in exc.errors()
             )
             return SubmitResult(ok=False, errors=errors, paths=paths)
+        except ValueError as exc:
+            return SubmitResult(ok=False, errors=(str(exc),))
 
         self._initial_state = _session_state(self.tree)
         self.outcome = EditOutcome("submitted")
