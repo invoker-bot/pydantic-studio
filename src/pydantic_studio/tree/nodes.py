@@ -958,11 +958,15 @@ class PathNode(FormNode):
     OS-portable — `Path("/etc/x")` becomes `WindowsPath` on Windows, which
     breaks equality on round-trip across platforms. ``set_value`` accepts
     either a string or a ``Path`` instance and normalizes to ``str``.
+    ``target_type_name`` records the original pathlib annotation so
+    ``to_python`` can rebuild ``PureWindowsPath`` on POSIX and other
+    non-native path flavors.
     """
 
     kind: Literal["path"] = "path"
     value: str | None = None
     default: str | None = None
+    target_type_name: str = "pathlib.Path"
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
@@ -985,11 +989,10 @@ class PathNode(FormNode):
         return ()
 
     def to_python(self) -> Any:
-        from pathlib import Path as _Path
-
         if self.value is None:
             return None
-        return _Path(self.value)
+        target = _resolve_type_name(self.target_type_name)
+        return target(self.value)
 
 
 class UuidNode(FormNode):

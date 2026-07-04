@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, SecretBytes, SecretStr
@@ -14,6 +14,10 @@ from pydantic_studio import BytesNode, PathNode, PatternNode, SecretNode, UuidNo
 class WithPath(BaseModel):
     home: Path = Path("/home/user")
     workdir: Path = Path("/tmp/work")
+
+
+class WithPureWindowsPath(BaseModel):
+    config_path: PureWindowsPath = PureWindowsPath("C:/app/config.yaml")
 
 
 class TestPathNode:
@@ -73,6 +77,24 @@ class TestPathNode:
         # PathNode stores as string regardless of input form.
         home = tree.root.find("home")
         assert isinstance(home.value, str)
+
+    def test_to_instance_preserves_pure_windows_path_annotation(self) -> None:
+        tree = build_form_tree(WithPureWindowsPath)
+
+        instance = tree.to_instance()
+
+        assert instance.config_path == PureWindowsPath("C:/app/config.yaml")
+        assert isinstance(instance.config_path, PureWindowsPath)
+
+    def test_undo_preserves_pure_windows_path_annotation(self) -> None:
+        tree = build_form_tree(WithPureWindowsPath)
+        assert tree.set_value("config_path", "D:/app/config.yaml").ok
+
+        assert tree.undo()
+        instance = tree.to_instance()
+
+        assert instance.config_path == PureWindowsPath("C:/app/config.yaml")
+        assert isinstance(instance.config_path, PureWindowsPath)
 
 
 class WithUuid(BaseModel):

@@ -170,6 +170,7 @@ export const PathNodeSchema = NodeBase.extend({
   kind: z.literal("path"),
   value: z.string().nullable(),
   default: z.string().nullable(),
+  target_type_name: z.string(),
 });
 
 export const UUIDNodeSchema = NodeBase.extend({

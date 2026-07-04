@@ -45,6 +45,7 @@ class PathBuilder:
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> Any:
         from pydantic_studio.tree.nodes import PathNode as _PathNode
 
+        unwrapped = strip_annotated(type_)
         default = _path_to_str(field_default(field_info))
         existing_v = _path_to_str(existing)
         return _PathNode(
@@ -53,6 +54,7 @@ class PathBuilder:
             required=field_info.is_required(),
             value=existing_v if existing_v is not None else default,
             default=default,
+            target_type_name=f"{unwrapped.__module__}.{unwrapped.__name__}",
         )
 
 
