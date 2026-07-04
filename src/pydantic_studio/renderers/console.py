@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from pydantic_studio.exceptions import CancelledByUser
+from pydantic_studio.exceptions import CancelledByUser, PydanticStudioError
 from pydantic_studio.io._json_strict import loads_strict_json
 from pydantic_studio.outcome import EditOutcome
 from pydantic_studio.renderers.textual_.widgets.cells.parse import parse_for_kind
@@ -189,7 +189,11 @@ def _edit_mapping(
     while len(node.entries) > desired:
         tree.remove_entry(path, len(node.entries) - 1)
     while len(node.entries) < desired:
-        key = _prompt_new_mapping_key(path, node, input_func, print_func)
+        try:
+            key = _prompt_new_mapping_key(path, node, input_func, print_func)
+        except PydanticStudioError as exc:
+            print_func(str(exc) or "cannot add entry")
+            break
         result = tree.add_entry(path, key)
         if not result.ok:
             print_func("; ".join(result.errors) or "cannot add entry")

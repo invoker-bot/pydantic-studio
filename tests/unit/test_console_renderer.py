@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from pydantic_studio import build_form_tree, load_yaml
 from pydantic_studio.outcome import EditOutcome
@@ -19,6 +20,12 @@ class PromptSchema(BaseModel):
 
 class PromptAnySchema(BaseModel):
     payload: Any = None
+
+
+class PromptUnsupportedKeySchema(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    callbacks: dict[Callable[[], None], str]
 
 
 class ConsoleEmail(BaseModel):
@@ -107,6 +114,23 @@ def test_console_any_preserves_non_standard_json_as_plain_text() -> None:
         ok, parsed = _parse_node_value(node, raw)
         assert ok is True
         assert parsed == raw
+
+
+def test_console_reports_unsupported_mapping_key_without_crashing() -> None:
+    tree = build_form_tree(PromptUnsupportedKeySchema)
+    input_func, _ = _input_from(["1"])
+    lines: list[str] = []
+
+    outcome = run_console_app(
+        tree,
+        None,
+        input_func=input_func,
+        print_func=lines.append,
+    )
+
+    assert outcome == EditOutcome(status="submitted")
+    assert any("No NodeBuilder registered" in line for line in lines)
+    assert lines[-1] == "PromptUnsupportedKeySchema(callbacks={})"
 
 
 def test_console_prompts_for_root_variant_before_fields(tmp_path) -> None:
