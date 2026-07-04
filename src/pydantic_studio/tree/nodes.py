@@ -304,6 +304,11 @@ def _encode_any_snapshot_value(value: Any) -> dict[str, Any]:
     if value is None or isinstance(value, (str, int, float, bool)):
         return {"type": "scalar", "value": value}
     if hasattr(value, "get_secret_value"):
+        secret_value = value.get_secret_value()
+        if isinstance(secret_value, str):
+            return {"type": "secret_str", "value": secret_value}
+        if isinstance(secret_value, (bytes, bytearray)):
+            return {"type": "secret_bytes", "value": bytes(secret_value).hex()}
         return {"type": "string", "value": "**********"}
     return {"type": "string", "value": str(value)}
 
@@ -333,6 +338,19 @@ def _decode_any_snapshot_value(value: Any) -> Any:
             with contextlib.suppress(ValueError):
                 return bytes.fromhex(raw)
         return b""
+    if value_type == "secret_str":
+        from pydantic import SecretStr
+
+        raw = value.get("value")
+        return SecretStr(raw if isinstance(raw, str) else "")
+    if value_type == "secret_bytes":
+        from pydantic import SecretBytes
+
+        raw = value.get("value")
+        if isinstance(raw, str):
+            with contextlib.suppress(ValueError):
+                return SecretBytes(bytes.fromhex(raw))
+        return SecretBytes(b"")
     if value_type == "float":
         raw = value.get("value")
         if raw == "nan":

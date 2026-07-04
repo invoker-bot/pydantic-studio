@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretBytes, SecretStr
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import AnyValueNode, MappingNode, SequenceNode
@@ -230,3 +230,37 @@ def test_any_field_round_trip_through_json_snapshot():
     )
     inst = restored.to_instance()
     assert inst.params == payload
+
+
+def test_any_secret_mapping_keys_round_trip_through_snapshot() -> None:
+    from pydantic_studio.tree import snapshots as _snap
+
+    payload = {
+        "secret_keys": {
+            SecretStr("alpha"): "alpha value",
+            SecretStr("beta"): "beta value",
+        },
+        "secret_byte_keys": {
+            SecretBytes(b"alpha"): "alpha value",
+            SecretBytes(b"beta"): "beta value",
+        },
+    }
+    tree = build_form_tree(_RepairableAnyModel, existing={"payload": payload})
+
+    restored = _snap.restore(_snap.take(tree.root))
+    value = restored.find("payload").value
+
+    assert {
+        key.get_secret_value(): item
+        for key, item in value["secret_keys"].items()
+    } == {
+        "alpha": "alpha value",
+        "beta": "beta value",
+    }
+    assert {
+        key.get_secret_value(): item
+        for key, item in value["secret_byte_keys"].items()
+    } == {
+        b"alpha": "alpha value",
+        b"beta": "beta value",
+    }

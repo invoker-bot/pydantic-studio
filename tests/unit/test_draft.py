@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretBytes, SecretStr
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server
@@ -46,6 +46,54 @@ def test_save_and_load_draft_round_trips_any_mapping_with_colliding_json_keys(
     reloaded = load_draft(out, AnyDraftModel)
 
     assert reloaded.to_python() == {"payload": original, "name": "ok"}
+
+
+def test_save_and_load_draft_round_trips_any_secret_mapping_keys(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.tree.draft import load_draft, save_draft
+
+    original = {
+        SecretStr("alpha"): "alpha value",
+        SecretStr("beta"): "beta value",
+    }
+    out = tmp_path / "draft.json"
+    tree = build_form_tree(AnyDraftModel, existing={"payload": original})
+
+    save_draft(tree, out)
+    reloaded = load_draft(out, AnyDraftModel)
+
+    restored = reloaded.root.find("payload").value
+    assert {
+        key.get_secret_value(): value for key, value in restored.items()
+    } == {
+        "alpha": "alpha value",
+        "beta": "beta value",
+    }
+
+
+def test_save_and_load_draft_round_trips_any_secret_bytes_mapping_keys(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.tree.draft import load_draft, save_draft
+
+    original = {
+        SecretBytes(b"alpha"): "alpha value",
+        SecretBytes(b"beta"): "beta value",
+    }
+    out = tmp_path / "draft.json"
+    tree = build_form_tree(AnyDraftModel, existing={"payload": original})
+
+    save_draft(tree, out)
+    reloaded = load_draft(out, AnyDraftModel)
+
+    restored = reloaded.root.find("payload").value
+    assert {
+        key.get_secret_value(): value for key, value in restored.items()
+    } == {
+        b"alpha": "alpha value",
+        b"beta": "beta value",
+    }
 
 
 def test_load_draft_preserves_legacy_any_mapping_that_matches_snapshot_marker(
