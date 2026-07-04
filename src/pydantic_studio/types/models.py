@@ -189,7 +189,7 @@ class GroupBuilder:
         if validator_fields or has_model_validators:
             validation_seed = (
                 seed
-                if _is_root_model(model_type)
+                if has_model_validators or _is_root_model(model_type)
                 else _canonical_existing_input(model_type, existing_dict)
             )
             validated_seed = _validated_existing_model(model_type, validation_seed)

@@ -21,6 +21,7 @@ import pytest
 from pydantic import (
     AfterValidator,
     BaseModel,
+    ConfigDict,
     PlainSerializer,
     PlainValidator,
     SecretStr,
@@ -230,6 +231,20 @@ class _ModelValidatorNormalizing(BaseModel):
         return self
 
 
+class _ModelBeforeLegacyInput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    tag: str = "<default>"
+    leverage: int = 1
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_tag(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "tag" not in data and "legacy_tag" in data:
+            return {**data, "tag": data["legacy_tag"]}
+        return data
+
+
 def test_existing_wire_value_is_parsed_into_runtime_form() -> None:
     tree = build_form_tree(_Vault, existing={"api_key": "ENC[real]"})
     assert tree._resolve_path("api_key").value == "real"
@@ -434,6 +449,17 @@ def test_model_validator_transform_applies_to_existing_values() -> None:
     assert tree._resolve_path("tag").value == "<raw>"
     tree.set_value("leverage", 5)
     assert tree.to_output_python(by_alias=True) == {"tag": "<raw>", "leverage": 5}
+
+
+def test_model_before_validator_sees_legacy_existing_keys() -> None:
+    tree = build_form_tree(
+        _ModelBeforeLegacyInput,
+        existing={"legacy_tag": "raw", "leverage": 2},
+    )
+
+    assert tree._resolve_path("tag").value == "raw"
+    tree.set_value("leverage", 5)
+    assert tree.to_output_python(by_alias=True) == {"tag": "raw", "leverage": 5}
 
 
 def test_transforming_bytes_output_preserves_schema_serializer() -> None:
