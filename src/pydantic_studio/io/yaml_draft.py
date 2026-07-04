@@ -208,8 +208,11 @@ def _annotation_with_metadata(field_info: Any) -> Any:
 
 
 def _to_draft_mapping_key(node: Any) -> Any:
+    value = node.to_python()
+    serialized = _schema_serialized_draft_value(node, value)
+    if serialized is not _NO_SCHEMA_SERIALIZER:
+        return _json_safe_draft_mapping_key(serialized)
     if isinstance(node, BytesNode):
-        value = node.to_python()
         if value is None:
             return None
         return bytes(value).hex()

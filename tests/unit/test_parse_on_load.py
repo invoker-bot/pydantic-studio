@@ -142,6 +142,11 @@ class _VaultMap(BaseModel):
     leverage: int = 1
 
 
+class _SecretKeyVault(BaseModel):
+    api_keys: dict[_EncryptedSecret, int]
+    leverage: int = 1
+
+
 class _OptionalVaultList(BaseModel):
     api_keys: list[_EncryptedSecret | None]
     leverage: int = 1
@@ -388,6 +393,28 @@ def test_transforming_bytes_mapping_key_preserves_schema_serializer() -> None:
     assert blobs.entries[0][0].value == b"\xaa"
     tree.set_value("leverage", 5)
     assert tree.to_output_python(by_alias=True)["blobs"] == {"ENC_BYTES[aa]": 1}
+
+
+def test_transforming_secret_mapping_key_preserves_schema_serializer(
+    tmp_path,
+) -> None:
+    path = tmp_path / "vault.yaml"
+    tree = build_form_tree(
+        _SecretKeyVault,
+        existing={"api_keys": {"ENC[primary]": 1}, "leverage": 2},
+    )
+
+    api_keys = tree._resolve_path("api_keys")
+    assert api_keys.entries[0][0].value == "primary"
+    tree.set_value("leverage", 5)
+    save_yaml(tree, path)
+
+    assert "ENC[primary]" in path.read_text(encoding="utf-8")
+    reloaded = load_yaml(path, _SecretKeyVault)
+    assert {
+        key.get_secret_value(): value
+        for key, value in reloaded.root.find("api_keys").to_python().items()
+    } == {"primary": 1}
 
 
 def test_bytes_field_serializer_output_is_not_overlaid_with_hex() -> None:

@@ -2714,6 +2714,10 @@ def _plain_secret_output_value(node: SecretNode, *, mask: bool) -> Any:
     return bytes(node.value).hex()
 
 
+def _secret_node_uses_plain_output(node: SecretNode) -> bool:
+    return node.validation_field_info is None and node.serializer_field_info is None
+
+
 def _masked_secret_mapping_key(index: int) -> str:
     return "**********" if index == 0 else f"**********#{index + 1}"
 
@@ -2932,8 +2936,15 @@ def _mapping_output_key_from_annotation(key_node: Any, key_annotation: Any) -> A
         key_annotation,
     ):
         return _json_safe_any_key(key_node.to_python())
-    if isinstance(key_node, SecretNode) and key_node.validation_field_info is None:
+    if isinstance(key_node, SecretNode) and _secret_node_uses_plain_output(key_node):
         return _json_safe_any_key(_plain_secret_output_value(key_node, mask=False))
+    if getattr(key_node, "serializer_field_info", None) is not None:
+        output_key = _mapping_output_key_from_validated_annotation(
+            key_node,
+            key_annotation,
+        )
+        if output_key is not _MISSING_KEY:
+            return output_key
 
     raw_key = key_node.to_python()
     try:
@@ -3040,7 +3051,7 @@ def _overlay_plain_secret_output_values(
     if isinstance(node, MappingNode) and isinstance(data, dict):
         if any(
             isinstance(key_node, SecretNode)
-            and key_node.validation_field_info is None
+            and _secret_node_uses_plain_output(key_node)
             for key_node, _ in node.entries
         ):
             value_annotation = _mapping_value_annotation(node)
@@ -3049,7 +3060,7 @@ def _overlay_plain_secret_output_values(
             for key_node, value_node in node.entries:
                 if (
                     isinstance(key_node, SecretNode)
-                    and key_node.validation_field_info is None
+                    and _secret_node_uses_plain_output(key_node)
                 ):
                     if mask:
                         target_key = _masked_secret_mapping_key(masked_secret_index)
@@ -3091,7 +3102,7 @@ def _overlay_plain_secret_output_values(
             )
             if (
                 isinstance(key_node, SecretNode)
-                and key_node.validation_field_info is None
+                and _secret_node_uses_plain_output(key_node)
             ):
                 secret_key = _plain_secret_output_value(key_node, mask=mask)
                 if secret_key != output_key:
