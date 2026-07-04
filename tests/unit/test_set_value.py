@@ -7,7 +7,15 @@ from decimal import Decimal
 from typing import Annotated, Any
 
 import pytest
-from pydantic import AliasPath, BaseModel, ConfigDict, Field, PlainValidator, RootModel
+from pydantic import (
+    AliasPath,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainValidator,
+    RootModel,
+    model_validator,
+)
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.validation import ValidationResult
@@ -107,6 +115,25 @@ class AliasPathProfile(BaseModel):
 
 class AliasPathProfileSchema(BaseModel):
     profile: AliasPathProfile = Field(default_factory=AliasPathProfile)
+
+
+class ModelBeforeForbidExtraProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tag: str = "default"
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_tag(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "tag" not in data and "legacy_tag" in data:
+            return {"tag": data["legacy_tag"]}
+        return data
+
+
+class ModelBeforeForbidExtraProfileSchema(BaseModel):
+    profile: ModelBeforeForbidExtraProfile = Field(
+        default_factory=ModelBeforeForbidExtraProfile,
+    )
 
 
 class AliasPathIndexedProfile(BaseModel):
@@ -468,6 +495,17 @@ def test_set_value_rejects_extra_alias_path_seed_field_without_mutating() -> Non
     assert any("extra seed field 'auth.stale'" in error for error in result.errors)
     assert tree.to_instance().profile.api_key == "old"
     assert tree.snapshots == []
+
+
+def test_set_value_allows_model_before_validator_to_consume_extra_seed_key() -> None:
+    tree = build_form_tree(ModelBeforeForbidExtraProfileSchema)
+
+    result = tree.set_value("profile", {"legacy_tag": "raw"})
+
+    assert result.ok is True
+    assert result.errors == ()
+    assert tree.root.find("profile").find("tag").value == "raw"
+    assert tree.to_instance().profile.tag == "raw"
 
 
 @pytest.mark.parametrize("seed", [{"auth": "bad"}, {"auth": []}])

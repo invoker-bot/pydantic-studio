@@ -1883,6 +1883,17 @@ def _schema_has_model_serializer(schema_class: type[BaseModel]) -> bool:
     return bool(serializers)
 
 
+def _schema_has_pre_input_model_validator(schema_class: type[BaseModel]) -> bool:
+    decorators = getattr(schema_class, "__pydantic_decorators__", None)
+    validators = getattr(decorators, "model_validators", None)
+    if not validators:
+        return False
+    return any(
+        getattr(getattr(decorator, "info", None), "mode", None) in {"before", "wrap"}
+        for decorator in validators.values()
+    )
+
+
 def _bytes_node_uses_schema_output(node: Any, annotation: Any | None = None) -> bool:
     if not isinstance(node, BytesNode):
         return False
@@ -2264,7 +2275,10 @@ def _validate_seed_against_node(
             ]
         errors: list[str] = []
         fields = node.schema_class.model_fields
-        if node.schema_class.model_config.get("extra") == "forbid":
+        if (
+            node.schema_class.model_config.get("extra") == "forbid"
+            and not _schema_has_pre_input_model_validator(node.schema_class)
+        ):
             input_paths = tuple(
                 path
                 for field_name, field_info in fields.items()
