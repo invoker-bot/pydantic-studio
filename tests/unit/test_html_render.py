@@ -46,9 +46,9 @@ def test_coerce_passes_through_yaml_native_temporals() -> None:
     assert _coerce_to_yaml_safe(dt) is dt
 
 
-def test_coerce_passes_through_bytes() -> None:
+def test_coerce_serializes_bytes_as_saved_hex() -> None:
     b = b"\xde\xad\xbe\xef"
-    assert _coerce_to_yaml_safe(b) is b
+    assert _coerce_to_yaml_safe(b) == "deadbeef"
 
 
 def test_coerce_str_enum_unwraps_to_str() -> None:
@@ -124,6 +124,19 @@ def test_render_yaml_preview_survives_non_utf8_bytes_field() -> None:
     out = render_yaml_preview(tree)
     assert "name: demo" in out
     assert not out.startswith("<preview error")
+    assert "salt: deadbeef" in out
+    assert "!!binary" not in out
+
+
+def test_render_yaml_preview_fallback_serializes_bytes_as_saved_hex() -> None:
+    class M(BaseModel):
+        required_field: str
+        salt: bytes = b"\xde\xad\xbe\xef"
+
+    out = render_yaml_preview(build_form_tree(M))
+
+    assert "salt: deadbeef" in out
+    assert "!!binary" not in out
 
 
 def test_render_yaml_preview_inlines_enum_value() -> None:

@@ -52,7 +52,9 @@ def _coerce_to_yaml_safe(obj: Any) -> Any:
     """Recursively convert Python objects to YAML-representable forms.
 
     ruamel.yaml natively handles str/int/float/bool/None/list/dict/
-    date/datetime/bytes. Everything else (Enum incl. StrEnum/IntEnum,
+    date/datetime. Bytes are rendered as hex to match persisted config
+    output instead of YAML's ``!!binary`` representation. Everything else
+    (Enum incl. StrEnum/IntEnum,
     Decimal, UUID, time, timedelta, Path, HttpUrl, IPvXAddress, etc.)
     raises ``RepresenterError`` — pre-flatten with ``str()`` here so the
     preview survives. The legacy renderer skipped this step and crashed
@@ -75,9 +77,9 @@ def _coerce_to_yaml_safe(obj: Any) -> Any:
         # StrEnum.value / IntEnum.value are plain str/int (not the enum
         # itself), so this unwraps cleanly. Otherwise fall to str(member).
         return obj.value if isinstance(obj.value, (str, int, float, bool)) else str(obj)
-    if obj is None or isinstance(
-        obj, (str, int, float, bool, bytes, bytearray, date, datetime)
-    ):
+    if isinstance(obj, (bytes, bytearray)):
+        return bytes(obj).hex()
+    if obj is None or isinstance(obj, (str, int, float, bool, date, datetime)):
         return obj
     return str(obj)
 
@@ -117,7 +119,7 @@ def _coerce_mapping_key_to_yaml_safe(key: Any) -> Any:
     safe_key = _coerce_to_yaml_safe(key)
     if safe_key is None or isinstance(
         safe_key,
-        (str, int, float, bool, bytes, bytearray, date, datetime),
+        (str, int, float, bool, date, datetime),
     ):
         return safe_key
     return str(safe_key)
