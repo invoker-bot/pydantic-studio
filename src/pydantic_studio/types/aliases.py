@@ -25,9 +25,7 @@ def flat_field_input_keys(field_name: str, field_info: FieldInfo) -> tuple[str, 
 
 def field_input_paths(field_name: str, field_info: FieldInfo) -> tuple[InputPath, ...]:
     """Return mapping paths accepted as input for a model field."""
-    paths: list[InputPath] = [(field_name,)]
-    if field_info.alias:
-        paths.append((field_info.alias,))
+    paths: list[InputPath] = []
 
     validation_alias = field_info.validation_alias
     if isinstance(validation_alias, str):
@@ -41,10 +39,14 @@ def field_input_paths(field_name: str, field_info: FieldInfo) -> tuple[InputPath
             elif isinstance(choice, AliasPath):
                 paths.append(tuple(choice.path))
 
+    if field_info.alias:
+        paths.append((field_info.alias,))
+
     serialization_alias = getattr(field_info, "serialization_alias", None)
     if isinstance(serialization_alias, str):
         paths.append((serialization_alias,))
 
+    paths.append((field_name,))
     return tuple(dict.fromkeys(paths))
 
 

@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from pydantic_studio.exceptions import ValidationFailedError
 from pydantic_studio.tree.builder import build_form_tree
@@ -102,3 +102,28 @@ def test_saved_serialization_aliases_reload_across_formats(tmp_path: Path) -> No
 
         assert "apiKey" in path.read_text(encoding="utf-8")
         assert load_config(path, AliasConfig).to_instance().api_key == "rotated"
+
+
+def test_load_config_prefers_alias_over_field_name_across_formats(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio import load_config
+
+    class AliasConfig(BaseModel):
+        model_config = ConfigDict(populate_by_name=True)
+
+        api_key: str = Field(default="secret", alias="api-key")
+
+    contents = {
+        "yaml": 'api_key: field-name\napi-key: alias\n',
+        "toml": 'api_key = "field-name"\napi-key = "alias"\n',
+        "json": '{"api_key": "field-name", "api-key": "alias"}\n',
+    }
+
+    for suffix, content in contents.items():
+        path = tmp_path / f"config.{suffix}"
+        path.write_text(content, encoding="utf-8")
+
+        loaded = load_config(path, AliasConfig)
+
+        assert loaded.to_instance().api_key == "alias"
