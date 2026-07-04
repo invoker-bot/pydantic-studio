@@ -81,7 +81,7 @@ class EditSession:
             if self.save_path is not None:
                 try:
                     save_config(self.tree, self.save_path)
-                except (OSError, ValueError) as exc:
+                except (OSError, TypeError, ValueError) as exc:
                     return SubmitResult(
                         ok=False,
                         errors=(f"could not save to {self.save_path}: {exc}",),

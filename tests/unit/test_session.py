@@ -27,6 +27,11 @@ class _OpaqueAnySchema(BaseModel):
     value: Any = None
 
 
+class _FragileExcludeIfSchema(BaseModel):
+    name: str = "alpha"
+    count: int | None = Field(default=None, exclude_if=lambda value: value > 0)
+
+
 class _TupleStringKeyDictSchema(BaseModel):
     routes: dict[tuple[str, str], str]
 
@@ -170,6 +175,24 @@ def test_submit_write_failure_leaves_outcome_unset(tmp_path: Path) -> None:
     assert "could not save" in result.errors[0]
     assert session.outcome is None
     assert session.done is False
+
+
+def test_submit_save_path_type_error_is_reported_as_save_failure(tmp_path: Path) -> None:
+    out = tmp_path / "config.yaml"
+    tree = build_form_tree(_FragileExcludeIfSchema)
+    session = EditSession(tree=tree, save_path=out)
+
+    result = session.submit()
+
+    assert result.ok is False
+    assert result.outcome is None
+    assert result.paths == ()
+    assert result.errors
+    assert result.errors[0].startswith(f"could not save to {out}: ")
+    assert "'>' not supported" in result.errors[0]
+    assert session.outcome is None
+    assert session.done is False
+    assert not out.exists()
 
 
 def test_cancel_sets_cancelled_and_is_idempotent() -> None:
