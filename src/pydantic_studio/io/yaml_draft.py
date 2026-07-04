@@ -116,6 +116,9 @@ def _to_draft_output_value(node: Any, value: Any) -> Any:
         return None
 
     if isinstance(node, GroupNode):
+        if getattr(node.schema_class, "__pydantic_root_model__", False):
+            root = node.find("root")
+            return None if root is None else _to_draft_output_value(root, root.to_python())
         return _group_to_draft_output_python(node)
 
     if isinstance(node, UnionNode) and node.selected is not None:

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, Field, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr
 from ruamel.yaml import YAML
 
 from pydantic_studio import build_form_tree
@@ -209,6 +209,27 @@ def test_save_draft_yaml_serializes_binary_values_as_hex(tmp_path: Path) -> None
     reloaded = load_yaml(out, BinaryDraft)
     assert reloaded.root.find("blob").value == b"\xde\xad\xbe\xef"
     assert reloaded.root.find("token").value == b"\xde\xad\xbe\xef"
+
+
+def test_save_draft_yaml_serializes_nested_root_model_as_root_value(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.io.yaml import load_yaml
+    from pydantic_studio.io.yaml_draft import save_draft_yaml
+
+    class Tags(RootModel[list[str]]):
+        pass
+
+    class RootModelDraft(BaseModel):
+        tags: Tags = Tags(["alpha"])
+
+    out = tmp_path / "draft.yaml"
+    save_draft_yaml(build_form_tree(RootModelDraft), out)
+
+    data = YAML(typ="safe").load(out.read_text(encoding="utf-8"))
+    assert data == {"tags": ["alpha"]}
+    reloaded = load_yaml(out, RootModelDraft)
+    assert reloaded.to_instance() == RootModelDraft(tags=Tags(["alpha"]))
 
 
 def test_save_draft_yaml_serializes_json_safe_mapping_keys_without_validating(
