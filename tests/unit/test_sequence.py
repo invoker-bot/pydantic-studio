@@ -324,6 +324,11 @@ def test_fixed_tuple_to_instance_round_trip() -> None:
     assert instance.rgb == (1, 2, 3)
 
 
+def test_fixed_tuple_rejects_string_existing_value() -> None:
+    with pytest.raises(TypeError, match="expected list/tuple/set for sequence value, got str"):
+        build_form_tree(WithFixedTuple, existing={"rgb": "123"})
+
+
 def test_fixed_tuple_to_python_returns_none_when_all_slots_none() -> None:
     """All-None tuple_fixed must return None so the parent group filters
     the key — letting Pydantic apply the schema default for the field."""

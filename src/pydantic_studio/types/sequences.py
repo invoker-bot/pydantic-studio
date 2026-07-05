@@ -156,6 +156,12 @@ class TupleBuilder:
         # Fixed-length heterogeneous tuple: one slot per arg.
         items: list[Any] = []
         seed = existing if existing is not None else field_default(field_info)
+        if seed is not None and not isinstance(seed, (list, tuple, set, frozenset)):
+            msg = (
+                "expected list/tuple/set for sequence value, got "
+                f"{type(seed).__name__}"
+            )
+            raise TypeError(msg)
         existing_seq = list(seed) if seed is not None else [None] * len(args)
         # Pad existing_seq to len(args) so missing slots become None children.
         while len(existing_seq) < len(args):
