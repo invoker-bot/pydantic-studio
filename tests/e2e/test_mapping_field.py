@@ -8,7 +8,7 @@ import socket
 import threading
 import time as _time
 from contextlib import closing, contextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import uvicorn
 from playwright.sync_api import Page, expect
@@ -23,6 +23,12 @@ if TYPE_CHECKING:
 
 class _IntMappingSchema(BaseModel):
     ports: dict[int, str] = Field(default_factory=dict)
+
+
+class _ConstrainedKeyMappingSchema(BaseModel):
+    limits: dict[Annotated[str, Field(min_length=2)], int] = Field(
+        default_factory=dict
+    )
 
 
 def _find_free_port() -> int:
@@ -135,6 +141,30 @@ def test_duplicate_mapping_key_rename_announces_field_error(
     expect(page.get_by_role("button", name="remove entry SECOND")).to_be_visible(
         timeout=5000
     )
+
+
+def test_submit_mapping_key_constraint_error_targets_entry_key_input(
+    page: Page,
+) -> None:
+    tree = build_form_tree(_ConstrainedKeyMappingSchema, existing={"limits": {"x": 1}})
+
+    with _serve_tree(tree) as base_url:
+        page.goto(f"{base_url}/")
+        expect(
+            page.get_by_role("heading", name="_ConstrainedKeyMappingSchema")
+        ).to_be_visible(timeout=5000)
+
+        key_input = page.get_by_label("entry key").first
+        expect(key_input).to_have_value("x", timeout=5000)
+
+        page.get_by_role("button", name="Save").click()
+
+        submit_errors = page.get_by_test_id("submit-errors")
+        expect(submit_errors).to_contain_text("limits.0.key", timeout=5000)
+        expect(submit_errors).to_contain_text(
+            "String should have at least 2 characters"
+        )
+        expect(key_input).to_have_attribute("aria-invalid", "true")
 
 
 def test_add_entry_uses_typed_default_key_for_int_mapping(page: Page) -> None:

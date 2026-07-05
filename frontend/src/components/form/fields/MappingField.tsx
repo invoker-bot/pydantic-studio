@@ -14,6 +14,8 @@ import { FieldRow } from "@/components/form/chrome/FieldRow";
 import { RequiredBadge } from "@/components/form/chrome/RequiredBadge";
 import { TypeBadge } from "@/components/form/chrome/TypeBadge";
 import {
+  fieldAnchorId,
+  hasErrorAt,
   hasReadonlyUnder,
   useFormFlags,
 } from "@/components/form/errors";
@@ -157,9 +159,13 @@ function MappingEntry({
   keyDisabled: boolean;
 }) {
   const mutation = useApplyMutation();
+  const flags = useFormFlags();
   const [keyLocal, setKeyLocal] = useState(entryKey);
   const [keyError, setKeyError] = useState<string | null>(null);
   const keyErrorPath = `${valuePath}.key`;
+  const keySubmitError = hasErrorAt(flags, keyErrorPath);
+  const keyErrored = Boolean(keyError) || keySubmitError;
+  const keyErrorProps = fieldErrorControlProps(keyError, keyErrorPath);
 
   useEffect(() => {
     setKeyLocal(entryKey);
@@ -170,6 +176,8 @@ function MappingEntry({
     <div className="rounded-md border border-zinc-200 bg-zinc-50/50">
       <div className="flex items-center gap-2 px-3 py-1.5">
         <Input
+          id={fieldAnchorId(keyErrorPath)}
+          data-field-path={keyErrorPath}
           value={keyLocal}
           onChange={(e) => {
             setKeyLocal(e.target.value);
@@ -192,9 +200,14 @@ function MappingEntry({
               );
             }
           }}
-          className="h-7 text-xs font-mono"
+          className={
+            keyErrored
+              ? "h-7 text-xs font-mono border-red-300 ring-2 ring-red-400 ring-offset-2 ring-offset-white"
+              : "h-7 text-xs font-mono"
+          }
           aria-label="entry key"
-          {...fieldErrorControlProps(keyError, keyErrorPath)}
+          aria-describedby={keyErrorProps["aria-describedby"]}
+          aria-invalid={keyErrored ? true : undefined}
           disabled={keyDisabled}
         />
         <Button
