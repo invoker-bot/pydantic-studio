@@ -27,6 +27,14 @@ class _RequiredAliasSchema(BaseModel):
     api_key: str = Field(alias="api-key")
 
 
+class _InnerAliasSchema(BaseModel):
+    api_key: str = Field(alias="api-key")
+
+
+class _NumericStringKeyAliasMapSchema(BaseModel):
+    items: dict[str, _InnerAliasSchema]
+
+
 class _TextRoot(RootModel[str]):
     pass
 
@@ -185,6 +193,20 @@ def test_submit_validation_failure_returns_root_path_for_root_models() -> None:
 
     assert result.ok is False
     assert result.paths == ("root",)
+    assert session.outcome is None
+
+
+def test_submit_validation_failure_maps_numeric_string_mapping_key_to_entry_index() -> None:
+    tree = build_form_tree(
+        _NumericStringKeyAliasMapSchema,
+        existing={"items": {"alpha": {"api-key": "ok"}, "0": {}}},
+    )
+    session = EditSession(tree)
+
+    result = session.submit()
+
+    assert result.ok is False
+    assert result.paths == ("items.1.api_key",)
     assert session.outcome is None
 
 

@@ -2299,24 +2299,31 @@ def _validation_loc_segments_to_form_segments(
             return None
         first = segments[0]
         entries = cast("Sequence[tuple[Any, Any]]", getattr(node, "entries", ()))
+        matched: tuple[int, Any] | None = None
         for index, (key_node, value_node) in enumerate(entries):
-            if str(index) == str(first) or _mapping_key_matches_loc_segment(
-                key_node,
-                first,
-            ):
-                rest = segments[1:]
-                index_segment = str(index)
-                if not rest:
-                    return (index_segment,)
-                child_segments = _validation_loc_segments_to_form_segments(
-                    value_node,
-                    rest,
-                )
-                return (
-                    index_segment,
-                    *(child_segments if child_segments is not None else rest),
-                )
-        return segments
+            if _mapping_key_matches_loc_segment(key_node, first):
+                matched = (index, value_node)
+                break
+        if matched is None:
+            for index, (_, value_node) in enumerate(entries):
+                if str(index) == str(first):
+                    matched = (index, value_node)
+                    break
+        if matched is None:
+            return segments
+        index, value_node = matched
+        rest = segments[1:]
+        index_segment = str(index)
+        if not rest:
+            return (index_segment,)
+        child_segments = _validation_loc_segments_to_form_segments(
+            value_node,
+            rest,
+        )
+        return (
+            index_segment,
+            *(child_segments if child_segments is not None else rest),
+        )
     if kind == "union":
         selected = getattr(node, "selected", None)
         if selected is None:
