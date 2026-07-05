@@ -64,7 +64,12 @@ export function TimeField({ node, path }: { node: TimeNodeT; path: string }) {
           const wire = local.trim() === "" ? null : local;
           mutation.mutate(
             { op: "set_value", path, value: wire },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(isoToTimeInput(node.value));
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />

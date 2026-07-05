@@ -89,6 +89,32 @@ def test_edit_time_field_updates_tree(page: Page, fastapi_url: str) -> None:
     assert field["value"].startswith("18:00")
 
 
+def test_time_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    cron_at = page.get_by_label("cron_at", exact=True)
+    expect(cron_at).to_be_visible(timeout=5000)
+    expect(cron_at).to_have_value("02:30:00")
+
+    cron_at.fill("18:00:00")
+    cron_at.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(cron_at).to_have_value("02:30:00")
+
+
 def test_edit_timedelta_field_updates_tree(page: Page, fastapi_url: str) -> None:
     page.goto(f"{fastapi_url}/")
     expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
