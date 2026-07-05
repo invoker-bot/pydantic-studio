@@ -188,4 +188,5 @@ class TupleBuilder:
             slot_annotations=list(args),
             min_length=len(args),
             max_length=len(args),
+            value_provided=seed is not None,
         )

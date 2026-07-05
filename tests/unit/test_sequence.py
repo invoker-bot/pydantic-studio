@@ -49,6 +49,10 @@ class PlainTupleHost(BaseModel):
     payload: tuple = ()
 
 
+class NullableFixedTupleHost(BaseModel):
+    pair: tuple[int | None, str | None]
+
+
 class ExplodingEqItem:
     def __hash__(self) -> int:
         return 42
@@ -339,6 +343,17 @@ def test_fixed_tuple_to_instance_round_trip() -> None:
     tree = build_form_tree(WithFixedTuple, existing={"rgb": (1, 2, 3)})
     instance = tree.to_instance()
     assert instance.rgb == (1, 2, 3)
+
+
+def test_fixed_tuple_preserves_explicit_all_null_existing_value() -> None:
+    tree = build_form_tree(
+        NullableFixedTupleHost,
+        existing={"pair": (None, None)},
+    )
+    pair = tree.root.find("pair")
+
+    assert pair.to_python() == (None, None)
+    assert tree.to_instance().pair == (None, None)
 
 
 def test_fixed_tuple_rejects_string_existing_value() -> None:

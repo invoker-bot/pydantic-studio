@@ -289,7 +289,11 @@ def _construct_partial_model_value(node: Any) -> Any:
             return values
         if node.origin == "set":
             return set(values)
-        if node.origin == "tuple_fixed" and all(item is None for item in values):
+        if (
+            node.origin == "tuple_fixed"
+            and not node.value_provided
+            and all(item is None for item in values)
+        ):
             return None
         return tuple(values)
 

@@ -360,6 +360,7 @@ def test_tree_to_json_omits_null_tracking_internal_fields() -> None:
         if isinstance(value, dict):
             assert "nullable" not in value
             assert "emit_null" not in value
+            assert "value_provided" not in value
             for child in value.values():
                 walk(child)
         elif isinstance(value, list):

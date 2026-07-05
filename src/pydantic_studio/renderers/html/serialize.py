@@ -129,6 +129,7 @@ def _strip_node_internal_fields(value: Any) -> None:
         value.pop("nullable", None)
         value.pop("emit_null", None)
         value.pop("extra_values", None)
+        value.pop("value_provided", None)
         value.pop("validation_input_path", None)
         for child in value.get("fields", ()):
             _strip_node_internal_fields(child)

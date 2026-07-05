@@ -1601,6 +1601,7 @@ class SequenceNode(FormNode):
     slot_annotations: list[Any] | None = Field(default=None, exclude=True, repr=False)
     min_length: int | None = None
     max_length: int | None = None
+    value_provided: bool = False
     # Optional containers defaulting to None keep their display items
     # separate from their submitted value until the user edits them.
     omitted: bool = False
@@ -1616,9 +1617,13 @@ class SequenceNode(FormNode):
         if self.origin == "set":
             return set(values)
         # For fixed-length heterogeneous tuples: if every slot is None
-        # (i.e. no existing data was provided), return None so GroupNode
-        # can omit the key and let Pydantic apply the field's default.
-        if self.origin == "tuple_fixed" and all(v is None for v in values):
+        # and no tuple/default value was provided, return None so GroupNode
+        # can omit the key and let Pydantic report missing/defaulted fields.
+        if (
+            self.origin == "tuple_fixed"
+            and not self.value_provided
+            and all(v is None for v in values)
+        ):
             return None
         return tuple(values)  # both "tuple" and "tuple_fixed"
 
