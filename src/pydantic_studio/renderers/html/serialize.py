@@ -167,10 +167,7 @@ def validation_envelope(tree: FormTree) -> dict[str, Any]:
             "ok": False,
             "errors": [
                 {
-                    "path": _form_error_path(
-                        tree,
-                        ".".join(str(p) for p in err["loc"]),
-                    ),
+                    "path": _form_error_path_from_loc(tree, err["loc"]),
                     "message": err["msg"],
                 }
                 for err in e.errors()
@@ -194,34 +191,87 @@ def _iter_failed_errors(tree: FormTree, e: Any) -> Any:
 
 
 def _form_error_path(tree: FormTree, validation_path: str) -> str:
-    mapped = _map_validation_path_to_form_path(tree.root, validation_path)
+    if validation_path:
+        mapped = _map_validation_segments_to_form_path(tree.root, (validation_path,))
+        if mapped is not None:
+            return mapped
+    segments = tuple(validation_path.split(".")) if validation_path else ()
+    return _form_error_path_from_segments(
+        tree,
+        segments,
+        validation_path,
+        allow_dotted_segment_expansion=True,
+    )
+
+
+def _form_error_path_from_loc(tree: FormTree, loc: Sequence[Any]) -> str:
+    segments = tuple(str(segment) for segment in loc)
+    return _form_error_path_from_segments(tree, segments, ".".join(segments))
+
+
+def _form_error_path_from_segments(
+    tree: FormTree,
+    segments: tuple[str, ...],
+    fallback_path: str,
+    *,
+    allow_dotted_segment_expansion: bool = False,
+) -> str:
+    mapped = _map_validation_segments_to_form_path(
+        tree.root,
+        segments,
+        allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+    )
     if mapped is not None:
         return mapped
     if not getattr(tree.root.schema_class, "__pydantic_root_model__", False):
-        return validation_path
-    if validation_path == "":
+        return fallback_path
+    if not segments:
         return "root"
     root_child = tree.root.find("root")
-    if validation_path == "root":
-        return validation_path
-    if validation_path.startswith("root."):
+    if segments == ("root",):
+        return "root"
+    if segments[0] == "root":
         if root_child is None:
-            return validation_path
-        child_path = _map_validation_path_to_form_path(
+            return fallback_path
+        child_path = _map_validation_segments_to_form_path(
             root_child,
-            validation_path.removeprefix("root."),
+            segments[1:],
+            allow_dotted_segment_expansion=allow_dotted_segment_expansion,
         )
-        return validation_path if child_path is None else f"root.{child_path}"
+        if child_path is None:
+            return fallback_path
+        return f"root.{child_path}" if child_path else "root"
     if root_child is not None:
-        child_path = _map_validation_path_to_form_path(root_child, validation_path)
+        child_path = _map_validation_segments_to_form_path(
+            root_child,
+            segments,
+            allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+        )
         if child_path is not None:
             return f"root.{child_path}" if child_path else "root"
-    return f"root.{validation_path}"
+    return f"root.{fallback_path}" if fallback_path else "root"
 
 
 def _map_validation_path_to_form_path(node: Any, validation_path: str) -> str | None:
     segments = tuple(validation_path.split(".")) if validation_path else ()
-    mapped = _map_validation_segments_to_form_segments(node, segments)
+    return _map_validation_segments_to_form_path(
+        node,
+        segments,
+        allow_dotted_segment_expansion=True,
+    )
+
+
+def _map_validation_segments_to_form_path(
+    node: Any,
+    segments: tuple[str, ...],
+    *,
+    allow_dotted_segment_expansion: bool = False,
+) -> str | None:
+    mapped = _map_validation_segments_to_form_segments(
+        node,
+        segments,
+        allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+    )
     if mapped is None:
         return None
     return ".".join(mapped)
@@ -230,28 +280,45 @@ def _map_validation_path_to_form_path(node: Any, validation_path: str) -> str | 
 def _map_validation_segments_to_form_segments(
     node: Any,
     segments: tuple[str, ...],
+    *,
+    allow_dotted_segment_expansion: bool = False,
 ) -> tuple[str, ...] | None:
     kind = getattr(node, "kind", None)
     if kind == "group":
-        return _map_group_validation_segments(node, segments)
+        return _map_group_validation_segments(
+            node,
+            segments,
+            allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+        )
     if kind == "sequence":
         return _map_indexed_child_validation_segments(
             getattr(node, "items", ()),
             segments,
+            allow_dotted_segment_expansion=allow_dotted_segment_expansion,
         )
     if kind == "mapping":
-        return _map_mapping_validation_segments(node, segments)
+        return _map_mapping_validation_segments(
+            node,
+            segments,
+            allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+        )
     if kind == "union":
         selected = getattr(node, "selected", None)
         if selected is None:
             return segments if segments else None
-        return _map_validation_segments_to_form_segments(selected, segments)
+        return _map_validation_segments_to_form_segments(
+            selected,
+            segments,
+            allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+        )
     return segments if segments else ()
 
 
 def _map_group_validation_segments(
     node: Any,
     segments: tuple[str, ...],
+    *,
+    allow_dotted_segment_expansion: bool = False,
 ) -> tuple[str, ...] | None:
     if not segments:
         return None
@@ -266,33 +333,89 @@ def _map_group_validation_segments(
             if field_info is not None
             else ((child.name,),)
         )
-        for input_path in sorted(input_paths, key=len, reverse=True):
-            if not _validation_segments_start_with_input_path(segments, input_path):
+        for input_path in sorted(
+            input_paths,
+            key=lambda path: _validation_input_path_max_length(
+                path,
+                allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+            ),
+            reverse=True,
+        ):
+            consumed = _validation_input_path_prefix_length(
+                segments,
+                input_path,
+                allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+            )
+            if consumed is None:
                 continue
-            rest = segments[len(input_path) :]
+            rest = segments[consumed:]
             if not rest:
                 return (child.name,)
-            child_segments = _map_validation_segments_to_form_segments(child, rest)
+            child_segments = _map_validation_segments_to_form_segments(
+                child,
+                rest,
+                allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+            )
             tail = child_segments if child_segments is not None else rest
             return (child.name, *tail)
     return None
 
 
-def _validation_segments_start_with_input_path(
+def _validation_input_path_prefix_length(
     segments: tuple[str, ...],
     input_path: tuple[str | int, ...],
-) -> bool:
-    if len(input_path) > len(segments):
-        return False
-    return all(
-        str(expected) == actual
-        for expected, actual in zip(input_path, segments, strict=False)
+    *,
+    allow_dotted_segment_expansion: bool = False,
+) -> int | None:
+    for candidate in _validation_input_path_candidates(
+        input_path,
+        allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+    ):
+        if len(candidate) > len(segments):
+            continue
+        if all(
+            expected == actual
+            for expected, actual in zip(candidate, segments, strict=False)
+        ):
+            return len(candidate)
+    return None
+
+
+def _validation_input_path_max_length(
+    input_path: tuple[str | int, ...],
+    *,
+    allow_dotted_segment_expansion: bool = False,
+) -> int:
+    return max(
+        len(candidate)
+        for candidate in _validation_input_path_candidates(
+            input_path,
+            allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+        )
     )
+
+
+def _validation_input_path_candidates(
+    input_path: tuple[str | int, ...],
+    *,
+    allow_dotted_segment_expansion: bool = False,
+) -> tuple[tuple[str, ...], ...]:
+    exact = tuple(str(expected) for expected in input_path)
+    if not allow_dotted_segment_expansion:
+        return (exact,)
+    expanded = tuple(
+        part
+        for expected in input_path
+        for part in str(expected).split(".")
+    )
+    return (exact,) if expanded == exact else (exact, expanded)
 
 
 def _map_indexed_child_validation_segments(
     children: Sequence[Any],
     segments: tuple[str, ...],
+    *,
+    allow_dotted_segment_expansion: bool = False,
 ) -> tuple[str, ...] | None:
     if not segments:
         return None
@@ -305,7 +428,11 @@ def _map_indexed_child_validation_segments(
     rest = segments[1:]
     if not rest:
         return (first,)
-    child_segments = _map_validation_segments_to_form_segments(children[index], rest)
+    child_segments = _map_validation_segments_to_form_segments(
+        children[index],
+        rest,
+        allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+    )
     tail = child_segments if child_segments is not None else rest
     return (first, *tail)
 
@@ -313,21 +440,31 @@ def _map_indexed_child_validation_segments(
 def _map_mapping_validation_segments(
     node: Any,
     segments: tuple[str, ...],
+    *,
+    allow_dotted_segment_expansion: bool = False,
 ) -> tuple[str, ...] | None:
     if not segments:
         return None
     first = segments[0]
     entries = cast("Sequence[tuple[Any, Any]]", getattr(node, "entries", ()))
     for index, (key_node, value_node) in enumerate(entries):
-        if str(index) == first or _mapping_key_matches_validation_segment(
+        key_segment_count = _mapping_key_prefix_length(
             key_node,
-            first,
-        ):
-            rest = segments[1:]
+            segments,
+            allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+        )
+        if key_segment_count is None and str(index) == first:
+            key_segment_count = 1
+        if key_segment_count is not None:
+            rest = segments[key_segment_count:]
             index_segment = str(index)
             if not rest:
                 return (index_segment,)
-            child_segments = _map_validation_segments_to_form_segments(value_node, rest)
+            child_segments = _map_validation_segments_to_form_segments(
+                value_node,
+                rest,
+                allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+            )
             return (
                 index_segment,
                 *(child_segments if child_segments is not None else rest),
@@ -335,11 +472,30 @@ def _map_mapping_validation_segments(
     return segments
 
 
-def _mapping_key_matches_validation_segment(key_node: Any, segment: str) -> bool:
+def _mapping_key_prefix_length(
+    key_node: Any,
+    segments: tuple[str, ...],
+    *,
+    allow_dotted_segment_expansion: bool = False,
+) -> int | None:
+    if not segments:
+        return None
     try:
-        return str(key_node.to_python()) == segment
+        key = str(key_node.to_python())
     except Exception:
-        return False
+        return None
+    for candidate in _validation_input_path_candidates(
+        (key,),
+        allow_dotted_segment_expansion=allow_dotted_segment_expansion,
+    ):
+        if len(candidate) > len(segments):
+            continue
+        if all(
+            expected == actual
+            for expected, actual in zip(candidate, segments, strict=False)
+        ):
+            return len(candidate)
+    return None
 
 
 def _is_non_negative_int_string(value: str) -> bool:

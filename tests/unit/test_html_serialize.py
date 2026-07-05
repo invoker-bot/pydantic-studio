@@ -119,6 +119,10 @@ class _AliasRequired(BaseModel):
     api_key: str = Field(alias="api-key")
 
 
+class _DottedAliasRequired(BaseModel):
+    api_key: str = Field(alias="api.key")
+
+
 class _AliasPathRequired(BaseModel):
     token: str = Field(validation_alias=AliasPath("auth", "token"))
 
@@ -129,6 +133,10 @@ class _InnerAlias(BaseModel):
 
 class _OuterAlias(BaseModel):
     inner: _InnerAlias
+
+
+class _DottedKeyAliasMap(BaseModel):
+    items: dict[str, _InnerAlias]
 
 
 class _FieldValidatorAlias(BaseModel):
@@ -698,6 +706,25 @@ def test_validation_envelope_maps_alias_errors_to_form_paths() -> None:
         (build_form_tree(_AliasPathRequired), "token"),
         (build_form_tree(_OuterAlias), "inner.api_key"),
         (build_form_tree(_FieldValidatorAlias), "api_key"),
+    ]
+
+    for tree, expected_path in cases:
+        env = validation_envelope(tree)
+
+        assert env["ok"] is False
+        assert env["errors"][0]["path"] == expected_path
+
+
+def test_validation_envelope_preserves_dotted_validation_loc_segments() -> None:
+    cases = [
+        (build_form_tree(_DottedAliasRequired), "api_key"),
+        (
+            build_form_tree(
+                _DottedKeyAliasMap,
+                existing={"items": {"prod.us": {}}},
+            ),
+            "items.0.api_key",
+        ),
     ]
 
     for tree, expected_path in cases:
