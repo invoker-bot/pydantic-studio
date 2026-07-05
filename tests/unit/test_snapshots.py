@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from pydantic_studio.tree.builder import build_form_tree
-from pydantic_studio.tree.snapshots import draft_load, draft_save
+from pydantic_studio.tree.snapshots import draft_load, draft_save, restore, take
 from tests.fixtures.schemas import Simple
 
 
@@ -85,6 +86,22 @@ def test_undo_rebinds_local_schema_classes():
     assert tree.root.schema_class is LocalConfig
     assert tree.root.find("child").schema_class is LocalChild
     assert tree.to_python() == {"name": "ok", "child": {"token": "child"}}
+
+
+def test_snapshot_restore_rebinds_local_schema_classes_in_abstract_sequence():
+    class LocalChild(BaseModel):
+        token: str = "child"
+
+    class LocalConfig(BaseModel):
+        values: Sequence[LocalChild] = Field(default_factory=list)
+
+    tree = build_form_tree(LocalConfig, existing={"values": [{"token": "edited"}]})
+
+    restored = restore(take(tree.root), LocalConfig)
+
+    values = restored.find("values")
+    assert values.items[0].schema_class is LocalChild
+    assert restored.to_python() == {"values": [{"token": "edited"}]}
 
 
 def test_draft_save_round_trips_any_mapping_with_colliding_json_keys(tmp_path):

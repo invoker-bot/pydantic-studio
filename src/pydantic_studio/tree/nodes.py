@@ -13,7 +13,15 @@ import json
 import math
 import sys
 from collections import Counter, OrderedDict, defaultdict, deque
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import (
+    Iterable,
+    Mapping,
+    MutableMapping,
+    MutableSequence,
+    MutableSet,
+    Sequence,
+    Set,
+)
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path as FsPath
@@ -102,11 +110,16 @@ def _collect_schema_class_lookup(
         Counter,
         OrderedDict,
         defaultdict,
+        deque,
         Mapping,
         MutableMapping,
+        Sequence,
+        MutableSequence,
         list,
         set,
         frozenset,
+        Set,
+        MutableSet,
         tuple,
     }:
         for arg in get_args(annotation):
