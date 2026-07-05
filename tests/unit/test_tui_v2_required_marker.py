@@ -1,9 +1,9 @@
 """FieldRow required-field marker tests.
 
-A leaf node that is ``required=True`` and currently has ``value is
-None`` must render a visible marker so the user knows the field
-blocks save. Group / Sequence / Mapping / Union containers don't get
-a marker (drilling into them surfaces their own required children).
+A row whose own path is missing must render a visible marker so the
+user knows the field blocks save. Group / Sequence / Mapping / Union
+containers don't get a marker for missing descendants (drilling into
+them surfaces their own required children).
 """
 
 from __future__ import annotations
@@ -39,6 +39,14 @@ class _LiteralNoneSchema(BaseModel):
 
 class _RequiredNullableSchema(BaseModel):
     value: str | None
+
+
+class _RequiredSection(BaseModel):
+    must: int
+
+
+class _RequiredNullableGroupSchema(BaseModel):
+    section: _RequiredSection | None
 
 
 def _row_named(app: StudioApp, name: str) -> FieldRow:
@@ -134,4 +142,14 @@ async def test_required_nullable_scalar_shows_marker_until_explicit_null() -> No
     async with app.run_test() as pilot:
         await pilot.pause()
         row = _row_named(app, "value")
+        assert row.required_badge_text == "●"
+
+
+@pytest.mark.asyncio
+async def test_required_nullable_group_shows_marker_on_container_path() -> None:
+    tree = build_form_tree(_RequiredNullableGroupSchema)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        row = _row_named(app, "section")
         assert row.required_badge_text == "●"

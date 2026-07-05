@@ -121,15 +121,13 @@ class FieldRow(Widget):
         return _REQUIRED_BADGE if self._is_required_and_missing() else " "
 
     def _is_required_and_missing(self) -> bool:
-        """True iff this row's node is required and has no value yet.
+        """True iff this row's own path currently blocks save.
 
-        Only leaf nodes (those with a ``value`` attribute) participate
-        — Group / Sequence / Mapping / Union containers never show a
-        missing-marker on themselves, because drilling into them
-        surfaces their own required children's markers.
+        Container rows still stay unmarked for missing descendants,
+        because drilling into them surfaces the child markers. When the
+        missing path is the container itself (for example a required
+        nullable group before explicit null), the row should be marked.
         """
-        if not hasattr(self._node, "value"):
-            return False
         return self._path in self._form_tree.missing_required_paths()
 
     @property
