@@ -90,7 +90,12 @@ export function FloatField({ node, path }: { node: FloatNode; path: string }) {
           }
           mutation.mutate(
             { op: "set_value", path, value: parsed.value },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(formatFloatWireValue(node.value));
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />
