@@ -169,9 +169,12 @@ class PatternBuilder:
         elif isinstance(existing, str):
             existing_src = existing
             existing_flags = default_flags
-        else:
+        elif existing is None:
             existing_src = None
             existing_flags = default_flags
+        else:
+            msg = f"expected regex source string, got {type(existing).__name__}"
+            raise TypeError(msg)
         return _PatternNode(
             name=field_info.alias or "<unnamed>",
             description=field_info.description,

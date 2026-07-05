@@ -6,6 +6,7 @@ import re
 from pathlib import Path, PureWindowsPath
 from uuid import UUID, uuid4
 
+import pytest
 from pydantic import BaseModel, SecretBytes, SecretStr
 
 from pydantic_studio import BytesNode, PathNode, PatternNode, SecretNode, UuidNode, build_form_tree
@@ -247,6 +248,10 @@ class TestPatternNode:
         flag_re = tree.root.find("flag_re")
         assert isinstance(flag_re, PatternNode)
         assert flag_re.flags & re.IGNORECASE
+
+    def test_build_rejects_non_string_existing_pattern_instead_of_defaulting(self) -> None:
+        with pytest.raises(TypeError, match="expected regex source string"):
+            build_form_tree(WithPattern, existing={"name_re": 123})
 
     def test_validate_accepts_string(self) -> None:
         node = PatternNode(name="x", value=None)
