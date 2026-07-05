@@ -103,6 +103,19 @@ class PlainValidatorListHost(BaseModel):
     values: Annotated[list[int], PlainValidator(_reject_empty_sequence)] = [1]
 
 
+def _reject_empty_nested_sequence(value: Any) -> list[int]:
+    values = list(value)
+    if not values:
+        raise ValueError("empty nested sequence blocked")
+    return values
+
+
+class NestedPlainValidatorSequenceHost(BaseModel):
+    values: list[
+        Annotated[list[int], PlainValidator(_reject_empty_nested_sequence)]
+    ] = Field(default_factory=list)
+
+
 class FieldValidatorListHost(BaseModel):
     values: list[int] = Field(default_factory=lambda: [1, 2])
 
@@ -819,6 +832,23 @@ def test_remove_item_rejects_container_plain_validator_without_mutating() -> Non
     assert result.ok is False
     assert result.errors == ("Value error, empty sequence blocked",)
     assert values.to_python() == [1]
+    assert tree.snapshots == []
+
+
+def test_remove_nested_item_rejects_item_container_plain_validator_without_mutating() -> None:
+    tree = build_form_tree(NestedPlainValidatorSequenceHost, existing={"values": [[1]]})
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+    nested = values.items[0]
+    assert isinstance(nested, SequenceNode)
+    nested_items_before = list(nested.items)
+
+    result = tree.remove_item("values.0", 0)
+
+    assert result.ok is False
+    assert result.errors == ("Value error, empty nested sequence blocked",)
+    assert nested.items == nested_items_before
+    assert tree.to_python() == {"values": [[1]]}
     assert tree.snapshots == []
 
 

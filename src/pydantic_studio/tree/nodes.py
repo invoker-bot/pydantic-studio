@@ -2566,19 +2566,16 @@ def _validation_error_messages_with_locations(exc: ValidationError) -> list[str]
 
 
 def _transforming_field_info(annotation: Any, field_info: Any | None = None) -> Any | None:
-    from pydantic_studio.types.transforms import (
-        field_info_from_annotation,
-        has_transforming_validator,
-    )
+    from pydantic_studio.types.transforms import has_transforming_validator
 
     if field_info is not None and has_transforming_validator(field_info):
         return field_info
 
-    candidate = field_info_from_annotation(_strip_optional_annotation(annotation))
-    if field_info is not None:
-        candidate = type(field_info).merge_field_infos(field_info, candidate)
-    if has_transforming_validator(candidate):
-        return candidate
+    for candidate in _field_infos_from_runtime_annotation(annotation):
+        if field_info is not None:
+            candidate = type(field_info).merge_field_infos(field_info, candidate)
+        if has_transforming_validator(candidate):
+            return candidate
     return None
 
 
