@@ -37,6 +37,10 @@ class _LiteralNoneSchema(BaseModel):
     flag: Literal[None, "off"]
 
 
+class _RequiredNullableSchema(BaseModel):
+    value: str | None
+
+
 def _row_named(app: StudioApp, name: str) -> FieldRow:
     rows = list(app.screen.query(FieldRow))
     for r in rows:
@@ -121,3 +125,13 @@ async def test_required_literal_none_value_has_no_marker() -> None:
         await pilot.pause()
         row = _row_named(app, "flag")
         assert row.required_badge_text == " "
+
+
+@pytest.mark.asyncio
+async def test_required_nullable_scalar_shows_marker_until_explicit_null() -> None:
+    tree = build_form_tree(_RequiredNullableSchema)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        row = _row_named(app, "value")
+        assert row.required_badge_text == "●"

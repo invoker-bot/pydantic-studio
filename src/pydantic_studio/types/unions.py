@@ -1,8 +1,8 @@
 """Builder for union and Optional annotations.
 
 Optional unions (T | None) are demoted: we strip None and return whatever
-the inner builder produces, with ``required=False``. True multi-variant
-unions become a UnionNode.
+the inner builder produces, preserving the field's required-ness while
+marking the node nullable. True multi-variant unions become a UnionNode.
 """
 
 from __future__ import annotations
@@ -49,7 +49,8 @@ class UnionBuilder:
         )
 
         # Optional[T] with a single non-None variant → just the inner builder
-        # with required=False.
+        # with nullable=True. "Allows None" and "has a default" are separate
+        # Pydantic concepts, so keep the field's required-ness intact.
         if is_optional_type(unwrapped) and len(non_none_args) == 1:
             inner_type = non_none_args[0]
             inner_builder = self._registry.find(inner_type)
@@ -59,7 +60,7 @@ class UnionBuilder:
             )
             existing = parse_existing_if_transforming(inner_field_info, existing)
             inner = inner_builder.build(inner_type, inner_field_info, existing)
-            inner.required = False  # Optional implies not required
+            inner.required = field_info.is_required()
             inner.nullable = True
             # Optional containers and models defaulting to None start
             # *omitted*: their child nodes may carry schema defaults for

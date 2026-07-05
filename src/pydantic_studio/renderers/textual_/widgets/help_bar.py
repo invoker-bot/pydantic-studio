@@ -40,12 +40,19 @@ _CONTAINER_HINTS = {
 }
 
 
-def describe_node(node: AnyNode, *, readonly: bool = False) -> str:
+def describe_node(
+    node: AnyNode,
+    *,
+    readonly: bool = False,
+    required_missing: bool | None = None,
+) -> str:
     """Render the per-field half of the bar: ``name (kind, facts) — description``."""
     facts: list[str] = [str(getattr(node, "kind", "?"))]
     if readonly:
         facts.append("read-only")
-    if _leaf_none_counts_as_missing(node):
+    if required_missing is None:
+        required_missing = _leaf_none_counts_as_missing(node)
+    if required_missing:
         facts.append("required")
     for attr in _CONSTRAINT_ATTRS:
         value = getattr(node, attr, None)
@@ -84,6 +91,7 @@ class HelpBar(Static):
         *,
         missing_count: int = 0,
         readonly: bool = False,
+        required_missing: bool | None = None,
     ) -> None:
         plain: list[str] = []
         rich: list[str] = []
@@ -93,7 +101,11 @@ class HelpBar(Static):
             plain.append(counter)
             rich.append(f"[#e0af68]{counter}[/]")
         if node is not None:
-            described = describe_node(node, readonly=readonly)
+            described = describe_node(
+                node,
+                readonly=readonly,
+                required_missing=required_missing,
+            )
             plain.append(described)
             name = str(node.name)
             if described.startswith(name):

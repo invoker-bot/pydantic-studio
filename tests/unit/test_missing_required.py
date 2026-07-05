@@ -46,6 +46,18 @@ class _WithOptionalModel(BaseModel):
     payload: _Inner | None = None
 
 
+class _RequiredNullableScalar(BaseModel):
+    value: str | None
+
+
+class _NullableLiteralSequence(BaseModel):
+    flags: list[Literal[None, "off"]] = Field(default_factory=list)
+
+
+class _NullableLiteralMapping(BaseModel):
+    flags: dict[str, Literal[None, "off"]] = Field(default_factory=dict)
+
+
 def test_flat_schema_lists_missing_required_in_field_order() -> None:
     tree = build_form_tree(_Schema)
     assert tree.missing_required_paths() == ["api_key", "api_secret"]
@@ -79,6 +91,38 @@ def test_required_sequence_loaded_from_null_is_missing_at_container_path() -> No
 def test_required_mapping_loaded_from_null_is_missing_at_container_path() -> None:
     tree = build_form_tree(_RequiredContainers, existing={"items": [], "labels": None})
     assert tree.missing_required_paths() == ["labels"]
+
+
+def test_required_nullable_scalar_is_missing_until_explicit_null() -> None:
+    tree = build_form_tree(_RequiredNullableScalar)
+
+    assert tree.missing_required_paths() == ["value"]
+
+    result = tree.set_value("value", None)
+
+    assert result.ok is True, result.errors
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().value is None
+
+
+def test_sequence_nullable_literal_item_is_not_missing() -> None:
+    tree = build_form_tree(_NullableLiteralSequence)
+
+    result = tree.add_item("flags")
+
+    assert result.ok is True, result.errors
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().flags == [None]
+
+
+def test_mapping_nullable_literal_value_is_not_missing() -> None:
+    tree = build_form_tree(_NullableLiteralMapping)
+
+    result = tree.add_entry("flags", "primary", None)
+
+    assert result.ok is True, result.errors
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().flags == {"primary": None}
 
 
 def test_untouched_optional_model_is_not_missing() -> None:

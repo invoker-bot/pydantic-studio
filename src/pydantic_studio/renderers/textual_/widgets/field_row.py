@@ -20,7 +20,6 @@ from pydantic_studio.renderers.textual_.widgets.cells import (
     CellValueChanged,
     make_cell,
 )
-from pydantic_studio.tree.nodes import _leaf_none_counts_as_missing
 
 if TYPE_CHECKING:
     from textual import events
@@ -129,7 +128,9 @@ class FieldRow(Widget):
         missing-marker on themselves, because drilling into them
         surfaces their own required children's markers.
         """
-        return _leaf_none_counts_as_missing(self._node)
+        if not hasattr(self._node, "value"):
+            return False
+        return self._path in self._form_tree.missing_required_paths()
 
     @property
     def marker_text(self) -> str:

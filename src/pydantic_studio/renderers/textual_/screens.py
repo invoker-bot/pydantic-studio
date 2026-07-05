@@ -167,8 +167,13 @@ class ConfigScreen(Screen):
         readonly = is_readonly_path(
             path, getattr(self.app, "readonly_paths", frozenset())
         )
-        missing = len(self._form_tree.missing_required_paths())
-        bar.show_node(node, missing_count=missing, readonly=readonly)
+        missing_paths = self._form_tree.missing_required_paths()
+        bar.show_node(
+            node,
+            missing_count=len(missing_paths),
+            readonly=readonly,
+            required_missing=path in missing_paths,
+        )
 
     def on_cursor_moved(self, event: CursorMoved) -> None:
         self._refresh_help_bar(event.node, event.path)

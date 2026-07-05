@@ -41,6 +41,10 @@ class _LiteralNoneSchema(BaseModel):
     flag: Literal[None, "off"]
 
 
+class _LiteralNoneListSchema(BaseModel):
+    flags: list[Literal[None, "off"]] = []
+
+
 @pytest.mark.asyncio
 async def test_config_screen_composes_help_bar() -> None:
     tree = build_form_tree(_Schema)
@@ -94,6 +98,20 @@ def test_help_bar_does_not_mark_literal_none_value_as_required() -> None:
     text = describe_node(node)
 
     assert "required" not in text
+
+
+@pytest.mark.asyncio
+async def test_help_bar_does_not_mark_nullable_literal_sequence_item_required() -> None:
+    tree = build_form_tree(_LiteralNoneListSchema)
+    result = tree.add_item("flags")
+    assert result.ok is True, result.errors
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        bar = app.screen.query_one(HelpBar)
+        assert "required" not in bar.text
 
 
 @pytest.mark.asyncio

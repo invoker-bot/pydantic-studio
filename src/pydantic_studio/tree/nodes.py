@@ -2045,15 +2045,25 @@ MappingNode.model_rebuild()
 UnionNode.model_rebuild()
 
 
-def _leaf_none_counts_as_missing(node: Any) -> bool:
+def _leaf_none_counts_as_missing(node: Any, *, none_is_absent: bool = True) -> bool:
     if not getattr(node, "required", False):
         return False
     if not hasattr(node, "value") or node.value is not None:
         return False
-    return not getattr(node, "emit_null", False)
+    if getattr(node, "emit_null", False):
+        return False
+    if none_is_absent:
+        return True
+    return bool(_validate_value_against_node(node, None))
 
 
-def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
+def _collect_missing_required(
+    node: Any,
+    base: str,
+    out: list[str],
+    *,
+    none_is_absent: bool = True,
+) -> None:
     """Preorder walk collecting required-and-unset leaf paths."""
 
     def join(segment: Any) -> str:
@@ -2066,8 +2076,18 @@ def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
         # the subtree holds any value. Mirrors GroupNode.to_python.
         if not node.required and node.to_python() is None:
             return
+        child_none_is_absent = not getattr(
+            node.schema_class,
+            "__pydantic_root_model__",
+            False,
+        )
         for child in node.fields:
-            _collect_missing_required(child, join(child.name), out)
+            _collect_missing_required(
+                child,
+                join(child.name),
+                out,
+                none_is_absent=child_none_is_absent,
+            )
         return
     if kind == "sequence":
         value = node.to_python()
@@ -2076,7 +2096,12 @@ def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
                 out.append(base)
             return
         for idx, item in enumerate(node.items):
-            _collect_missing_required(item, join(idx), out)
+            _collect_missing_required(
+                item,
+                join(idx),
+                out,
+                none_is_absent=False,
+            )
         return
     if kind == "mapping":
         value = node.to_python()
@@ -2085,15 +2110,25 @@ def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
                 out.append(base)
             return
         for idx, (_key, value) in enumerate(node.entries):
-            _collect_missing_required(value, join(idx), out)
+            _collect_missing_required(
+                value,
+                join(idx),
+                out,
+                none_is_absent=False,
+            )
         return
     if kind == "union":
         if node.selected is not None:
-            _collect_missing_required(node.selected, base, out)
-        elif node.required:
+            _collect_missing_required(
+                node.selected,
+                base,
+                out,
+                none_is_absent=none_is_absent and not node.emit_null,
+            )
+        elif node.required and not (node.nullable and node.emit_null):
             out.append(base)
         return
-    if _leaf_none_counts_as_missing(node):
+    if _leaf_none_counts_as_missing(node, none_is_absent=none_is_absent):
         out.append(base)
 
 
@@ -2967,7 +3002,9 @@ def _validate_union_selected_against_node(
 
 def _validate_value_against_node(node: Any, value: Any) -> list[str]:
     validate_value = getattr(node, "validate_value", None)
-    if callable(validate_value):
+    if callable(validate_value) and not (
+        value is None and getattr(node, "nullable", False)
+    ):
         errors = list(cast("tuple[str, ...]", validate_value(value)))
         if errors:
             return errors
