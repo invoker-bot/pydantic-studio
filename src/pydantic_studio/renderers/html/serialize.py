@@ -241,6 +241,8 @@ def _failed_error_message(text: str, path: str) -> str:
 
 
 def _form_error_path(tree: FormTree, validation_path: str) -> str:
+    if validation_path and _form_path_resolves(tree, validation_path):
+        return validation_path
     if validation_path:
         mapped = _map_validation_segments_to_form_path(tree.root, (validation_path,))
         if mapped is not None:
@@ -252,6 +254,14 @@ def _form_error_path(tree: FormTree, validation_path: str) -> str:
         validation_path,
         allow_dotted_segment_expansion=True,
     )
+
+
+def _form_path_resolves(tree: FormTree, path: str) -> bool:
+    try:
+        tree._resolve_path(path)
+    except Exception:
+        return False
+    return True
 
 
 def _form_error_path_from_loc(tree: FormTree, loc: Sequence[Any]) -> str:

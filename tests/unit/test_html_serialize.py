@@ -747,6 +747,18 @@ def test_validation_envelope_preserves_dotted_validation_loc_segments() -> None:
         assert env["errors"][0]["path"] == expected_path
 
 
+def test_validation_envelope_keeps_form_mapping_index_when_key_looks_like_index() -> None:
+    tree = build_form_tree(
+        _DottedKeyAliasMap,
+        existing={"items": {"1": {"api-key": "ok"}, "alpha": {}}},
+    )
+
+    env = validation_envelope(tree)
+
+    assert env["ok"] is False
+    assert env["errors"][0]["path"] == "items.1.api_key"
+
+
 def test_validation_envelope_uses_structured_failed_error_paths() -> None:
     tree = build_form_tree(_ColonAliasRequired)
 
