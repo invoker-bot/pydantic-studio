@@ -2076,7 +2076,7 @@ def _collect_missing_required(
         if node.emit_null:
             return
         if node.omitted:
-            if node.required:
+            if node.required and (none_is_absent or not node.nullable):
                 out.append(base)
             return
         if none_is_absent and base and node.required and node.to_python() is None:
