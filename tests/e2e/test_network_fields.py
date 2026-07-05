@@ -1,8 +1,7 @@
-"""E2E for Phase 5 network + web fields: url, email, ip_address.
+"""E2E for Phase 5 network + web fields: url, email, ip address/network.
 
 Each test fills the input, blurs to commit, then asserts the server
-tree reflects the new value. ip_network reuses ip_address's code path
-(same component shape, different placeholder) so isn't covered here.
+tree reflects the new value.
 """
 
 from __future__ import annotations
@@ -143,3 +142,29 @@ def test_ip_address_transport_failure_rolls_back_input(
     expect(alert).to_contain_text("HTTP 500", timeout=5000)
     expect(alert).to_contain_text("mutation backend unavailable")
     expect(bind_ip).to_have_value("127.0.0.1")
+
+
+def test_ip_network_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    subnet = page.get_by_label("subnet", exact=True)
+    expect(subnet).to_be_visible(timeout=5000)
+    expect(subnet).to_have_value("10.0.0.0/24")
+
+    subnet.fill("10.42.0.0/24")
+    subnet.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(subnet).to_have_value("10.0.0.0/24")
