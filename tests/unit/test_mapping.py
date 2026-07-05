@@ -994,6 +994,18 @@ def test_to_instance_reports_nested_mapping_key_errors_with_form_paths() -> None
     assert exc_info.value.paths == ["items.0.paths"]
 
 
+def test_to_instance_reports_mapping_key_constraint_errors_with_key_form_path() -> None:
+    tree = build_form_tree(AnnotatedMappingHost, existing={"limits": {"x": 1}})
+
+    with pytest.raises(ValidationFailedError) as exc_info:
+        tree.to_instance()
+
+    assert exc_info.value.errors == [
+        "limits.0.key: String should have at least 2 characters"
+    ]
+    assert exc_info.value.paths == ["limits.0.key"]
+
+
 def test_to_output_python_rejects_mapping_keys_that_collapse_after_dump() -> None:
     tree = build_form_tree(
         WithTupleStringDict,

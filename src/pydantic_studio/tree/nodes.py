@@ -2299,23 +2299,36 @@ def _validation_loc_segments_to_form_segments(
             return None
         first = segments[0]
         entries = cast("Sequence[tuple[Any, Any]]", getattr(node, "entries", ()))
-        matched: tuple[int, Any] | None = None
+        matched: tuple[int, Any, Any] | None = None
         for index, (key_node, value_node) in enumerate(entries):
             if _mapping_key_matches_loc_segment(key_node, first):
-                matched = (index, value_node)
+                matched = (index, key_node, value_node)
                 break
         if matched is None:
-            for index, (_, value_node) in enumerate(entries):
+            for index, (key_node, value_node) in enumerate(entries):
                 if str(index) == str(first):
-                    matched = (index, value_node)
+                    matched = (index, key_node, value_node)
                     break
         if matched is None:
             return segments
-        index, value_node = matched
+        index, key_node, value_node = matched
         rest = segments[1:]
         index_segment = str(index)
         if not rest:
             return (index_segment,)
+        if rest[0] == "[key]":
+            key_rest = rest[1:]
+            if not key_rest:
+                return (index_segment, "key")
+            child_segments = _validation_loc_segments_to_form_segments(
+                key_node,
+                key_rest,
+            )
+            return (
+                index_segment,
+                "key",
+                *(child_segments if child_segments is not None else key_rest),
+            )
         child_segments = _validation_loc_segments_to_form_segments(
             value_node,
             rest,
