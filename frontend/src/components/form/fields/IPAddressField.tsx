@@ -54,7 +54,12 @@ export function IPAddressField({ node, path }: { node: IPAddressNode; path: stri
           if (local === (node.value ?? "")) return;
           mutation.mutate(
             { op: "set_value", path, value: local },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(node.value ?? "");
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />

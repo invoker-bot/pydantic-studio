@@ -117,3 +117,29 @@ def test_edit_ip_address_field_updates_tree(page: Page, fastapi_url: str) -> Non
     assert field["kind"] == "ip_address"
     assert field["version"] == 4
     assert field["value"] == "10.42.0.1"
+
+
+def test_ip_address_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    bind_ip = page.get_by_label("bind_ip", exact=True)
+    expect(bind_ip).to_be_visible(timeout=5000)
+    expect(bind_ip).to_have_value("127.0.0.1")
+
+    bind_ip.fill("10.42.0.1")
+    bind_ip.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(bind_ip).to_have_value("127.0.0.1")
