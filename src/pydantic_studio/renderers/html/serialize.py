@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic_studio.tree.validation import ValidationResult
 
@@ -194,13 +194,156 @@ def _iter_failed_errors(tree: FormTree, e: Any) -> Any:
 
 
 def _form_error_path(tree: FormTree, validation_path: str) -> str:
+    mapped = _map_validation_path_to_form_path(tree.root, validation_path)
+    if mapped is not None:
+        return mapped
     if not getattr(tree.root.schema_class, "__pydantic_root_model__", False):
         return validation_path
     if validation_path == "":
         return "root"
-    if validation_path == "root" or validation_path.startswith("root."):
+    root_child = tree.root.find("root")
+    if validation_path == "root":
         return validation_path
+    if validation_path.startswith("root."):
+        if root_child is None:
+            return validation_path
+        child_path = _map_validation_path_to_form_path(
+            root_child,
+            validation_path.removeprefix("root."),
+        )
+        return validation_path if child_path is None else f"root.{child_path}"
+    if root_child is not None:
+        child_path = _map_validation_path_to_form_path(root_child, validation_path)
+        if child_path is not None:
+            return f"root.{child_path}" if child_path else "root"
     return f"root.{validation_path}"
+
+
+def _map_validation_path_to_form_path(node: Any, validation_path: str) -> str | None:
+    segments = tuple(validation_path.split(".")) if validation_path else ()
+    mapped = _map_validation_segments_to_form_segments(node, segments)
+    if mapped is None:
+        return None
+    return ".".join(mapped)
+
+
+def _map_validation_segments_to_form_segments(
+    node: Any,
+    segments: tuple[str, ...],
+) -> tuple[str, ...] | None:
+    kind = getattr(node, "kind", None)
+    if kind == "group":
+        return _map_group_validation_segments(node, segments)
+    if kind == "sequence":
+        return _map_indexed_child_validation_segments(
+            getattr(node, "items", ()),
+            segments,
+        )
+    if kind == "mapping":
+        return _map_mapping_validation_segments(node, segments)
+    if kind == "union":
+        selected = getattr(node, "selected", None)
+        if selected is None:
+            return segments if segments else None
+        return _map_validation_segments_to_form_segments(selected, segments)
+    return segments if segments else ()
+
+
+def _map_group_validation_segments(
+    node: Any,
+    segments: tuple[str, ...],
+) -> tuple[str, ...] | None:
+    if not segments:
+        return None
+
+    from pydantic_studio.types.aliases import field_input_paths
+
+    fields = getattr(node.schema_class, "model_fields", {})
+    for child in getattr(node, "fields", ()):
+        field_info = fields.get(child.name)
+        input_paths = (
+            field_input_paths(child.name, field_info)
+            if field_info is not None
+            else ((child.name,),)
+        )
+        for input_path in sorted(input_paths, key=len, reverse=True):
+            if not _validation_segments_start_with_input_path(segments, input_path):
+                continue
+            rest = segments[len(input_path) :]
+            if not rest:
+                return (child.name,)
+            child_segments = _map_validation_segments_to_form_segments(child, rest)
+            tail = child_segments if child_segments is not None else rest
+            return (child.name, *tail)
+    return None
+
+
+def _validation_segments_start_with_input_path(
+    segments: tuple[str, ...],
+    input_path: tuple[str | int, ...],
+) -> bool:
+    if len(input_path) > len(segments):
+        return False
+    return all(
+        str(expected) == actual
+        for expected, actual in zip(input_path, segments, strict=False)
+    )
+
+
+def _map_indexed_child_validation_segments(
+    children: Sequence[Any],
+    segments: tuple[str, ...],
+) -> tuple[str, ...] | None:
+    if not segments:
+        return None
+    first = segments[0]
+    if not _is_non_negative_int_string(first):
+        return segments
+    index = int(first)
+    if index >= len(children):
+        return segments
+    rest = segments[1:]
+    if not rest:
+        return (first,)
+    child_segments = _map_validation_segments_to_form_segments(children[index], rest)
+    tail = child_segments if child_segments is not None else rest
+    return (first, *tail)
+
+
+def _map_mapping_validation_segments(
+    node: Any,
+    segments: tuple[str, ...],
+) -> tuple[str, ...] | None:
+    if not segments:
+        return None
+    first = segments[0]
+    entries = cast("Sequence[tuple[Any, Any]]", getattr(node, "entries", ()))
+    for index, (key_node, value_node) in enumerate(entries):
+        if str(index) == first or _mapping_key_matches_validation_segment(
+            key_node,
+            first,
+        ):
+            rest = segments[1:]
+            index_segment = str(index)
+            if not rest:
+                return (index_segment,)
+            child_segments = _map_validation_segments_to_form_segments(value_node, rest)
+            return (
+                index_segment,
+                *(child_segments if child_segments is not None else rest),
+            )
+    return segments
+
+
+def _mapping_key_matches_validation_segment(key_node: Any, segment: str) -> bool:
+    try:
+        return str(key_node.to_python()) == segment
+    except Exception:
+        return False
+
+
+def _is_non_negative_int_string(value: str) -> bool:
+    return value.isdigit()
 
 
 def _resolve(tree: FormTree, path: str) -> Any:

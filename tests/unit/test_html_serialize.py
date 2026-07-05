@@ -5,7 +5,15 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, RootModel
+from pydantic import (
+    AliasChoices,
+    AliasPath,
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    field_validator,
+)
 
 from pydantic_studio import build_form_tree, load_yaml
 from pydantic_studio.renderers.html.serialize import (
@@ -105,6 +113,34 @@ class _WithTupleKeyDict(BaseModel):
 
 class _WithTupleStringKeyDict(BaseModel):
     routes: dict[tuple[str, str], str] = Field(default_factory=dict)
+
+
+class _AliasRequired(BaseModel):
+    api_key: str = Field(alias="api-key")
+
+
+class _AliasPathRequired(BaseModel):
+    token: str = Field(validation_alias=AliasPath("auth", "token"))
+
+
+class _InnerAlias(BaseModel):
+    api_key: str = Field(alias="api-key")
+
+
+class _OuterAlias(BaseModel):
+    inner: _InnerAlias
+
+
+class _FieldValidatorAlias(BaseModel):
+    api_key: str = Field(default="bad", alias="api-key")
+
+    @field_validator("api_key")
+    @classmethod
+    def _no_bad_api_key(cls, value: str) -> str:
+        if value == "bad":
+            msg = "bad api key"
+            raise ValueError(msg)
+        return value
 
 
 class _TextRoot(RootModel[str]):
@@ -654,6 +690,21 @@ def test_validation_envelope_collects_per_field_errors() -> None:
     assert any("name" in e["path"] for e in env["errors"])
     for err in env["errors"]:
         assert set(err.keys()) >= {"path", "message"}
+
+
+def test_validation_envelope_maps_alias_errors_to_form_paths() -> None:
+    cases = [
+        (build_form_tree(_AliasRequired), "api_key"),
+        (build_form_tree(_AliasPathRequired), "token"),
+        (build_form_tree(_OuterAlias), "inner.api_key"),
+        (build_form_tree(_FieldValidatorAlias), "api_key"),
+    ]
+
+    for tree, expected_path in cases:
+        env = validation_envelope(tree)
+
+        assert env["ok"] is False
+        assert env["errors"][0]["path"] == expected_path
 
 
 def test_validation_envelope_maps_root_model_errors_to_root_path() -> None:
