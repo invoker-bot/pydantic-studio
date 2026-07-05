@@ -13,6 +13,7 @@ from pydantic import (
     Field,
     RootModel,
     field_validator,
+    model_validator,
 )
 
 from pydantic_studio import build_form_tree, load_yaml
@@ -153,6 +154,14 @@ class _FieldValidatorAlias(BaseModel):
             msg = "bad api key"
             raise ValueError(msg)
         return value
+
+
+class _PathlessModelRuntimeError(BaseModel):
+    name: str = "ok"
+
+    @model_validator(mode="after")
+    def _reject_model(self) -> _PathlessModelRuntimeError:
+        raise RuntimeError("model-level: boom")
 
 
 class _TextRoot(RootModel[str]):
@@ -746,6 +755,15 @@ def test_validation_envelope_uses_structured_failed_error_paths() -> None:
     assert env["ok"] is False
     assert env["errors"][0]["path"] == "api_key"
     assert env["errors"][0]["message"] == "Field required"
+
+
+def test_validation_envelope_keeps_pathless_errors_pathless() -> None:
+    tree = build_form_tree(_PathlessModelRuntimeError)
+
+    env = validation_envelope(tree)
+
+    assert env["ok"] is False
+    assert env["errors"][0] == {"path": "", "message": "model-level: boom"}
 
 
 def test_validation_envelope_maps_root_model_errors_to_root_path() -> None:

@@ -205,9 +205,6 @@ def failed_errors_to_json(
                     "message": _failed_error_message(text, path),
                 }
             )
-        elif ": " in text:
-            path, _, message = text.partition(": ")
-            items.append({"path": _form_error_path(tree, path), "message": message})
         else:
             items.append({"path": _form_error_path(tree, ""), "message": text})
     return items
