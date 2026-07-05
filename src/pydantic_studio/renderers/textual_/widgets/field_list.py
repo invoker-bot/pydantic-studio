@@ -510,6 +510,14 @@ class FieldListView(VerticalScroll):
             row.set_error(_READONLY_ERROR)
         return True
 
+    def _show_result_failure(self, result: ValidationResult) -> bool:
+        if result.ok:
+            return False
+        row = self._focused_row()
+        if row is not None:
+            row.set_error("; ".join(result.errors) or "invalid")
+        return True
+
     def action_activate_focused(self) -> None:
         """Enter on the focused row.
 
@@ -681,8 +689,9 @@ class FieldListView(VerticalScroll):
             return
         if self._group.kind == "sequence":
             result = self._form_tree.add_item(self._base_path)
-            if result.ok:
-                self._refresh_rows()
+            if self._show_result_failure(result):
+                return
+            self._refresh_rows()
             return
         if self._group.kind == "mapping":
             self.action_add_entry()
@@ -697,8 +706,9 @@ class FieldListView(VerticalScroll):
             self._base_path,
             key=self._next_mapping_key(),
         )
-        if result.ok:
-            self._refresh_rows()
+        if self._show_result_failure(result):
+            return
+        self._refresh_rows()
 
     def _next_mapping_key(self) -> Any:
         existing = {key.to_python() for key, _ in self._group.entries}
@@ -772,15 +782,17 @@ class FieldListView(VerticalScroll):
             if self._reject_readonly_structure():
                 return
             result = self._form_tree.remove_item(self._base_path, self._cursor)
-            if result.ok:
-                self._refresh_rows()
+            if self._show_result_failure(result):
+                return
+            self._refresh_rows()
             return
         if self._group.kind == "mapping":
             if self._reject_readonly_structure():
                 return
             result = self._form_tree.remove_entry(self._base_path, self._cursor)
-            if result.ok:
-                self._refresh_rows()
+            if self._show_result_failure(result):
+                return
+            self._refresh_rows()
 
     def action_move_focused_up(self) -> None:
         """Move the focused sequence item one slot up."""
@@ -793,9 +805,10 @@ class FieldListView(VerticalScroll):
             self._cursor,
             self._cursor - 1,
         )
-        if result.ok:
-            self._cursor -= 1
-            self._refresh_rows()
+        if self._show_result_failure(result):
+            return
+        self._cursor -= 1
+        self._refresh_rows()
 
     def action_move_focused_down(self) -> None:
         """Move the focused sequence item one slot down."""
@@ -810,9 +823,10 @@ class FieldListView(VerticalScroll):
             self._cursor,
             self._cursor + 1,
         )
-        if result.ok:
-            self._cursor += 1
-            self._refresh_rows()
+        if self._show_result_failure(result):
+            return
+        self._cursor += 1
+        self._refresh_rows()
 
     def action_rename_focused_key(self, new_key: str | None = None) -> None:
         """Rename the focused mapping key.

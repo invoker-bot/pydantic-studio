@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, EmailStr, HttpUrl, SecretBytes, field_validator
+from pydantic import BaseModel, EmailStr, Field, HttpUrl, SecretBytes, field_validator
 from textual.widgets import Input
 
 from pydantic_studio import build_form_tree
@@ -51,6 +51,22 @@ class _CompositeSchema(BaseModel):
     tags: list[str] = ["a", "b"]
     settings: dict[str, int] = {"timeout": 30}
     value: int | str = 0
+
+
+class _ConstrainedSequenceSchema(BaseModel):
+    tags: list[str] = Field(
+        default_factory=lambda: ["locked"],
+        min_length=1,
+        max_length=1,
+    )
+
+
+class _ConstrainedMappingSchema(BaseModel):
+    settings: dict[str, int] = Field(
+        default_factory=lambda: {"one": 1},
+        min_length=1,
+        max_length=1,
+    )
 
 
 class _RejectStringUnionSchema(BaseModel):
@@ -272,6 +288,32 @@ async def test_sequence_drill_add_move_delete_and_edit_item() -> None:
 
 
 @pytest.mark.asyncio
+async def test_sequence_structure_validation_failures_show_error() -> None:
+    tree = build_form_tree(_ConstrainedSequenceSchema)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        field_list = app.screen.query_one(FieldListView)
+
+        field_list.action_add_item()
+        await pilot.pause()
+
+        assert [item.value for item in tree.root.find("tags").items] == ["locked"]
+        row = app.screen.query(FieldRow).first()
+        assert row.helper_text, "failed add must explain why it was blocked"
+
+        row.set_error(None)
+        field_list.action_delete_focused()
+        await pilot.pause()
+
+        assert [item.value for item in tree.root.find("tags").items] == ["locked"]
+        assert row.helper_text, "failed delete must explain why it was blocked"
+
+
+@pytest.mark.asyncio
 async def test_mapping_drill_edit_value_add_delete_and_rename_key() -> None:
     tree = build_form_tree(
         _CompositeSchema,
@@ -315,6 +357,33 @@ async def test_mapping_drill_edit_value_add_delete_and_rename_key() -> None:
         field_list.action_delete_focused()
         await pilot.pause()
         assert len(settings.entries) == 1
+
+
+@pytest.mark.asyncio
+async def test_mapping_structure_validation_failures_show_error() -> None:
+    tree = build_form_tree(_ConstrainedMappingSchema)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        field_list = app.screen.query_one(FieldListView)
+        settings = tree.root.find("settings")
+
+        field_list.action_add_entry()
+        await pilot.pause()
+
+        assert [(key.value, value.value) for key, value in settings.entries] == [("one", 1)]
+        row = app.screen.query(FieldRow).first()
+        assert row.helper_text, "failed add must explain why it was blocked"
+
+        row.set_error(None)
+        field_list.action_delete_focused()
+        await pilot.pause()
+
+        assert [(key.value, value.value) for key, value in settings.entries] == [("one", 1)]
+        assert row.helper_text, "failed delete must explain why it was blocked"
 
 
 @pytest.mark.asyncio
