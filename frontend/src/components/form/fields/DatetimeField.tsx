@@ -62,7 +62,12 @@ export function DatetimeField({ node, path }: { node: DatetimeNodeT; path: strin
           const wire = local.trim() === "" ? null : local;
           mutation.mutate(
             { op: "set_value", path, value: wire },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(isoToDatetimeLocal(node.value));
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />
