@@ -23,6 +23,10 @@ class _Demo(BaseModel):
     workers: int = 4
 
 
+class _AliasRequired(BaseModel):
+    api_key: str = Field(alias="api: key")
+
+
 class _Profile(BaseModel):
     name: str = "alpha"
     role: str = "user"
@@ -545,6 +549,19 @@ def test_api_submit_validation_failure_returns_400_with_errors() -> None:
     body = response.json()
     assert body["ok"] is False
     assert body["errors"]
+    assert server.submitted is False
+
+
+def test_api_submit_validation_failure_uses_form_error_paths() -> None:
+    tree = build_form_tree(_AliasRequired)
+    server = StudioServer(tree=tree, save_path=None)
+    response = TestClient(server.app).post("/api/submit")
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "ok": False,
+        "errors": [{"path": "api_key", "message": "Field required"}],
+    }
     assert server.submitted is False
 
 

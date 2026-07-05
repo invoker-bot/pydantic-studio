@@ -180,20 +180,60 @@ def validation_envelope(tree: FormTree) -> dict[str, Any]:
 
 def _iter_failed_errors(tree: FormTree, e: Any) -> Any:
     """Yield structured validation errors from ValidationFailedError."""
-    paths = [str(path) for path in getattr(e, "paths", []) or []]
-    for index, raw in enumerate(getattr(e, "errors", []) or []):
+    yield from failed_errors_to_json(
+        tree,
+        getattr(e, "errors", []) or [],
+        getattr(e, "paths", []) or [],
+    )
+
+
+def failed_errors_to_json(
+    tree: FormTree,
+    errors: Sequence[Any],
+    paths: Sequence[Any] = (),
+) -> list[dict[str, str]]:
+    """Map validation failure errors and optional paths to form-path JSON errors."""
+    path_strings = [str(path) for path in paths]
+    items: list[dict[str, str]] = []
+    for index, raw in enumerate(errors):
         text = str(raw)
-        if index < len(paths):
-            path = paths[index]
-            yield {
-                "path": _form_error_path(tree, path),
-                "message": _failed_error_message(text, path),
-            }
+        if index < len(path_strings):
+            path = path_strings[index]
+            items.append(
+                {
+                    "path": _form_error_path(tree, path),
+                    "message": _failed_error_message(text, path),
+                }
+            )
         elif ": " in text:
             path, _, message = text.partition(": ")
-            yield {"path": _form_error_path(tree, path), "message": message}
+            items.append({"path": _form_error_path(tree, path), "message": message})
         else:
-            yield {"path": _form_error_path(tree, ""), "message": text}
+            items.append({"path": _form_error_path(tree, ""), "message": text})
+    return items
+
+
+def failed_errors_with_paths_to_json(
+    tree: FormTree,
+    errors: Sequence[Any],
+    paths: Sequence[Any],
+) -> list[dict[str, str]]:
+    """Map structured validation failures while preserving pathless model errors."""
+    path_strings = [str(path) for path in paths]
+    items: list[dict[str, str]] = []
+    for index, raw in enumerate(errors):
+        text = str(raw)
+        if index < len(path_strings):
+            path = path_strings[index]
+            items.append(
+                {
+                    "path": _form_error_path(tree, path),
+                    "message": _failed_error_message(text, path),
+                }
+            )
+        else:
+            items.append({"path": "", "message": text})
+    return items
 
 
 def _failed_error_message(text: str, path: str) -> str:

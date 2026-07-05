@@ -132,6 +132,7 @@ def register(app: FastAPI, server: StudioServer) -> None:
 
     from pydantic_studio.renderers.html.serialize import (
         dispatch_mutation,
+        failed_errors_with_paths_to_json,
         validation_envelope,
     )
 
@@ -226,15 +227,11 @@ def register(app: FastAPI, server: StudioServer) -> None:
             )
         if not result.ok:
             try:
-                errors = [
-                    {
-                        "path": result.paths[index]
-                        if index < len(result.paths)
-                        else "",
-                        "message": message,
-                    }
-                    for index, message in enumerate(result.errors)
-                ]
+                errors = failed_errors_with_paths_to_json(
+                    server.tree,
+                    result.errors,
+                    result.paths,
+                )
                 if not errors:
                     errors = validation_envelope(server.tree)["errors"]
             except Exception as exc:
