@@ -23,6 +23,7 @@ from pydantic_studio.tree.paths import path_contains, paths_overlap
 
 _NO_CHOICE_KEY = object()
 _READONLY_ERROR = "read-only — value is managed by the caller"
+_ROOT_VARIANT_PATH = "__variant__"
 
 if TYPE_CHECKING:
     from typing import ClassVar
@@ -184,7 +185,7 @@ class FieldListView(VerticalScroll):
                 form_tree=self._form_tree,
                 focused=(idx == self._cursor),
                 label_override=spec.label,
-                readonly=is_readonly_path(spec.path, readonly_paths),
+                readonly=self._spec_is_readonly(spec, readonly_paths),
                 label_width=width,
                 deletable=deletable,
             )
@@ -206,10 +207,15 @@ class FieldListView(VerticalScroll):
         for spec in specs:
             label = spec.label if spec.label is not None else spec.node.name
             extra = 0  # required state lives in its own badge column now
-            if is_readonly_path(spec.path, readonly_paths):
+            if self._spec_is_readonly(spec, readonly_paths):
                 extra += len(self._READONLY_SUFFIX) + 1  # 🔒 is double-width
             longest = max(longest, len(label) + extra)
         return max(self._LABEL_WIDTH_MIN, min(longest, self._LABEL_WIDTH_MAX))
+
+    def _spec_is_readonly(self, spec: _RowSpec, readonly_paths: frozenset[str]) -> bool:
+        if getattr(spec.node, "kind", None) == "root_variant":
+            return bool(readonly_paths)
+        return is_readonly_path(spec.path, readonly_paths)
 
     def _row_specs(self) -> list[_RowSpec]:
         """Return child rows for the container this view is scoped to."""
@@ -231,7 +237,7 @@ class FieldListView(VerticalScroll):
                             selected_id=variant.selected_id,
                             options=tuple(variant.options),
                         ),
-                        "__variant__",
+                        _ROOT_VARIANT_PATH,
                         "Variant",
                     ),
                 )
@@ -482,7 +488,14 @@ class FieldListView(VerticalScroll):
 
     def _reject_readonly(self, row: FieldRow | None) -> bool:
         """Show the read-only helper and report True when ``row`` is locked."""
-        if row is None or not is_readonly_path(row.path, self._readonly_paths()):
+        if row is None:
+            return False
+        readonly_paths = self._readonly_paths()
+        if row.node.kind == "root_variant":
+            locked = bool(readonly_paths)
+        else:
+            locked = is_readonly_path(row.path, readonly_paths)
+        if not locked:
             return False
         row.set_error(_READONLY_ERROR)
         return True
@@ -624,6 +637,8 @@ class FieldListView(VerticalScroll):
         self._form_tree.select_variant(self._base_path_for_node(node), new_idx)
 
     def _cycle_root_variant(self, delta: int) -> None:
+        if self._reject_readonly(self._focused_row()):
+            return
         variant = self._form_tree.variant
         if variant is None or not variant.options:
             return

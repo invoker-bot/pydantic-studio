@@ -127,6 +127,31 @@ async def test_field_list_root_variant_row_cycles_root_model() -> None:
 
 
 @pytest.mark.asyncio
+async def test_field_list_root_variant_row_rejects_readonly_switch() -> None:
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=_EmailConfig, label="Email"),
+                VariantSpec(id="slack", model=_SlackConfig, label="Slack"),
+            ]
+        ),
+        selected_id="email",
+    )
+    view = FieldListView(group=tree.root, form_tree=tree, base_path="")
+    async with _Host(view, readonly_paths=frozenset({"address"})).run_test() as pilot:
+        await pilot.pause()
+
+        await pilot.press("right")
+        await pilot.pause()
+
+        assert tree.variant is not None
+        assert tree.variant.selected_id == "email"
+        assert tree.schema_class is _EmailConfig
+        row = view.query(FieldRow).first()
+        assert "read-only" in row.helper_text
+
+
+@pytest.mark.asyncio
 async def test_field_list_initial_cursor_is_zero() -> None:
     tree = build_form_tree(_Schema)
     view = FieldListView(group=tree.root, form_tree=tree, base_path="")
