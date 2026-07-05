@@ -164,6 +164,9 @@ class TupleBuilder:
             )
             raise TypeError(msg)
         existing_seq = list(seed) if seed is not None else [None] * len(args)
+        if seed is not None and len(existing_seq) != len(args):
+            msg = f"length must be exactly {len(args)}"
+            raise ValueError(msg)
         # Pad existing_seq to len(args) so missing slots become None children.
         while len(existing_seq) < len(args):
             existing_seq.append(None)

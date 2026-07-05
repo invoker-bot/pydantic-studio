@@ -346,6 +346,11 @@ def test_fixed_tuple_rejects_string_existing_value() -> None:
         build_form_tree(WithFixedTuple, existing={"rgb": "123"})
 
 
+def test_fixed_tuple_rejects_extra_existing_items() -> None:
+    with pytest.raises(ValueError, match="length must be exactly 3"):
+        build_form_tree(WithFixedTuple, existing={"rgb": (1, 2, 3, 4)})
+
+
 def test_fixed_tuple_to_python_returns_none_when_all_slots_none() -> None:
     """All-None tuple_fixed must return None so the parent group filters
     the key — letting Pydantic apply the schema default for the field."""
