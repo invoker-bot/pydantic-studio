@@ -51,7 +51,12 @@ export function UUIDField({ node, path }: { node: UUIDNode; path: string }) {
     if (next === (node.value ?? "")) return;
     mutation.mutate(
       { op: "set_value", path, value: next },
-      { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+      {
+        onError: (e) => {
+          setLocal(node.value ?? "");
+          setError(e instanceof Error ? e.message : String(e));
+        },
+      },
     );
   };
 
@@ -75,9 +80,9 @@ export function UUIDField({ node, path }: { node: UUIDNode; path: string }) {
           placeholder="00000000-0000-0000-0000-000000000000"
           value={local}
           onChange={(e) => {
-          setLocal(e.target.value);
-          clearFieldError(error, setError);
-        }}
+            setLocal(e.target.value);
+            clearFieldError(error, setError);
+          }}
           onBlur={() => commit(local)}
         />
         <Button

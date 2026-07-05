@@ -93,6 +93,32 @@ def test_uuid_regenerate_button_updates_value(
     assert new_value != "00000000-0000-0000-0000-000000000000"
 
 
+def test_uuid_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    request_id = page.get_by_label("request_id", exact=True)
+    expect(request_id).to_be_visible(timeout=5000)
+    expect(request_id).to_have_value("00000000-0000-0000-0000-000000000000")
+
+    request_id.fill("11111111-1111-4111-8111-111111111111")
+    request_id.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(request_id).to_have_value("00000000-0000-0000-0000-000000000000")
+
+
 def test_secret_show_toggle_reveals_input_type(
     page: Page, fastapi_url: str
 ) -> None:
