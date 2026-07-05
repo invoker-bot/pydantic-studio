@@ -71,7 +71,12 @@ export function PatternField({ node, path }: { node: PatternNodeT; path: string 
           if (local === (node.value ?? "")) return;
           mutation.mutate(
             { op: "set_value", path, value: local },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(node.value ?? "");
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />

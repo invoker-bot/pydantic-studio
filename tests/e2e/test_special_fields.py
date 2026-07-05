@@ -160,6 +160,32 @@ def test_secret_transport_failure_rolls_back_input(
     expect(api_key).to_have_value("placeholder")
 
 
+def test_pattern_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    pattern_input = page.get_by_label("pattern_field", exact=True)
+    expect(pattern_input).to_be_visible(timeout=5000)
+    expect(pattern_input).to_have_value("^[a-z]+$")
+
+    pattern_input.fill("^[0-9]+$")
+    pattern_input.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(pattern_input).to_have_value("^[a-z]+$")
+
+
 def test_pattern_field_renders_flag_chips(
     page: Page, fastapi_url: str
 ) -> None:
