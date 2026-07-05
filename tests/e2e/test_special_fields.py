@@ -108,6 +108,32 @@ def test_secret_edit_round_trips_value(page: Page, fastapi_url: str) -> None:
     assert field["value"] == "hunter2"
 
 
+def test_secret_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    api_key = page.get_by_label("api_key", exact=True)
+    expect(api_key).to_be_visible(timeout=5000)
+    expect(api_key).to_have_value("placeholder")
+
+    api_key.fill("hunter2")
+    api_key.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(api_key).to_have_value("placeholder")
+
+
 def test_pattern_field_renders_flag_chips(
     page: Page, fastapi_url: str
 ) -> None:
