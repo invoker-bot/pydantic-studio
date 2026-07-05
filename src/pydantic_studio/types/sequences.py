@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import MutableSequence, Sequence
+from collections.abc import MutableSequence, MutableSet, Sequence, Set
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
 from pydantic_studio.tree.nodes import SequenceNode
@@ -97,7 +97,7 @@ class SetBuilder:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) in {set, frozenset}
+        return get_origin(strip_annotated(type_)) in {set, frozenset, Set, MutableSet}
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> SequenceNode:
         unwrapped = strip_annotated(type_)

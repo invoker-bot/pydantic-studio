@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, MutableSequence, Sequence
+from collections.abc import Callable, MutableSequence, MutableSet, Sequence, Set
 from typing import Annotated, Any, cast
 
 import pytest
@@ -64,6 +64,14 @@ class WithAnySet(BaseModel):
 
 class WithFrozenSet(BaseModel):
     flags: frozenset[str] = Field(default_factory=frozenset)
+
+
+class AbstractSetHost(BaseModel):
+    values: Set[str] = Field(default_factory=frozenset)
+
+
+class MutableSetHost(BaseModel):
+    values: MutableSet[str] = Field(default_factory=set)
 
 
 class PlainTupleHost(BaseModel):
@@ -285,6 +293,23 @@ def test_frozenset_builder_constructs_set_node_and_round_trips_instance() -> Non
     str_items = [cast("StringNode", it) for it in flags.items]
     assert {it.value for it in str_items} == {"a", "b"}
     assert tree.to_instance().flags == frozenset({"a", "b"})
+
+
+def test_abstract_set_builders_construct_set_node_and_round_trip() -> None:
+    cases = (
+        (AbstractSetHost, frozenset({"a", "b"})),
+        (MutableSetHost, {"a", "b"}),
+    )
+    for schema, expected in cases:
+        tree = build_form_tree(schema, existing={"values": ["a", "b"]})
+
+        values = tree.root.find("values")
+
+        assert isinstance(values, SequenceNode)
+        assert values.origin == "set"
+        str_items = [cast("StringNode", it) for it in values.items]
+        assert {it.value for it in str_items} == {"a", "b"}
+        assert tree.to_instance().values == expected
 
 
 def test_list_to_instance_round_trip() -> None:
