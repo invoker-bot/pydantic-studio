@@ -113,6 +113,10 @@ def _resolve_path_from_root(tree: Any, root: Any, path: str) -> Any:
 
 def _mutation_error_path(mutation: dict[str, Any]) -> str:
     path = mutation.get("path")
+    if mutation.get("op") == "rename_key" and isinstance(path, str):
+        index = mutation.get("index")
+        if type(index) is int and index >= 0:
+            return f"{path}.{index}.key"
     return path if isinstance(path, str) else ""
 
 

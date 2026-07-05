@@ -470,6 +470,25 @@ def test_api_set_value_duplicate_coerced_mapping_keys_returns_validation_error()
     assert ports.entries == []
 
 
+def test_api_rename_key_validation_error_targets_entry_key_path() -> None:
+    tree = build_form_tree(_WithIntPorts, existing={"ports": {80: 1, 81: 2}})
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.post(
+        "/api/mutations",
+        json={"op": "rename_key", "path": "ports", "index": 1, "new_key": "80"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mutation_result"] == {"ok": False, "errors": ["duplicate key 80"]}
+    assert body["validation"]["errors"][0] == {
+        "path": "ports.1.key",
+        "message": "duplicate key 80",
+    }
+
+
 def test_api_select_variant_duplicate_coerced_mapping_keys_returns_validation_error() -> None:
     tree = build_form_tree(_WithStructuredUnion)
     server = StudioServer(tree=tree, save_path=None)
