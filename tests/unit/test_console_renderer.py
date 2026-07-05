@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from pydantic_studio import build_form_tree, load_yaml
 from pydantic_studio.exceptions import CancelledByUser
 from pydantic_studio.outcome import EditOutcome
 from pydantic_studio.renderers.console import run_console_app
+from pydantic_studio.tree.snapshots import draft_load, draft_save
 from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
 
 
@@ -149,6 +151,32 @@ def test_console_reports_unsupported_mapping_key_without_crashing() -> None:
     assert outcome == EditOutcome(status="submitted")
     assert any("No NodeBuilder registered" in line for line in lines)
     assert lines[-1] == "PromptUnsupportedKeySchema(callbacks={})"
+
+
+def test_console_adds_local_enum_mapping_key_after_draft_load(tmp_path) -> None:
+    class LocalKey(Enum):
+        PRIMARY = "primary"
+        BACKUP = "backup"
+
+    class LocalConfig(BaseModel):
+        values: dict[LocalKey, int] = Field(default_factory=dict)
+
+    draft_path = tmp_path / "draft.json"
+    tree = build_form_tree(LocalConfig)
+
+    draft_save(tree, draft_path)
+    loaded = draft_load(draft_path, LocalConfig)
+    input_func, _ = _input_from(["1", "PRIMARY", "", "2"])
+
+    outcome = run_console_app(
+        loaded,
+        None,
+        input_func=input_func,
+        print_func=lambda _: None,
+    )
+
+    assert outcome == EditOutcome(status="submitted")
+    assert loaded.to_python() == {"values": {LocalKey.PRIMARY: 2}}
 
 
 def test_console_prompts_for_root_variant_before_fields(tmp_path) -> None:

@@ -271,9 +271,9 @@ def _prompt_new_mapping_key(
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.tree.builder import default_registry
-    from pydantic_studio.tree.nodes import _resolve_type_name
+    from pydantic_studio.tree.nodes import _mapping_key_annotation
 
-    key_type = _resolve_type_name(node.key_type_name)
+    key_type = _mapping_key_annotation(node)
     key_builder = default_registry().find(key_type)
     key_node = key_builder.build(key_type, FieldInfo(annotation=key_type), None)
     while True:
