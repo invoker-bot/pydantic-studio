@@ -21,6 +21,14 @@ if TYPE_CHECKING:
 _SMALL_THRESHOLD = 7
 
 
+def _same_choice_value(left: Any, right: Any) -> bool:
+    if left is right:
+        return True
+    if type(left) is not type(right):
+        return False
+    return bool(left == right)
+
+
 class ChoiceCell(Cell):
     """Inline cycle (small) or drill-to-screen (large) for enum + literal."""
 
@@ -55,7 +63,7 @@ class ChoiceCell(Cell):
 
     def _label_for(self, value: Any) -> str:
         for label, raw in self._choices:
-            if raw == value:
+            if _same_choice_value(raw, value):
                 return label
         if value is None:
             return ""
@@ -79,7 +87,7 @@ class ChoiceCell(Cell):
         current = getattr(self._node, "value", None)
         idx: int | None = None
         for i, (_, raw) in enumerate(choices):
-            if raw == current:
+            if _same_choice_value(raw, current):
                 idx = i
                 break
         if idx is None:

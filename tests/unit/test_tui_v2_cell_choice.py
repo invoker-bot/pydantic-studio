@@ -37,6 +37,10 @@ class _NoneLiteral(BaseModel):
     flag: Literal[None, "off"] = None
 
 
+class _BoolIntLiteral(BaseModel):
+    choice: Literal[0, False] = False
+
+
 class _BigEnum(StrEnum):
     A = "a"
     B = "b"
@@ -144,6 +148,21 @@ async def test_choice_cell_literal_none_choice_renders_as_value() -> None:
     async with _Host(cell).run_test() as pilot:
         await pilot.pause()
         assert cell.value_text == "‹ None ›"  # noqa: RUF001
+
+
+@pytest.mark.asyncio
+async def test_choice_cell_literal_distinguishes_bool_from_equal_int() -> None:
+    tree, cell = _make_cell(_BoolIntLiteral, "choice", False)
+    async with _Host(cell).run_test() as pilot:
+        await pilot.pause()
+        assert cell.value_text == "‹ False ›"  # noqa: RUF001
+
+        cell.cycle_next()
+        await pilot.pause()
+
+    value = tree.root.find("choice").value
+    assert value == 0
+    assert type(value) is int
 
 
 @pytest.mark.asyncio
