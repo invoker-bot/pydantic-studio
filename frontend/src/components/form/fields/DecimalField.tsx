@@ -59,7 +59,12 @@ export function DecimalField({ node, path }: { node: DecimalNode; path: string }
           const wire = local.trim() === "" ? null : local.trim();
           mutation.mutate(
             { op: "set_value", path, value: wire },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(node.value ?? "");
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />
