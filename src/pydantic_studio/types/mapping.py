@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, MutableMapping
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
@@ -31,6 +31,7 @@ class DictBuilder:
         return get_origin(strip_annotated(type_)) in {
             dict,
             OrderedDict,
+            defaultdict,
             Mapping,
             MutableMapping,
         }

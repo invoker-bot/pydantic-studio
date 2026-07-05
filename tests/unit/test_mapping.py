@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -27,6 +27,16 @@ class WithOrderedDict(BaseModel):
 class WithOrderedDictDefault(BaseModel):
     values: OrderedDict[str, int] = Field(
         default_factory=lambda: OrderedDict([("a", 1), ("b", 2)])
+    )
+
+
+class WithDefaultDict(BaseModel):
+    values: defaultdict[str, int] = Field(default_factory=lambda: defaultdict(int))
+
+
+class WithDefaultDictDefault(BaseModel):
+    values: defaultdict[str, int] = Field(
+        default_factory=lambda: defaultdict(int, {"a": 1, "b": 2})
     )
 
 
@@ -201,6 +211,32 @@ def test_ordered_dict_builder_pre_populates_from_default() -> None:
     assert isinstance(values, MappingNode)
     assert [(k.value, v.value) for k, v in values.entries] == [("a", 1), ("b", 2)]
     assert tree.to_instance().values == OrderedDict([("a", 1), ("b", 2)])
+
+
+def test_defaultdict_builder_round_trips_instance() -> None:
+    tree = build_form_tree(WithDefaultDict, existing={"values": {"a": 1, "b": 2}})
+
+    values = tree.root.find("values")
+    instance_value = tree.to_instance().values
+
+    assert isinstance(values, MappingNode)
+    assert {(k.value, v.value) for k, v in values.entries} == {("a", 1), ("b", 2)}
+    assert isinstance(instance_value, defaultdict)
+    assert instance_value.default_factory is int
+    assert dict(instance_value) == {"a": 1, "b": 2}
+
+
+def test_defaultdict_builder_pre_populates_from_default() -> None:
+    tree = build_form_tree(WithDefaultDictDefault)
+
+    values = tree.root.find("values")
+    instance_value = tree.to_instance().values
+
+    assert isinstance(values, MappingNode)
+    assert {(k.value, v.value) for k, v in values.entries} == {("a", 1), ("b", 2)}
+    assert isinstance(instance_value, defaultdict)
+    assert instance_value.default_factory is int
+    assert dict(instance_value) == {"a": 1, "b": 2}
 
 
 def test_optional_dict_default_none_stays_omitted_and_materializes_none() -> None:

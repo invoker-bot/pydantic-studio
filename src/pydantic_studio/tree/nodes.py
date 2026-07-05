@@ -12,7 +12,7 @@ import copy
 import json
 import math
 import sys
-from collections import OrderedDict, deque
+from collections import OrderedDict, defaultdict, deque
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -97,7 +97,17 @@ def _collect_schema_class_lookup(
         return
 
     origin = get_origin(annotation)
-    if origin in {dict, OrderedDict, Mapping, MutableMapping, list, set, frozenset, tuple}:
+    if origin in {
+        dict,
+        OrderedDict,
+        defaultdict,
+        Mapping,
+        MutableMapping,
+        list,
+        set,
+        frozenset,
+        tuple,
+    }:
         for arg in get_args(annotation):
             _collect_schema_class_lookup(arg, lookup, seen)
 
