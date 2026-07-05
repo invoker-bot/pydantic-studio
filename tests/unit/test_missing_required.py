@@ -71,6 +71,10 @@ class _NullableInnerRoot(RootModel[_Inner | None]):
     pass
 
 
+class _NullableUnionRoot(RootModel[_Inner | int | None]):
+    pass
+
+
 class _RequiredNullableRootModelHost(BaseModel):
     item: _NullableTextRoot
 
@@ -195,6 +199,17 @@ def test_top_level_nullable_root_model_group_is_not_missing() -> None:
     loaded = build_form_tree(_NullableInnerRoot, existing=None)
     assert loaded.missing_required_paths() == []
     assert loaded.to_instance() == _NullableInnerRoot(None)
+
+
+def test_top_level_nullable_root_model_union_is_not_missing() -> None:
+    tree = build_form_tree(_NullableUnionRoot)
+
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance() == _NullableUnionRoot(None)
+
+    loaded = build_form_tree(_NullableUnionRoot, existing=None)
+    assert loaded.missing_required_paths() == []
+    assert loaded.to_instance() == _NullableUnionRoot(None)
 
 
 def test_untouched_optional_model_is_not_missing() -> None:

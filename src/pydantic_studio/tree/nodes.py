@@ -2136,7 +2136,9 @@ def _collect_missing_required(
                 out,
                 none_is_absent=none_is_absent and not node.emit_null,
             )
-        elif node.required and not (node.nullable and node.emit_null):
+        elif node.required and not (
+            node.nullable and (node.emit_null or not none_is_absent)
+        ):
             out.append(base)
         return
     if _leaf_none_counts_as_missing(node, none_is_absent=none_is_absent):
