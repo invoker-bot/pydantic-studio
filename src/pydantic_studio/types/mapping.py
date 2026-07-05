@@ -37,6 +37,9 @@ class DictBuilder:
 
         entries: list[tuple[Any, Any]] = []
         seed = existing if existing is not None else field_default(field_info)
+        if seed is not None and not isinstance(seed, dict):
+            msg = f"expected dict for mapping value, got {type(seed).__name__}"
+            raise TypeError(msg)
         if isinstance(seed, dict) and seed:
             key_builder = self._registry.find(key_type)
             value_builder = self._registry.find(value_type)

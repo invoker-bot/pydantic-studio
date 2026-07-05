@@ -135,6 +135,11 @@ def test_dict_builder_constructs_mapping_node() -> None:
     assert settings.entries == []
 
 
+def test_dict_builder_rejects_non_mapping_existing_value() -> None:
+    with pytest.raises(TypeError, match="expected dict for mapping value, got list"):
+        build_form_tree(WithDict, existing={"settings": []})
+
+
 def test_dict_pre_populates_from_existing() -> None:
     tree = build_form_tree(
         WithDict, existing={"settings": {"timeout": 30, "retries": 3}}
