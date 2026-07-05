@@ -38,6 +38,8 @@ def _build_items(
             f"{type(existing).__name__}"
         )
         raise TypeError(msg)
+    if not existing:
+        return []
     item_finfo = field_info_from_annotation(item_type)
     item_builder = registry.find(item_type)
     items: list[Any] = []

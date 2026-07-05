@@ -37,6 +37,10 @@ class RequiredUnsupportedItemListHost(BaseModel):
     callbacks: list[Callable[[], None]]
 
 
+class EmptyDefaultUnsupportedItemListHost(BaseModel):
+    callbacks: list[Callable[[], None]] = Field(default_factory=list)
+
+
 class WithAnySet(BaseModel):
     values: set[Any] = Field(default_factory=set)
 
@@ -381,6 +385,20 @@ def test_add_item_rejects_unsupported_required_item_type_without_mutating() -> N
     tree = build_form_tree(RequiredUnsupportedItemListHost)
     callbacks = tree.root.find("callbacks")
     assert isinstance(callbacks, SequenceNode)
+
+    result = tree.add_item("callbacks")
+
+    assert result.ok is False
+    assert any("No NodeBuilder registered" in error for error in result.errors)
+    assert callbacks.items == []
+    assert tree.snapshots == []
+
+
+def test_empty_default_unsupported_item_list_builds_until_user_adds_item() -> None:
+    tree = build_form_tree(EmptyDefaultUnsupportedItemListHost)
+    callbacks = tree.root.find("callbacks")
+    assert isinstance(callbacks, SequenceNode)
+    assert callbacks.items == []
 
     result = tree.add_item("callbacks")
 

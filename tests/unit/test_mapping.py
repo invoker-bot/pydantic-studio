@@ -71,6 +71,10 @@ class RequiredUnsupportedValueDictHost(BaseModel):
     callbacks: dict[str, Callable[[], None]]
 
 
+class EmptyDefaultUnsupportedValueDictHost(BaseModel):
+    callbacks: dict[str, Callable[[], None]] = Field(default_factory=dict)
+
+
 def _reject_empty_mapping(value: Any) -> dict[str, int]:
     if value == {}:
         raise ValueError("empty mapping blocked")
@@ -274,6 +278,20 @@ def test_add_entry_rejects_unsupported_required_value_type_without_mutating() ->
     tree = build_form_tree(RequiredUnsupportedValueDictHost)
     callbacks = tree.root.find("callbacks")
     assert isinstance(callbacks, MappingNode)
+
+    result = tree.add_entry("callbacks", "startup")
+
+    assert result.ok is False
+    assert any("No NodeBuilder registered" in error for error in result.errors)
+    assert callbacks.entries == []
+    assert tree.snapshots == []
+
+
+def test_empty_default_unsupported_mapping_value_builds_until_user_adds_entry() -> None:
+    tree = build_form_tree(EmptyDefaultUnsupportedValueDictHost)
+    callbacks = tree.root.find("callbacks")
+    assert isinstance(callbacks, MappingNode)
+    assert callbacks.entries == []
 
     result = tree.add_entry("callbacks", "startup")
 

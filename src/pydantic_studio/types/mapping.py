@@ -37,7 +37,7 @@ class DictBuilder:
 
         entries: list[tuple[Any, Any]] = []
         seed = existing if existing is not None else field_default(field_info)
-        if isinstance(seed, dict):
+        if isinstance(seed, dict) and seed:
             key_builder = self._registry.find(key_type)
             value_builder = self._registry.find(value_type)
             key_finfo = field_info_from_annotation(key_type)
