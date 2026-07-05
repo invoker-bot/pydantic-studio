@@ -28,6 +28,32 @@ def test_edit_date_field_updates_tree(page: Page, fastapi_url: str) -> None:
     assert field["value"] == "2026-06-15"
 
 
+def test_date_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    starts_on = page.get_by_label("starts_on", exact=True)
+    expect(starts_on).to_be_visible(timeout=5000)
+    expect(starts_on).to_have_value("2025-01-01")
+
+    starts_on.fill("2026-06-15")
+    starts_on.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(starts_on).to_have_value("2025-01-01")
+
+
 def test_edit_datetime_field_updates_tree(page: Page, fastapi_url: str) -> None:
     page.goto(f"{fastapi_url}/")
     expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)

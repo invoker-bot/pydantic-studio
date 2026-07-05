@@ -50,7 +50,12 @@ export function DateField({ node, path }: { node: DateNode; path: string }) {
           const wire = local.trim() === "" ? null : local;
           mutation.mutate(
             { op: "set_value", path, value: wire },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(node.value ?? "");
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />
