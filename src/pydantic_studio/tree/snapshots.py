@@ -36,16 +36,20 @@ def restore(
         ANY_SNAPSHOT_CONTEXT_KEY,
         SCHEMA_CLASS_LOOKUP_CONTEXT_KEY,
         GroupNode,
+        _attach_runtime_annotations_to_group,
         schema_class_lookup_context,
     )
 
     context: dict[str, object] = {ANY_SNAPSHOT_CONTEXT_KEY: True}
     if schema is not None:
         context[SCHEMA_CLASS_LOOKUP_CONTEXT_KEY] = schema_class_lookup_context(schema)
-    return GroupNode.model_validate_json(
+    root = GroupNode.model_validate_json(
         snapshot,
         context=context,
     )
+    if schema is not None:
+        _attach_runtime_annotations_to_group(root)
+    return root
 
 
 def draft_save(tree: FormTree, target: FsPath) -> None:

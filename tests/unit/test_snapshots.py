@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import Any
+from enum import Enum
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -102,6 +103,35 @@ def test_snapshot_restore_rebinds_local_schema_classes_in_abstract_sequence():
     values = restored.find("values")
     assert values.items[0].schema_class is LocalChild
     assert restored.to_python() == {"values": [{"token": "edited"}]}
+
+
+def test_snapshot_restore_rebinds_local_enum_and_literal_members():
+    class LocalColor(Enum):
+        RED = "red"
+        BLUE = "blue"
+
+    class LocalConfig(BaseModel):
+        enum_color: LocalColor = LocalColor.BLUE
+        literal_color: Literal[LocalColor.RED, LocalColor.BLUE] = LocalColor.BLUE
+
+    tree = build_form_tree(
+        LocalConfig,
+        existing={
+            "enum_color": LocalColor.RED,
+            "literal_color": LocalColor.RED,
+        },
+    )
+
+    restored = restore(take(tree.root), LocalConfig)
+
+    enum_color = restored.find("enum_color")
+    literal_color = restored.find("literal_color")
+    assert enum_color.value is LocalColor.RED
+    assert literal_color.value is LocalColor.RED
+    assert restored.to_python() == {
+        "enum_color": LocalColor.RED,
+        "literal_color": LocalColor.RED,
+    }
 
 
 def test_draft_save_round_trips_any_mapping_with_colliding_json_keys(tmp_path):
