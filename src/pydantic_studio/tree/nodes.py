@@ -1514,14 +1514,17 @@ class EnumNode(FormNode):
         This runs on every validation including initial construction, but
         Enum members short-circuit.
         """
-        from enum import Enum
-
         enum_cls = self._lookup_enum_class()
         if enum_cls is None:
             # If the class can't be resolved (e.g., the module isn't
             # imported), skip rehydration and let downstream code see
             # raw strings. validate_value will catch this.
             return self
+
+        return self._rehydrate_members_with_enum_class(enum_cls)
+
+    def _rehydrate_members_with_enum_class(self, enum_cls: Any) -> EnumNode:
+        from enum import Enum
 
         def to_member(v: Any) -> Any:
             if isinstance(v, Enum):
@@ -2952,6 +2955,13 @@ def _attach_runtime_annotations_to_node(
     if hasattr(node, "fallback_output_annotation"):
         node.fallback_output_annotation = _fallback_output_annotation(annotation)
     annotation = _strip_optional_annotation(annotation)
+    if isinstance(node, EnumNode):
+        from enum import Enum
+
+        if isinstance(annotation, type) and issubclass(annotation, Enum):
+            node.enum_class_name = f"{annotation.__module__}.{annotation.__qualname__}"
+            node._rehydrate_members_with_enum_class(annotation)
+        return
     if isinstance(node, GroupNode):
         _attach_runtime_annotations_to_group(node)
         return

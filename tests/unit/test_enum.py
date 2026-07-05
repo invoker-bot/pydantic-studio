@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from enum import Enum
+
+from pydantic import BaseModel
+
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import EnumNode
 from tests.fixtures.schemas import Color, WithColor
@@ -67,3 +71,23 @@ def test_enum_round_trips_through_snapshot() -> None:
     # Choices must also retain Enum identity.
     member_set = {m for _, m in restored_fav.choices}
     assert member_set == {Color.RED, Color.GREEN, Color.BLUE}
+
+
+def test_undo_rebinds_local_enum_members() -> None:
+    class LocalColor(Enum):
+        RED = "red"
+        BLUE = "blue"
+
+    class LocalConfig(BaseModel):
+        color: LocalColor = LocalColor.BLUE
+
+    tree = build_form_tree(LocalConfig, existing={"color": LocalColor.RED})
+
+    assert tree.set_value("color", LocalColor.BLUE).ok is True
+    assert tree.undo() is True
+
+    color = tree.root.find("color")
+    assert isinstance(color, EnumNode)
+    assert color.value is LocalColor.RED
+    assert color.default is LocalColor.BLUE
+    assert tree.to_instance().color is LocalColor.RED
