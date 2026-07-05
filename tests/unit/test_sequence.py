@@ -45,6 +45,10 @@ class WithAnySet(BaseModel):
     values: set[Any] = Field(default_factory=set)
 
 
+class PlainTupleHost(BaseModel):
+    payload: tuple = ()
+
+
 class ExplodingEqItem:
     def __hash__(self) -> int:
         return 42
@@ -297,6 +301,19 @@ def test_variadic_tuple_uses_origin_tuple() -> None:
     assert isinstance(coords, SequenceNode)
     assert coords.origin == "tuple"
     assert [cast("IntNode", it).value for it in coords.items] == [1, 2, 3]
+
+
+def test_plain_tuple_preserves_existing_values_as_any_items() -> None:
+    tree = build_form_tree(
+        PlainTupleHost,
+        existing={"payload": (1, "two", {"nested": True})},
+    )
+    payload = tree.root.find("payload")
+    assert isinstance(payload, SequenceNode)
+    assert payload.origin == "tuple"
+    assert payload.item_type_name == "typing.Any"
+    assert payload.to_python() == (1, "two", {"nested": True})
+    assert tree.to_instance().payload == (1, "two", {"nested": True})
 
 
 def test_fixed_tuple_uses_origin_tuple_fixed() -> None:

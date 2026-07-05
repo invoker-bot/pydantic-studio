@@ -125,14 +125,15 @@ class TupleBuilder:
 
         if not args:
             # Plain ``tuple`` with no parameters — treat as ``tuple[Any, ...]``.
+            seed = existing if existing is not None else field_default(field_info)
             return SequenceNode(
                 name=field_info.alias or "<unnamed>",
                 description=field_info.description,
                 required=field_info.is_required(),
                 origin="tuple",
-                items=[],
-                item_type_name=_fq(object),
-                item_annotation=object,
+                items=_build_items(self._registry, Any, seed, field_info),
+                item_type_name=_fq(Any),
+                item_annotation=Any,
                 min_length=c.get("min_length"),
                 max_length=c.get("max_length"),
             )
