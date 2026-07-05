@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, PlainValidator, field_validator
 from pydantic_studio import build_form_tree
 from pydantic_studio.exceptions import ValidationFailedError
 from pydantic_studio.tree.nodes import IntNode, MappingNode, StringNode
+from pydantic_studio.tree.snapshots import draft_load, draft_save
 from tests.fixtures.schemas import WithDict
 
 
@@ -94,6 +95,28 @@ class AnnotatedMappingHost(BaseModel):
         Annotated[str, Field(min_length=2)],
         Annotated[int, Field(gt=0)],
     ] = Field(default_factory=dict)
+
+
+def test_draft_load_add_entry_uses_local_value_runtime_annotation(tmp_path) -> None:
+    class LocalChild(BaseModel):
+        count: int = 1
+
+    class LocalConfig(BaseModel):
+        children: dict[str, LocalChild] = Field(default_factory=dict)
+
+    tree = build_form_tree(LocalConfig)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+    result = loaded.add_entry("children", key="primary", value={"count": 2})
+
+    assert result.ok is True, result.errors
+    children = loaded.root.find("children")
+    assert isinstance(children, MappingNode)
+    value = children.entries[0][1]
+    assert value.schema_class is LocalChild
+    assert loaded.to_python() == {"children": {"primary": {"count": 2}}}
 
 
 def _reject_zero_mapping_value(value: Any) -> int:

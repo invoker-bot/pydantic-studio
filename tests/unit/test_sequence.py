@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, PlainValidator, field_validator
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import GroupNode, IntNode, SequenceNode, StringNode
+from pydantic_studio.tree.snapshots import draft_load, draft_save
 from tests.fixtures.schemas import WithFixedTuple, WithList, WithSet, WithTuple
 
 
@@ -48,6 +49,28 @@ class OptionalGroupListHost(BaseModel):
 
 class AnnotatedItemListHost(BaseModel):
     values: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list)
+
+
+def test_draft_load_add_item_uses_local_runtime_annotation(tmp_path) -> None:
+    class LocalChild(BaseModel):
+        count: int = 1
+
+    class LocalConfig(BaseModel):
+        children: list[LocalChild] = Field(default_factory=list)
+
+    tree = build_form_tree(LocalConfig)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+    result = loaded.add_item("children", {"count": 2})
+
+    assert result.ok is True, result.errors
+    children = loaded.root.find("children")
+    assert isinstance(children, SequenceNode)
+    assert isinstance(children.items[0], GroupNode)
+    assert children.items[0].schema_class is LocalChild
+    assert loaded.to_python() == {"children": [{"count": 2}]}
 
 
 def _reject_zero_sequence_item(value: Any) -> int:

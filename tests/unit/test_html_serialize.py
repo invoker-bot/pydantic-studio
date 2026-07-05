@@ -1566,6 +1566,90 @@ def test_dispatch_select_variant_coerces_structured_seed_values() -> None:
     ] == [(80, 8080)]
 
 
+def test_dispatch_select_variant_coerces_seed_after_local_draft_load(tmp_path) -> None:
+    class LocalEmail(BaseModel):
+        address: str = "ops@example.com"
+
+    class LocalPort(BaseModel):
+        port: int = 443
+
+    class LocalConfig(BaseModel):
+        notifier: LocalEmail | LocalPort | None = None
+
+    tree = build_form_tree(LocalConfig)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+    result = dispatch_mutation(
+        loaded,
+        {
+            "op": "select_variant",
+            "path": "notifier",
+            "variant_index": 1,
+            "seed": {"port": "8443"},
+        },
+    )
+
+    assert result.ok is True, result.errors
+    notifier = loaded.root.find("notifier")
+    assert notifier.selected_index == 1
+    assert notifier.selected.find("port").value == 8443
+
+
+def test_dispatch_add_item_coerces_value_after_local_draft_load(tmp_path) -> None:
+    class LocalChild(BaseModel):
+        count: int = 1
+
+    class LocalConfig(BaseModel):
+        children: list[LocalChild] = Field(default_factory=list)
+
+    tree = build_form_tree(LocalConfig)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+    result = dispatch_mutation(
+        loaded,
+        {
+            "op": "add_item",
+            "path": "children",
+            "value": {"count": "2"},
+        },
+    )
+
+    assert result.ok is True, result.errors
+    children = loaded.root.find("children")
+    assert children.items[0].find("count").value == 2
+
+
+def test_dispatch_add_entry_coerces_value_after_local_draft_load(tmp_path) -> None:
+    class LocalChild(BaseModel):
+        count: int = 1
+
+    class LocalConfig(BaseModel):
+        children: dict[str, LocalChild] = Field(default_factory=dict)
+
+    tree = build_form_tree(LocalConfig)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+    result = dispatch_mutation(
+        loaded,
+        {
+            "op": "add_entry",
+            "path": "children",
+            "key": "primary",
+            "value": {"count": "2"},
+        },
+    )
+
+    assert result.ok is True, result.errors
+    children = loaded.root.find("children")
+    assert children.entries[0][1].find("count").value == 2
+
+
 def test_dispatch_select_variant_rejects_duplicate_coerced_seed_mapping_keys() -> None:
     tree = build_form_tree(_StructuredUnionHolder, existing={"value": "seeded"})
 

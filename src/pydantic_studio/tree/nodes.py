@@ -3095,42 +3095,66 @@ def _fallback_output_annotation(annotation: Any) -> Any | None:
     return fallback_output_annotation_for_type(annotation)
 
 
+def _matching_runtime_annotation(
+    annotation: Any | None,
+    type_name: str,
+) -> Any | None:
+    if annotation is None:
+        return None
+    from pydantic_studio.types.utils import _fq
+
+    if _fq(annotation) == type_name:
+        return annotation
+    return None
+
+
+def _runtime_annotation_or_resolved_type(
+    type_name: str,
+    annotation: Any | None,
+) -> Any:
+    if runtime_annotation := _matching_runtime_annotation(annotation, type_name):
+        return runtime_annotation
+    return _resolve_type_name(type_name)
+
+
 def _sequence_item_annotation(seq: SequenceNode, index: int) -> Any | None:
     if seq.origin == "tuple_fixed":
         if seq.slot_annotations is not None and index < len(seq.slot_annotations):
+            slot_annotation = seq.slot_annotations[index]
             if seq.slot_type_names is not None and index < len(seq.slot_type_names):
-                _resolve_type_name(seq.slot_type_names[index])
-            return seq.slot_annotations[index]
+                return _runtime_annotation_or_resolved_type(
+                    seq.slot_type_names[index],
+                    slot_annotation,
+                )
+            return slot_annotation
         if seq.slot_type_names is not None and index < len(seq.slot_type_names):
             return _resolve_type_name(seq.slot_type_names[index])
         return None
-    resolved_type = None
     if seq.item_type_name is not None:
-        resolved_type = _resolve_type_name(seq.item_type_name)
+        return _runtime_annotation_or_resolved_type(
+            seq.item_type_name,
+            seq.item_annotation,
+        )
     if seq.item_annotation is not None:
         return seq.item_annotation
-    return resolved_type
+    return None
 
 
 def _mapping_key_annotation(mp: MappingNode) -> Any:
-    resolved_type = _resolve_type_name(mp.key_type_name)
-    if mp.key_annotation is not None:
-        return mp.key_annotation
-    return resolved_type
+    return _runtime_annotation_or_resolved_type(mp.key_type_name, mp.key_annotation)
 
 
 def _mapping_value_annotation(mp: MappingNode) -> Any:
-    resolved_type = _resolve_type_name(mp.value_type_name)
-    if mp.value_annotation is not None:
-        return mp.value_annotation
-    return resolved_type
+    return _runtime_annotation_or_resolved_type(mp.value_type_name, mp.value_annotation)
 
 
 def _union_variant_annotation(union: UnionNode, index: int) -> Any:
-    resolved_type = _resolve_type_name(union.variant_type_names[index])
     if union.variant_annotations is not None and index < len(union.variant_annotations):
-        return union.variant_annotations[index]
-    return resolved_type
+        return _runtime_annotation_or_resolved_type(
+            union.variant_type_names[index],
+            union.variant_annotations[index],
+        )
+    return _resolve_type_name(union.variant_type_names[index])
 
 
 UnionValidationContext = tuple[UnionNode, tuple[Any, ...]]

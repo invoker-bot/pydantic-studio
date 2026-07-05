@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, PlainValidator, field_validat
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import BoolNode, FloatNode, IntNode, StringNode, UnionNode
+from pydantic_studio.tree.snapshots import draft_load, draft_save
 from tests.fixtures.schemas import WithOptional, WithUnion
 
 
@@ -1125,3 +1126,27 @@ def test_select_variant_with_annotated_variant() -> None:
     assert isinstance(union, UnionNode)
     assert union.selected_index == 0
     assert isinstance(union.selected, BoolNode)
+
+
+def test_draft_load_select_variant_uses_local_runtime_annotation(tmp_path) -> None:
+    class LocalEmail(BaseModel):
+        address: str = "ops@example.com"
+
+    class LocalSlack(BaseModel):
+        channel: str = "#ops"
+
+    class Config(BaseModel):
+        notifier: LocalEmail | LocalSlack | None = None
+
+    tree = build_form_tree(Config)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, Config)
+    result = loaded.select_variant("notifier", 1)
+
+    assert result.ok is True, result.errors
+    notifier = loaded.root.find("notifier")
+    assert isinstance(notifier, UnionNode)
+    assert notifier.selected_index == 1
+    assert notifier.selected.to_python() == {"channel": "#ops"}
