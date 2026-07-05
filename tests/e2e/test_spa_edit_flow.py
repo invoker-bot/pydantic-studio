@@ -42,6 +42,35 @@ def test_edit_string_field_updates_tree_and_preview(
     assert name_field["value"] == "edited-via-playwright"
 
 
+def test_string_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    name_input = page.get_by_label("name", exact=True)
+    expect(name_input).to_be_visible(timeout=5000)
+    expect(name_input).to_have_value("demo-service")
+
+    name_input.fill("not-saved")
+    name_input.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(name_input).to_have_value("demo-service")
+
+    preview = page.get_by_test_id("tree-preview")
+    expect(preview).to_contain_text("name: demo-service")
+
+
 def test_live_preview_renders_yaml_not_formtree_dump(
     page: Page, fastapi_url: str
 ) -> None:
