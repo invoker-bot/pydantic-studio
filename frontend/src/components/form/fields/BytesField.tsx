@@ -72,7 +72,12 @@ export function BytesField({ node, path }: { node: BytesNodeT; path: string }) {
           }
           mutation.mutate(
             { op: "set_value", path, value: stripped },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(node.value ?? "");
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />

@@ -32,6 +32,32 @@ def test_path_transport_failure_rolls_back_input(
     expect(log_dir).to_have_value("/tmp")
 
 
+def test_bytes_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    salt = page.get_by_label("salt", exact=True)
+    expect(salt).to_be_visible(timeout=5000)
+    expect(salt).to_have_value("deadbeef")
+
+    salt.fill("cafebabe")
+    salt.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(salt).to_have_value("deadbeef")
+
+
 def test_uuid_regenerate_button_updates_value(
     page: Page, fastapi_url: str
 ) -> None:
