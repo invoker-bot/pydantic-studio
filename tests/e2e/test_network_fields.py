@@ -30,6 +30,33 @@ def test_edit_url_field_updates_tree(page: Page, fastapi_url: str) -> None:
     assert field["target_type_name"].endswith(("HttpUrl", "Url"))
 
 
+def test_url_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    homepage = page.get_by_label("homepage", exact=True)
+    expect(homepage).to_be_visible(timeout=5000)
+    original = homepage.input_value()
+    assert original.startswith("https://example.com")
+
+    homepage.fill("https://pydantic.dev/docs")
+    homepage.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(homepage).to_have_value(original)
+
+
 def test_edit_email_field_updates_tree(page: Page, fastapi_url: str) -> None:
     page.goto(f"{fastapi_url}/")
     expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
