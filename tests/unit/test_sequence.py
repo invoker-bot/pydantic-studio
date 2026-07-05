@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, MutableSequence, Sequence
 from typing import Annotated, Any, cast
 
@@ -28,6 +29,14 @@ class AbstractSequenceHost(BaseModel):
 
 class MutableSequenceHost(BaseModel):
     values: MutableSequence[str] = Field(default_factory=list)
+
+
+class DequeHost(BaseModel):
+    values: deque[str] = Field(default_factory=deque)
+
+
+class DequeDefaultHost(BaseModel):
+    values: deque[str] = Field(default_factory=lambda: deque(["a", "b"]))
 
 
 class OptionalGroupListHost(BaseModel):
@@ -225,6 +234,29 @@ def test_abstract_sequence_builders_construct_list_node_and_round_trip() -> None
         assert tree.to_instance().values == ["a", "b"]
 
 
+def test_deque_builder_constructs_list_node_and_round_trips_instance() -> None:
+    tree = build_form_tree(DequeHost, existing={"values": ["a", "b"]})
+
+    values = tree.root.find("values")
+
+    assert isinstance(values, SequenceNode)
+    assert values.origin == "list"
+    str_items = [cast("StringNode", it) for it in values.items]
+    assert [it.value for it in str_items] == ["a", "b"]
+    assert tree.to_instance().values == deque(["a", "b"])
+
+
+def test_deque_builder_pre_populates_from_default_deque() -> None:
+    tree = build_form_tree(DequeDefaultHost)
+
+    values = tree.root.find("values")
+
+    assert isinstance(values, SequenceNode)
+    str_items = [cast("StringNode", it) for it in values.items]
+    assert [it.value for it in str_items] == ["a", "b"]
+    assert tree.to_instance().values == deque(["a", "b"])
+
+
 def test_list_of_int_dispatches_through_int_builder() -> None:
     tree = build_form_tree(WithList, existing={"counts": [1, 2, 3]})
     counts = tree.root.find("counts")
@@ -394,7 +426,10 @@ def test_fixed_tuple_preserves_explicit_all_null_existing_value() -> None:
 
 
 def test_fixed_tuple_rejects_string_existing_value() -> None:
-    with pytest.raises(TypeError, match="expected list/tuple/set for sequence value, got str"):
+    with pytest.raises(
+        TypeError,
+        match="expected list/tuple/set/deque for sequence value, got str",
+    ):
         build_form_tree(WithFixedTuple, existing={"rgb": "123"})
 
 

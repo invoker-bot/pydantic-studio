@@ -12,6 +12,7 @@ import copy
 import json
 import math
 import sys
+from collections import deque
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -306,7 +307,7 @@ def _hex_encode_python_bytes(value: Any) -> Any:
                 for key, item in value.items()
             }
         )
-    if isinstance(value, (list, tuple, set, frozenset)):
+    if isinstance(value, (list, tuple, set, frozenset, deque)):
         return [_hex_encode_python_bytes(item) for item in value]
     return value
 
@@ -1628,9 +1629,9 @@ class SequenceNode(FormNode):
         return tuple(values)  # both "tuple" and "tuple_fixed"
 
     def validate_value(self, value: Any) -> tuple[str, ...]:
-        if not isinstance(value, (list, tuple, set, frozenset)):
+        if not isinstance(value, (list, tuple, set, frozenset, deque)):
             return (
-                "expected list/tuple/set for sequence value, got "
+                "expected list/tuple/set/deque for sequence value, got "
                 f"{type(value).__name__}",
             )
         return ()
@@ -3206,9 +3207,9 @@ def _validate_seed_against_node(
         errors.extend(_validate_transforming_python_value_against_node(node, data))
         return errors
     if isinstance(node, SequenceNode):
-        if not isinstance(seed, (list, tuple, set, frozenset)):
+        if not isinstance(seed, (list, tuple, set, frozenset, deque)):
             return [
-                "expected list/tuple/set for sequence value, got "
+                "expected list/tuple/set/deque for sequence value, got "
                 f"{type(seed).__name__}"
             ]
         errors: list[str] = []

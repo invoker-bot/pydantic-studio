@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import MutableSequence, Sequence
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
@@ -20,6 +21,10 @@ if TYPE_CHECKING:
     from pydantic_studio.types.registry import Registry
 
 
+_SEQUENCE_VALUE_TYPES = (list, tuple, set, frozenset, deque)
+_SEQUENCE_VALUE_DESCRIPTION = "list/tuple/set/deque"
+
+
 def _build_items(
     registry: Registry,
     item_type: Any,
@@ -33,9 +38,9 @@ def _build_items(
     """
     if existing is None:
         return []
-    if not isinstance(existing, (list, tuple, set, frozenset)):
+    if not isinstance(existing, _SEQUENCE_VALUE_TYPES):
         msg = (
-            f"expected list/tuple/set for sequence value, got "
+            f"expected {_SEQUENCE_VALUE_DESCRIPTION} for sequence value, got "
             f"{type(existing).__name__}"
         )
         raise TypeError(msg)
@@ -59,7 +64,12 @@ class ListBuilder:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) in {list, Sequence, MutableSequence}
+        return get_origin(strip_annotated(type_)) in {
+            list,
+            deque,
+            Sequence,
+            MutableSequence,
+        }
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> SequenceNode:
         unwrapped = strip_annotated(type_)
@@ -158,9 +168,9 @@ class TupleBuilder:
         # Fixed-length heterogeneous tuple: one slot per arg.
         items: list[Any] = []
         seed = existing if existing is not None else field_default(field_info)
-        if seed is not None and not isinstance(seed, (list, tuple, set, frozenset)):
+        if seed is not None and not isinstance(seed, _SEQUENCE_VALUE_TYPES):
             msg = (
-                "expected list/tuple/set for sequence value, got "
+                f"expected {_SEQUENCE_VALUE_DESCRIPTION} for sequence value, got "
                 f"{type(seed).__name__}"
             )
             raise TypeError(msg)
