@@ -200,6 +200,14 @@ class _WithStructuredUnionMap(BaseModel):
     items: dict[str, str | _StructuredSeed] = Field(default_factory=dict)
 
 
+class _UnionSequenceHolder(BaseModel):
+    value: str | list[int] = Field(default_factory=lambda: [1])
+
+
+class _UnionMappingHolder(BaseModel):
+    value: str | dict[str, int] = Field(default_factory=lambda: {"base": 1})
+
+
 class _AnyHolder(BaseModel):
     payload: Any = None
 
@@ -1014,6 +1022,21 @@ def test_dispatch_add_item_coerces_structured_union_seed_value() -> None:
     ] == [(80, 8080)]
 
 
+def test_dispatch_add_item_appends_to_selected_union_sequence() -> None:
+    tree = build_form_tree(_UnionSequenceHolder)
+
+    result = dispatch_mutation(
+        tree,
+        {"op": "add_item", "path": "value", "value": "2"},
+    )
+
+    assert result.ok is True
+    union = tree.root.find("value")
+    assert union.selected_index == 1
+    assert [item.value for item in union.selected.items] == [1, 2]
+    assert tree.to_instance().value == [1, 2]
+
+
 def test_dispatch_insert_item_inserts_at_index() -> None:
     tree = build_form_tree(_WithList, existing={"tags": ["a", "c"]})
 
@@ -1292,6 +1315,24 @@ def test_dispatch_add_entry_coerces_structured_union_seed_value() -> None:
         (port.value, target.value)
         for port, target in union.selected.find("ports").entries
     ] == [(80, 8080)]
+
+
+def test_dispatch_add_entry_appends_to_selected_union_mapping() -> None:
+    tree = build_form_tree(_UnionMappingHolder)
+
+    result = dispatch_mutation(
+        tree,
+        {"op": "add_entry", "path": "value", "key": "extra", "value": "2"},
+    )
+
+    assert result.ok is True
+    union = tree.root.find("value")
+    assert union.selected_index == 1
+    assert [(key.value, value.value) for key, value in union.selected.entries] == [
+        ("base", 1),
+        ("extra", 2),
+    ]
+    assert tree.to_instance().value == {"base": 1, "extra": 2}
 
 
 def test_dispatch_add_entry_rejects_null_key_without_mutating() -> None:

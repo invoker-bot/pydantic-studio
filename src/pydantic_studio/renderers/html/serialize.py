@@ -587,10 +587,12 @@ def _sequence_item_arg(tree: FormTree, path: str, value: Any) -> Any:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.tree.builder import default_registry
-    from pydantic_studio.tree.nodes import SequenceNode, _resolve_type_name
+    from pydantic_studio.tree.nodes import SequenceNode, UnionNode, _resolve_type_name
 
     try:
         node = _resolve(tree, path)
+        if isinstance(node, UnionNode) and isinstance(node.selected, SequenceNode):
+            node = node.selected
         if not isinstance(node, SequenceNode) or node.item_type_name is None:
             return value
         item_type = _resolve_type_name(node.item_type_name)
@@ -653,9 +655,11 @@ def _mapping_key_template(tree: FormTree, path: str) -> Any:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.tree.builder import default_registry
-    from pydantic_studio.tree.nodes import MappingNode, _resolve_type_name
+    from pydantic_studio.tree.nodes import MappingNode, UnionNode, _resolve_type_name
 
     node = _resolve(tree, path)
+    if isinstance(node, UnionNode) and isinstance(node.selected, MappingNode):
+        node = node.selected
     if not isinstance(node, MappingNode):
         msg = f"{path!r} is not a MappingNode"
         raise TypeError(msg)
@@ -669,9 +673,11 @@ def _mapping_value_template(tree: FormTree, path: str) -> Any:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.tree.builder import default_registry
-    from pydantic_studio.tree.nodes import MappingNode, _resolve_type_name
+    from pydantic_studio.tree.nodes import MappingNode, UnionNode, _resolve_type_name
 
     node = _resolve(tree, path)
+    if isinstance(node, UnionNode) and isinstance(node.selected, MappingNode):
+        node = node.selected
     if not isinstance(node, MappingNode):
         msg = f"{path!r} is not a MappingNode"
         raise TypeError(msg)

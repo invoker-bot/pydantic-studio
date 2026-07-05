@@ -5299,6 +5299,9 @@ class FormTree(BaseModel):
         path: str,
     ) -> tuple[SequenceNode, list[UnionValidationContext], list[GroupNode]]:
         node, contexts, walked_groups = self._resolve_path_with_mutation_contexts(path)
+        if isinstance(node, UnionNode) and isinstance(node.selected, SequenceNode):
+            contexts.append((node, ()))
+            return node.selected, contexts, walked_groups
         if not isinstance(node, SequenceNode):
             msg = f"{path!r} is not a SequenceNode"
             raise TypeError(msg)
@@ -5770,6 +5773,9 @@ class FormTree(BaseModel):
         path: str,
     ) -> tuple[MappingNode, list[UnionValidationContext], list[GroupNode]]:
         node, contexts, walked_groups = self._resolve_path_with_mutation_contexts(path)
+        if isinstance(node, UnionNode) and isinstance(node.selected, MappingNode):
+            contexts.append((node, ()))
+            return node.selected, contexts, walked_groups
         if not isinstance(node, MappingNode):
             msg = f"{path!r} is not a MappingNode"
             raise TypeError(msg)
