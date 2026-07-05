@@ -183,6 +183,13 @@ class GroupBuilder:
         # which would turn runtime values back into output wire values
         # before node construction.
         seed = existing if existing is not None else field_default(field_info)
+        validator_fields: set[str] = (
+            _field_validator_fields(model_type)
+            if existing is not None
+            else set()
+        )
+        has_model_validators = existing is not None and _has_model_validators(model_type)
+        prevalidated_seed: BaseModel | None = None
         if _is_root_model(model_type):
             if isinstance(seed, BaseModel):
                 existing_dict = {"root": getattr(seed, "root", None)}
@@ -197,15 +204,18 @@ class GroupBuilder:
             }
         elif isinstance(seed, dict):
             existing_dict = seed
-        else:
+        elif seed is None:
             existing_dict = {}
+        elif has_model_validators:
+            prevalidated_seed = _validated_existing_model(model_type, seed)
+            if prevalidated_seed is None:
+                msg = f"expected dict or BaseModel for model value, got {type(seed).__name__}"
+                raise TypeError(msg)
+            existing_dict = {}
+        else:
+            msg = f"expected dict or BaseModel for model value, got {type(seed).__name__}"
+            raise TypeError(msg)
 
-        validator_fields: set[str] = (
-            _field_validator_fields(model_type)
-            if existing is not None
-            else set()
-        )
-        has_model_validators = existing is not None and _has_model_validators(model_type)
         if validator_fields or has_model_validators:
             validation_seed = (
                 seed
@@ -213,7 +223,11 @@ class GroupBuilder:
                 else _canonical_existing_input(model_type, existing_dict)
             )
             try:
-                validated_seed = _validated_existing_model(model_type, validation_seed)
+                validated_seed = (
+                    prevalidated_seed
+                    if prevalidated_seed is not None
+                    else _validated_existing_model(model_type, validation_seed)
+                )
             except Exception:
                 if not has_model_validators or validator_fields:
                     raise

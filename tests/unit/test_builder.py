@@ -233,6 +233,18 @@ def test_group_builder_recursive_existing_values():
     assert addr.find("city").value == "Townsville"
 
 
+def test_group_builder_rejects_non_mapping_existing_nested_model():
+    class Child(BaseModel):
+        name: str = "default"
+
+    class Config(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    for bad_child in ("bad", []):
+        with pytest.raises(TypeError, match="expected dict or BaseModel for model value"):
+            build_form_tree(Config, existing={"child": bad_child})
+
+
 def test_group_builder_populates_nested_model_field_default_instance():
     class Child(BaseModel):
         name: str = "child-default"
