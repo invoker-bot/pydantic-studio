@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from enum import Enum
+from typing import Literal as _Literal
+
+from pydantic import BaseModel
+
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import LiteralNode, SequenceNode
 from tests.fixtures.schemas import WithLogLevel
@@ -62,13 +67,30 @@ def test_literal_round_trips_through_snapshot() -> None:
     assert isinstance(sev.value, int)
 
 
+def test_undo_rebinds_local_enum_literal_members() -> None:
+    class LocalColor(Enum):
+        RED = "red"
+        BLUE = "blue"
+
+    class LocalConfig(BaseModel):
+        color: _Literal[LocalColor.RED, LocalColor.BLUE] = LocalColor.BLUE
+
+    tree = build_form_tree(LocalConfig, existing={"color": LocalColor.RED})
+
+    assert tree.set_value("color", LocalColor.BLUE).ok is True
+    assert tree.undo() is True
+
+    color = tree.root.find("color")
+    assert isinstance(color, LiteralNode)
+    assert color.value is LocalColor.RED
+    assert color.default is LocalColor.BLUE
+    assert color.choices == [LocalColor.RED, LocalColor.BLUE]
+    assert tree.to_instance().color is LocalColor.RED
+
+
 def test_literal_with_none_member() -> None:
     """``Literal[None, "off"]`` — None is a valid member, not a sentinel for
     "unset". validate_value must accept it on a required field."""
-    from typing import Literal as _Literal
-
-    from pydantic import BaseModel
-
     class S(BaseModel):
         flag: _Literal[None, "off"]
 
@@ -86,10 +108,6 @@ def test_add_item_to_list_of_literal_round_trips() -> None:
     Literal. The container only persists ``item_type_name`` as a string, and the
     old encoding collapsed ``Literal['a', 'b']`` to the bare ``typing.Literal``
     (choices dropped) → ``add_item`` raised NoBuilderError at registry lookup."""
-    from typing import Literal as _Literal
-
-    from pydantic import BaseModel
-
     class S(BaseModel):
         modes: list[_Literal["fast", "slow", "auto"]] = []
 
@@ -110,8 +128,6 @@ def test_fq_resolve_round_trip_for_literal() -> None:
     Literal (choices intact) after JSON serialization to the web client.
     Covers the JSON-encodable member kinds (str / int / bool / None) and
     members containing ``.`` (must not be split like a dotted module path)."""
-    from typing import Literal as _Literal
-
     from pydantic_studio.tree.nodes import _resolve_type_name
     from pydantic_studio.types.utils import _fq
 
@@ -129,8 +145,6 @@ def test_fq_does_not_structurally_encode_non_scalar_literal_members() -> None:
     """JSON can encode list/dict Literal members, but the result cannot safely
     rebuild a supported LiteralNode. Keep those exotic members on the bare
     typing.Literal path instead of emitting malformed structural metadata."""
-    from typing import Literal as _Literal
-
     from pydantic_studio.types.utils import _fq
 
     assert _fq(_Literal[["nested"]]) == "typing.Literal"

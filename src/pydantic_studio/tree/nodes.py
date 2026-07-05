@@ -1598,6 +1598,27 @@ class LiteralNode(FormNode):
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
+    def rehydrate_choices_from_annotation(self, annotation: Any) -> None:
+        if get_origin(annotation) is not Literal:
+            return
+        choices = list(get_args(annotation))
+
+        def to_choice(value: Any) -> Any:
+            if value in choices:
+                return value
+            from enum import Enum
+
+            for choice in choices:
+                if isinstance(choice, Enum) and (
+                    value == choice.value or value == choice.name
+                ):
+                    return choice
+            return value
+
+        self.value = to_choice(self.value)
+        self.default = to_choice(self.default)
+        self.choices = choices
+
     def to_python(self) -> Any:
         return self.value
 
@@ -2961,6 +2982,9 @@ def _attach_runtime_annotations_to_node(
         if isinstance(annotation, type) and issubclass(annotation, Enum):
             node.enum_class_name = f"{annotation.__module__}.{annotation.__qualname__}"
             node._rehydrate_members_with_enum_class(annotation)
+        return
+    if isinstance(node, LiteralNode):
+        node.rehydrate_choices_from_annotation(annotation)
         return
     if isinstance(node, GroupNode):
         _attach_runtime_annotations_to_group(node)
