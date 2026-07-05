@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, OrderedDict, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -94,6 +94,27 @@ class AnnotatedMappingHost(BaseModel):
         Annotated[str, Field(min_length=2)],
         Annotated[int, Field(gt=0)],
     ] = Field(default_factory=dict)
+
+
+def _reject_zero_mapping_value(value: Any) -> int:
+    value = int(value)
+    if value == 0:
+        raise ValueError("zero mapping value blocked")
+    return value
+
+
+class AbstractMappingAnnotatedValueHost(BaseModel):
+    values: Mapping[
+        str,
+        Annotated[int, PlainValidator(_reject_zero_mapping_value)],
+    ] = Field(default_factory=dict)
+
+
+class OrderedDictAnnotatedValueHost(BaseModel):
+    values: OrderedDict[
+        str,
+        Annotated[int, PlainValidator(_reject_zero_mapping_value)],
+    ] = Field(default_factory=OrderedDict)
 
 
 class RequiredUnsupportedValueDictHost(BaseModel):
@@ -429,6 +450,22 @@ def test_add_entry_rejects_annotated_value_constraint_without_mutating() -> None
     assert isinstance(limits, MappingNode)
     assert limits.entries == []
     assert tree.snapshots == []
+
+
+def test_supported_mapping_value_plain_validator_rejects_invalid_edit() -> None:
+    for schema in (AbstractMappingAnnotatedValueHost, OrderedDictAnnotatedValueHost):
+        tree = build_form_tree(schema, existing={"values": {"a": 1}})
+        values = tree.root.find("values")
+        assert isinstance(values, MappingNode)
+        value_node = values.entries[0][1]
+        assert value_node.validation_field_info is not None
+
+        result = tree.set_value("values.0", 0)
+
+        assert result.ok is False
+        assert result.errors == ("Value error, zero mapping value blocked",)
+        assert values.to_python() == {"a": 1}
+        assert tree.snapshots == []
 
 
 def test_add_entry_rejects_explicit_none_value_without_mutating() -> None:

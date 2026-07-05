@@ -50,6 +50,19 @@ class AnnotatedItemListHost(BaseModel):
     values: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list)
 
 
+def _reject_zero_sequence_item(value: Any) -> int:
+    value = int(value)
+    if value == 0:
+        raise ValueError("zero sequence item blocked")
+    return value
+
+
+class AbstractSequenceAnnotatedItemHost(BaseModel):
+    values: Sequence[Annotated[int, PlainValidator(_reject_zero_sequence_item)]] = (
+        Field(default_factory=list)
+    )
+
+
 class RequiredUnsupportedItemListHost(BaseModel):
     callbacks: list[Callable[[], None]]
 
@@ -253,6 +266,21 @@ def test_abstract_sequence_builders_construct_list_node_and_round_trip() -> None
         str_items = [cast("StringNode", it) for it in values.items]
         assert [it.value for it in str_items] == ["a", "b"]
         assert tree.to_instance().values == ["a", "b"]
+
+
+def test_abstract_sequence_item_plain_validator_rejects_invalid_edit() -> None:
+    tree = build_form_tree(AbstractSequenceAnnotatedItemHost, existing={"values": [1]})
+    values = tree.root.find("values")
+    assert isinstance(values, SequenceNode)
+    item = values.items[0]
+    assert item.validation_field_info is not None
+
+    result = tree.set_value("values.0", 0)
+
+    assert result.ok is False
+    assert result.errors == ("Value error, zero sequence item blocked",)
+    assert values.to_python() == [1]
+    assert tree.snapshots == []
 
 
 def test_deque_builder_constructs_list_node_and_round_trips_instance() -> None:

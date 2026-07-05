@@ -2958,7 +2958,16 @@ def _attach_runtime_annotations_to_node(
     if isinstance(node, SequenceNode):
         args = get_args(annotation)
         origin = get_origin(annotation)
-        if origin in {list, set}:
+        if origin in {
+            list,
+            deque,
+            Sequence,
+            MutableSequence,
+            set,
+            frozenset,
+            Set,
+            MutableSet,
+        }:
             item_annotation = args[0] if args else object
             node.item_annotation = item_annotation
             for item in node.items:
@@ -2977,9 +2986,23 @@ def _attach_runtime_annotations_to_node(
         return
     if isinstance(node, MappingNode):
         args = get_args(annotation)
-        if get_origin(annotation) is dict:
+        origin = get_origin(annotation)
+        if origin in {
+            dict,
+            Counter,
+            OrderedDict,
+            defaultdict,
+            Mapping,
+            MutableMapping,
+        }:
             key_annotation = args[0] if len(args) >= 1 else str
-            value_annotation = args[1] if len(args) >= 2 else str
+            value_annotation = (
+                int
+                if origin is Counter
+                else args[1]
+                if len(args) >= 2
+                else str
+            )
             node.key_annotation = key_annotation
             node.value_annotation = value_annotation
             for key_node, value_node in node.entries:
