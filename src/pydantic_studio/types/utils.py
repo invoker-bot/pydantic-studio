@@ -24,6 +24,10 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
 
+NO_EXISTING = object()
+EXPLICIT_NULL = object()
+
+
 def field_default(field_info: FieldInfo) -> Any:
     """Return ``field_info``'s default value, or ``None`` if undefined.
 

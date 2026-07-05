@@ -142,7 +142,11 @@ def build_variant_form_tree(
             for key, value in existing.items()
             if key != discriminator
         }
-    tree = build_form_tree(spec.model, existing=model_existing)
+    tree = (
+        build_form_tree(spec.model)
+        if model_existing is None
+        else build_form_tree(spec.model, existing=model_existing)
+    )
     tree.attach_variant_registry(
         variants,
         selected_id=selected,

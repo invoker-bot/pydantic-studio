@@ -74,6 +74,18 @@ class TestLoadYaml:
         assert tree.to_python() == ["alpha"]
         assert tree.to_instance() == Tags(["alpha"])
 
+    def test_load_top_level_nullable_root_model_list_null(self, tmp_path: Path) -> None:
+        class Tags(RootModel[list[str] | None]):
+            pass
+
+        src = tmp_path / "tags.yaml"
+        src.write_text("null\n", encoding="utf-8")
+
+        tree = load_yaml(src, Tags)
+
+        assert tree.to_python() is None
+        assert tree.to_instance() == Tags(None)
+
     def test_load_preserves_source_for_round_trip(self, tmp_path: Path) -> None:
         src = tmp_path / "config.yaml"
         src.write_text(

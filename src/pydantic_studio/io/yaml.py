@@ -82,11 +82,13 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
     """
     path = Path(path)
     yaml = _yaml()
-    with path.open("r", encoding="utf-8") as f:
-        cm: Any = yaml.load(f)
-    if cm is None:  # empty file
-        cm = {}
     if is_root_model_schema(schema):
+        text = path.read_text(encoding="utf-8")
+        cm: Any = yaml.load(text)
+        if cm is None and not text.strip():
+            tree = build_form_tree(schema)
+            tree.yaml_source = cm
+            return tree
         root_field_info = _root_model_field_info(schema)
         if root_field_info is not None:
             _warn_unknown_yaml_fields(
@@ -102,6 +104,10 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
         tree = build_form_tree(schema, existing=dict(cm) if isinstance(cm, Mapping) else cm)
         tree.yaml_source = cm
         return tree
+    with path.open("r", encoding="utf-8") as f:
+        cm = yaml.load(f)
+    if cm is None:  # empty file
+        cm = {}
     if not isinstance(cm, Mapping):
         msg = f"expected YAML mapping at top level, got {type(cm).__name__}"
         raise ValueError(msg)

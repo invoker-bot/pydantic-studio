@@ -102,6 +102,20 @@ class TestLoadJson:
         assert tree.to_python() == ["alpha"]
         assert tree.to_instance() == Tags(["alpha"])
 
+    def test_load_top_level_nullable_root_model_list_null(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json
+
+        class Tags(RootModel[list[str] | None]):
+            pass
+
+        src = tmp_path / "tags.json"
+        src.write_text("null\n", encoding="utf-8")
+
+        tree = load_json(src, Tags)
+
+        assert tree.to_python() is None
+        assert tree.to_instance() == Tags(None)
+
     def test_load_rejects_non_finite_numbers(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import load_json
 

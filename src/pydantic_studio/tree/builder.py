@@ -45,6 +45,7 @@ from pydantic_studio.types.temporal import (
     TimedeltaBuilder,
 )
 from pydantic_studio.types.unions import UnionBuilder
+from pydantic_studio.types.utils import EXPLICIT_NULL, NO_EXISTING
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -131,7 +132,7 @@ def reset_default_registry() -> None:
 
 def build_form_tree(
     schema: type[BaseModel],
-    existing: Any | None = None,
+    existing: Any = NO_EXISTING,
     registry: Registry | None = None,
 ) -> Any:
     """Build a FormTree from a Pydantic BaseModel subclass.
@@ -150,7 +151,13 @@ def build_form_tree(
 
     reg = registry if registry is not None else default_registry()
     builder = reg.find(schema)
-    root = builder.build(schema, FieldInfo(annotation=schema), existing)
+    if existing is NO_EXISTING:
+        root_existing = None
+    elif existing is None:
+        root_existing = EXPLICIT_NULL
+    else:
+        root_existing = existing
+    root = builder.build(schema, FieldInfo(annotation=schema), root_existing)
     assert isinstance(root, GroupNode), f"expected GroupNode for BaseModel, got {type(root)}"
     schema_name = f"{schema.__module__}:{schema.__qualname__}"
     return FormTree(

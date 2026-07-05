@@ -24,7 +24,7 @@ from pydantic_studio.types.transforms import (
     parse_existing_if_transforming,
     validate_existing,
 )
-from pydantic_studio.types.utils import field_default
+from pydantic_studio.types.utils import EXPLICIT_NULL, field_default
 
 if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
@@ -246,19 +246,29 @@ class GroupBuilder:
         # ``model_dump(mode="python")`` still applies field serializers,
         # which would turn runtime values back into output wire values
         # before node construction.
-        seed = existing if existing is not None else field_default(field_info)
+        explicit_null_seed = existing is EXPLICIT_NULL
+        if explicit_null_seed:
+            seed = None
+        elif existing is not None:
+            seed = existing
+        else:
+            seed = field_default(field_info)
         validator_fields: set[str] = (
             _field_validator_fields(model_type)
-            if existing is not None
+            if existing is not None and not explicit_null_seed
             else set()
         )
-        has_model_validators = existing is not None and _has_model_validators(model_type)
+        has_model_validators = (
+            existing is not None
+            and not explicit_null_seed
+            and _has_model_validators(model_type)
+        )
         prevalidated_seed: BaseModel | None = None
         if _is_root_model(model_type):
             if isinstance(seed, BaseModel):
                 existing_dict = {"root": getattr(seed, "root", None)}
             elif seed is None:
-                existing_dict = {}
+                existing_dict = {"root": None} if explicit_null_seed else {}
             else:
                 existing_dict = {"root": seed}
         elif isinstance(seed, BaseModel):
