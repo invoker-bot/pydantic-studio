@@ -2219,6 +2219,141 @@ def _join_validation_path(base: str, segment: Any) -> str:
     return f"{base}.{segment}"
 
 
+def _validation_loc_to_form_path(root: Any, loc: Sequence[Any]) -> str:
+    segments = tuple(loc)
+    if getattr(root.schema_class, "__pydantic_root_model__", False):
+        root_child = root.find("root")
+        if not segments:
+            return "root"
+        if segments == ("root",):
+            return "root"
+        if segments and segments[0] == "root":
+            if root_child is None:
+                return _join_loc_segments(segments)
+            child_segments = _validation_loc_segments_to_form_segments(
+                root_child,
+                segments[1:],
+            )
+            if child_segments is not None:
+                return _join_loc_segments(("root", *child_segments))
+        elif root_child is not None:
+            child_segments = _validation_loc_segments_to_form_segments(
+                root_child,
+                segments,
+            )
+            if child_segments is not None:
+                return _join_loc_segments(("root", *child_segments))
+
+    mapped = _validation_loc_segments_to_form_segments(root, segments)
+    if mapped is None:
+        return _join_loc_segments(segments)
+    return _join_loc_segments(mapped)
+
+
+def _validation_loc_segments_to_form_segments(
+    node: Any,
+    segments: tuple[Any, ...],
+) -> tuple[Any, ...] | None:
+    kind = getattr(node, "kind", None)
+    if kind == "group":
+        if not segments:
+            return None
+        fields = getattr(node.schema_class, "model_fields", {})
+        for child in getattr(node, "fields", ()):
+            field_info = fields.get(child.name)
+            input_paths = _field_validation_input_paths_for_node(
+                child,
+                child.name,
+                field_info,
+                default_to_all=True,
+            )
+            for input_path in sorted(input_paths, key=len, reverse=True):
+                if not _loc_starts_with_input_path(segments, input_path):
+                    continue
+                rest = segments[len(input_path) :]
+                if not rest:
+                    return (child.name,)
+                child_segments = _validation_loc_segments_to_form_segments(child, rest)
+                return (
+                    child.name,
+                    *(child_segments if child_segments is not None else rest),
+                )
+        return None
+    if kind == "sequence":
+        if not segments:
+            return None
+        first = segments[0]
+        if not _loc_segment_is_index(first):
+            return segments
+        index = int(first)
+        children = getattr(node, "items", ())
+        if index >= len(children):
+            return segments
+        rest = segments[1:]
+        if not rest:
+            return (str(index),)
+        child_segments = _validation_loc_segments_to_form_segments(children[index], rest)
+        return (str(index), *(child_segments if child_segments is not None else rest))
+    if kind == "mapping":
+        if not segments:
+            return None
+        first = segments[0]
+        entries = cast("Sequence[tuple[Any, Any]]", getattr(node, "entries", ()))
+        for index, (key_node, value_node) in enumerate(entries):
+            if str(index) == str(first) or _mapping_key_matches_loc_segment(
+                key_node,
+                first,
+            ):
+                rest = segments[1:]
+                index_segment = str(index)
+                if not rest:
+                    return (index_segment,)
+                child_segments = _validation_loc_segments_to_form_segments(
+                    value_node,
+                    rest,
+                )
+                return (
+                    index_segment,
+                    *(child_segments if child_segments is not None else rest),
+                )
+        return segments
+    if kind == "union":
+        selected = getattr(node, "selected", None)
+        if selected is None:
+            return segments if segments else None
+        return _validation_loc_segments_to_form_segments(selected, segments)
+    return segments if segments else ()
+
+
+def _loc_starts_with_input_path(
+    segments: tuple[Any, ...],
+    input_path: tuple[str | int, ...],
+) -> bool:
+    if len(input_path) > len(segments):
+        return False
+    return all(
+        str(expected) == str(actual)
+        for expected, actual in zip(input_path, segments, strict=False)
+    )
+
+
+def _loc_segment_is_index(segment: Any) -> bool:
+    if isinstance(segment, int):
+        return segment >= 0
+    return isinstance(segment, str) and segment.isdigit()
+
+
+def _mapping_key_matches_loc_segment(key_node: Any, segment: Any) -> bool:
+    try:
+        return str(key_node.to_python()) == str(segment)
+    except Exception:
+        return False
+
+
+def _join_loc_segments(segments: Sequence[Any]) -> str:
+    return ".".join(str(segment) for segment in segments)
+
+
 def _field_output_key(field_name: str, field_info: Any, *, by_alias: bool) -> str:
     if not by_alias:
         return field_name
@@ -4433,11 +4568,16 @@ class FormTree(BaseModel):
         try:
             return self.schema_class.model_validate(data, by_name=True)
         except ValidationError as e:
-            errors = [
-                f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
-                for err in e.errors()
-            ]
-            paths = [".".join(str(p) for p in err["loc"]) for err in e.errors()]
+            errors: list[str] = []
+            paths: list[str] = []
+            for err in e.errors():
+                path = _validation_loc_to_form_path(
+                    self.root,
+                    cast("Sequence[Any]", err["loc"]),
+                )
+                message = str(err["msg"])
+                errors.append(f"{path}: {message}" if path else message)
+                paths.append(path)
             raise ValidationFailedError(errors, paths=paths) from e
         except Exception as e:
             raise ValidationFailedError(_validation_error_messages(e)) from e

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel
 
 from pydantic_studio import build_form_tree, load_config, load_yaml
 from pydantic_studio.outcome import EditOutcome
@@ -21,6 +21,14 @@ class _ValidSchema(BaseModel):
 class _RequiredSchema(BaseModel):
     api_key: str = Field(...)
     timeout: int = 30
+
+
+class _RequiredAliasSchema(BaseModel):
+    api_key: str = Field(alias="api-key")
+
+
+class _TextRoot(RootModel[str]):
+    pass
 
 
 class _OpaqueAnySchema(BaseModel):
@@ -158,6 +166,26 @@ def test_submit_validation_failure_leaves_outcome_unset(tmp_path: Path) -> None:
     assert session.outcome is None
     assert session.done is False
     assert not out.exists()
+
+
+def test_submit_validation_failure_returns_form_paths_for_aliases() -> None:
+    session = EditSession(build_form_tree(_RequiredAliasSchema))
+
+    result = session.submit()
+
+    assert result.ok is False
+    assert result.paths == ("api_key",)
+    assert session.outcome is None
+
+
+def test_submit_validation_failure_returns_root_path_for_root_models() -> None:
+    session = EditSession(build_form_tree(_TextRoot, existing=None))
+
+    result = session.submit()
+
+    assert result.ok is False
+    assert result.paths == ("root",)
+    assert session.outcome is None
 
 
 def test_submit_write_failure_leaves_outcome_unset(tmp_path: Path) -> None:
