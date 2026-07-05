@@ -75,7 +75,35 @@ def schema_class_lookup_context(
 
 
 def _schema_class_lookup_key(schema_class: type[BaseModel]) -> str:
+    return f"{schema_class.__module__}.{schema_class.__qualname__}"
+
+
+def _legacy_schema_class_lookup_key(schema_class: type[BaseModel]) -> str:
     return f"{schema_class.__module__}.{schema_class.__name__}"
+
+
+def _resolve_qualified_name(name: str) -> Any:
+    """Resolve ``module.Qualname`` using the longest imported module prefix."""
+    parts = name.split(".")
+    for index in range(len(parts) - 1, 0, -1):
+        module_name = ".".join(parts[:index])
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        qualname = ".".join(parts[index:])
+        obj: Any = module
+        for part in qualname.split("."):
+            obj = getattr(obj, part, None)
+            if obj is None:
+                msg = f"{module_name!r} has no {part!r} (resolving {name!r})"
+                raise ValueError(msg)
+        return obj
+    module_name = name.rsplit(".", 1)[0] if "." in name else name
+    msg = (
+        f"module {module_name!r} not in sys.modules — "
+        f"import it before resolving {name!r}"
+    )
+    raise ValueError(msg)
 
 
 def _collect_schema_class_lookup(
@@ -95,6 +123,7 @@ def _collect_schema_class_lookup(
             return
         seen.add(id(annotation))
         lookup[_schema_class_lookup_key(annotation)] = annotation
+        lookup.setdefault(_legacy_schema_class_lookup_key(annotation), annotation)
         for field_info in annotation.model_fields.values():
             _collect_schema_class_lookup(field_info.annotation, lookup, seen)
         return
@@ -192,11 +221,10 @@ def _resolve_type_name(name: str) -> Any:
             msg = f"cannot reconstruct Literal choices from {name!r}"
             raise ValueError(msg)
         return Literal[tuple(choices)]  # type: ignore[misc]
-    parts = name.rsplit(".", 1)
-    if len(parts) != 2:
+    if "." not in name:
         msg = f"malformed type name {name!r} (expected 'module.Qualname')"
         raise ValueError(msg)
-    module_name, qualname = parts
+    module_name, qualname = name.split(".", 1)
     if module_name == "builtins":
         if qualname == "NoneType":
             return type(None)
@@ -209,20 +237,7 @@ def _resolve_type_name(name: str) -> Any:
             msg = f"unknown builtin {qualname!r}"
             raise ValueError(msg)
         return builtin
-    module = sys.modules.get(module_name)
-    if module is None:
-        msg = (
-            f"module {module_name!r} not in sys.modules — "
-            f"import it before resolving {name!r}"
-        )
-        raise ValueError(msg)
-    obj: Any = module
-    for part in qualname.split("."):
-        obj = getattr(obj, part, None)
-        if obj is None:
-            msg = f"{module_name!r} has no {part!r} (resolving {name!r})"
-            raise ValueError(msg)
-    return obj
+    return _resolve_qualified_name(name)
 
 
 def _resolve_target_type(target_type_name: str | None, fallback: type[Any]) -> type[Any]:
@@ -1765,7 +1780,7 @@ class GroupNode(FormNode):
     @field_serializer("schema_class", when_used="json")
     def serialize_schema_class(self, value: type[BaseModel]) -> str:
         """Serialize schema_class to a fully qualified name for JSON."""
-        return f"{value.__module__}.{value.__name__}"
+        return _schema_class_lookup_key(value)
 
     @field_validator("schema_class", mode="before")
     @classmethod
@@ -1784,30 +1799,27 @@ class GroupNode(FormNode):
             found = lookup.get(v)
             if found is not None:
                 return found
-        parts = v.rsplit(".", 1)
-        if len(parts) != 2:
+        if "." not in v:
             msg = (
                 f"Cannot deserialize schema_class from {v!r}: expected the "
                 f"'module.ClassName' format produced by the field_serializer."
             )
             raise ValueError(msg)
-        module_name, class_name = parts
-        module = sys.modules.get(module_name)
-        if module is None:
+        try:
+            resolved = _resolve_qualified_name(v)
+        except ValueError as exc:
             msg = (
-                f"Cannot deserialize schema_class {v!r}: module {module_name!r} "
-                f"is not in sys.modules. Ensure the module is imported before "
-                f"loading the snapshot/draft."
+                f"Cannot deserialize schema_class {v!r}: {exc}. Ensure the module "
+                "is imported before loading the snapshot/draft."
+            )
+            raise ValueError(msg) from exc
+        if not (isinstance(resolved, type) and issubclass(resolved, BaseModel)):
+            msg = (
+                f"Cannot deserialize schema_class {v!r}: resolved to "
+                f"{type(resolved).__name__}, not a BaseModel class."
             )
             raise ValueError(msg)
-        if not hasattr(module, class_name):
-            msg = (
-                f"Cannot deserialize schema_class {v!r}: module {module_name!r} "
-                f"has no attribute {class_name!r}. The class may have been "
-                f"renamed or moved since the snapshot/draft was created."
-            )
-            raise ValueError(msg)
-        return getattr(module, class_name)
+        return resolved
 
     def find(self, name: str) -> AnyNode | None:
         """Find a child node by name, or None if not found."""

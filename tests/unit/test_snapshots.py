@@ -134,6 +134,62 @@ def test_snapshot_restore_rebinds_local_enum_and_literal_members():
     }
 
 
+def test_snapshot_restore_distinguishes_nested_schema_classes_with_same_name():
+    class LeftScope:
+        class Child(BaseModel):
+            left_value: int = Field(1, alias="leftValue")
+
+    class RightScope:
+        class Child(BaseModel):
+            right_value: str = Field("right", alias="rightValue")
+
+    class LocalConfig(BaseModel):
+        left: LeftScope.Child = Field(default_factory=LeftScope.Child)
+        right: RightScope.Child = Field(default_factory=RightScope.Child)
+
+    tree = build_form_tree(LocalConfig)
+
+    restored = restore(take(tree.root), LocalConfig)
+
+    left = restored.find("left")
+    right = restored.find("right")
+    assert left.schema_class is LeftScope.Child
+    assert right.schema_class is RightScope.Child
+    assert restored.to_python() == {
+        "left": {"leftValue": 1},
+        "right": {"rightValue": "right"},
+    }
+
+
+def test_draft_load_distinguishes_nested_schema_classes_with_same_name(tmp_path):
+    class LeftScope:
+        class Child(BaseModel):
+            left_value: int = Field(1, alias="leftValue")
+
+    class RightScope:
+        class Child(BaseModel):
+            right_value: str = Field("right", alias="rightValue")
+
+    class LocalConfig(BaseModel):
+        left: LeftScope.Child = Field(default_factory=LeftScope.Child)
+        right: RightScope.Child = Field(default_factory=RightScope.Child)
+
+    tree = build_form_tree(LocalConfig)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+
+    left = loaded.root.find("left")
+    right = loaded.root.find("right")
+    assert left.schema_class is LeftScope.Child
+    assert right.schema_class is RightScope.Child
+    assert loaded.to_python() == {
+        "left": {"leftValue": 1},
+        "right": {"rightValue": "right"},
+    }
+
+
 def test_draft_save_round_trips_any_mapping_with_colliding_json_keys(tmp_path):
     original = {1: "integer key", "1": "string key"}
     tree = build_form_tree(AnySnapshotDraft, existing={"payload": original})
