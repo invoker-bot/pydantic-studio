@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -17,6 +18,16 @@ from tests.fixtures.schemas import WithDict
 
 class WithIntDict(BaseModel):
     ports: dict[int, str] = Field(default_factory=dict)
+
+
+class WithOrderedDict(BaseModel):
+    values: OrderedDict[str, int] = Field(default_factory=OrderedDict)
+
+
+class WithOrderedDictDefault(BaseModel):
+    values: OrderedDict[str, int] = Field(
+        default_factory=lambda: OrderedDict([("a", 1), ("b", 2)])
+    )
 
 
 class WithPathDict(BaseModel):
@@ -170,6 +181,26 @@ def test_dict_to_instance_round_trip() -> None:
     )
     instance = tree.to_instance()
     assert instance.settings == {"a": 1, "b": 2}
+
+
+def test_ordered_dict_builder_round_trips_instance() -> None:
+    tree = build_form_tree(WithOrderedDict, existing={"values": {"a": 1, "b": 2}})
+
+    values = tree.root.find("values")
+
+    assert isinstance(values, MappingNode)
+    assert [(k.value, v.value) for k, v in values.entries] == [("a", 1), ("b", 2)]
+    assert tree.to_instance().values == OrderedDict([("a", 1), ("b", 2)])
+
+
+def test_ordered_dict_builder_pre_populates_from_default() -> None:
+    tree = build_form_tree(WithOrderedDictDefault)
+
+    values = tree.root.find("values")
+
+    assert isinstance(values, MappingNode)
+    assert [(k.value, v.value) for k, v in values.entries] == [("a", 1), ("b", 2)]
+    assert tree.to_instance().values == OrderedDict([("a", 1), ("b", 2)])
 
 
 def test_optional_dict_default_none_stays_omitted_and_materializes_none() -> None:

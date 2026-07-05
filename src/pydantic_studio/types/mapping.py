@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Mapping, MutableMapping
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
@@ -27,7 +28,12 @@ class DictBuilder:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) in {dict, Mapping, MutableMapping}
+        return get_origin(strip_annotated(type_)) in {
+            dict,
+            OrderedDict,
+            Mapping,
+            MutableMapping,
+        }
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> MappingNode:
         unwrapped = strip_annotated(type_)
