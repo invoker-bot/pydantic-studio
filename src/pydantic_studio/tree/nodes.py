@@ -1860,13 +1860,15 @@ class GroupNode(FormNode):
         ``Optional[Model]`` fields the user never touched, making fresh
         trees of such schemas unsaveable.
 
-        An *omitted* optional group short-circuits to ``None`` regardless
-        of its children: their pre-filled schema defaults are presentation
-        only until the user activates the group (see ``GroupNode.omitted``).
+        An *omitted* group short-circuits to ``None`` regardless of its
+        children: their pre-filled schema defaults are presentation only
+        until the user activates the group (see ``GroupNode.omitted``).
+        The parent decides whether that ``None`` means "omit the key"
+        or "write explicit null" from ``emit_null``.
         """
         if self.emit_null:
             return None
-        if self.omitted and not self.required:
+        if self.omitted:
             return None
         if getattr(self.schema_class, "__pydantic_root_model__", False):
             root = self.find("root")
@@ -2071,6 +2073,12 @@ def _collect_missing_required(
 
     kind = getattr(node, "kind", None)
     if kind == "group":
+        if node.emit_null:
+            return
+        if node.omitted:
+            if node.required:
+                out.append(base)
+            return
         # An untouched optional group resolves to None (field default) —
         # its required children only become real validation gaps once
         # the subtree holds any value. Mirrors GroupNode.to_python.
@@ -4686,14 +4694,14 @@ class FormTree(BaseModel):
 
         if isinstance(target, GroupNode):
             if value is None:
-                if target.required:
+                if target.required and not target.nullable:
                     target.error = "value is required"
                     return ValidationResult.fail([target.error])
                 errors = _validate_transforming_python_value_against_node(target, None)
                 if errors:
                     target.error = errors[0]
                     return ValidationResult.fail(errors)
-                if target.omitted:
+                if target.omitted and not target.required:
                     return ValidationResult.ok()
                 candidate_target = target.model_copy(deep=True)
                 _reset_group_to_schema_defaults(candidate_target)

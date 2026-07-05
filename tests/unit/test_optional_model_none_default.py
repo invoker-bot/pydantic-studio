@@ -10,9 +10,11 @@ must build instead of raising ``NoBuilderError``.
 
 from __future__ import annotations
 
+import pytest
 from pydantic import BaseModel, Field
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.exceptions import ValidationFailedError
 
 
 class Section(BaseModel):
@@ -23,6 +25,18 @@ class Section(BaseModel):
 class Host(BaseModel):
     x: int = 1
     simulate: Section | None = None
+
+
+class RequiredSection(BaseModel):
+    must: int
+
+
+class RequiredNullableHost(BaseModel):
+    sec: RequiredSection | None
+
+
+class RequiredNullableDefaultChildHost(BaseModel):
+    simulate: Section | None
 
 
 def test_untouched_optional_model_resolves_to_none() -> None:
@@ -109,15 +123,41 @@ def test_default_factory_optional_model_keeps_prefill() -> None:
 
 
 def test_missing_required_skips_unactivated_group() -> None:
-    class RequiredSection(BaseModel):
-        must: int
-
     class HostRequired(BaseModel):
         sec: RequiredSection | None = None
 
     tree = build_form_tree(HostRequired)
     assert tree.missing_required_paths() == []
     assert tree.to_instance().sec is None
+
+
+def test_required_nullable_model_is_missing_until_explicit_null() -> None:
+    tree = build_form_tree(RequiredNullableHost)
+
+    assert tree.missing_required_paths() == ["sec"]
+    with pytest.raises(ValidationFailedError):
+        tree.to_instance()
+
+    result = tree.set_value("sec", None)
+
+    assert result.ok is True, result.errors
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().sec is None
+
+
+def test_required_nullable_model_existing_null_is_not_missing() -> None:
+    tree = build_form_tree(RequiredNullableHost, existing={"sec": None})
+
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().sec is None
+
+
+def test_required_nullable_model_with_default_children_stays_missing() -> None:
+    tree = build_form_tree(RequiredNullableDefaultChildHost)
+
+    assert tree.missing_required_paths() == ["simulate"]
+    with pytest.raises(ValidationFailedError):
+        tree.to_instance()
 
 
 def test_none_only_annotation_builds_and_resolves_none() -> None:
