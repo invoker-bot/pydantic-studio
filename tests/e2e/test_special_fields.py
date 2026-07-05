@@ -1,10 +1,35 @@
-"""E2E for Phase 5 special fields: uuid (regenerate button), secret
-(show toggle), pattern (flag chips render).
+"""E2E for Phase 5 special fields: path, uuid, secret, pattern.
 """
 
 from __future__ import annotations
 
 from playwright.sync_api import Page, expect
+
+
+def test_path_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    log_dir = page.get_by_label("log_dir", exact=True)
+    expect(log_dir).to_be_visible(timeout=5000)
+    expect(log_dir).to_have_value("/tmp")
+
+    log_dir.fill("/var/log/pydantic-studio")
+    log_dir.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(log_dir).to_have_value("/tmp")
 
 
 def test_uuid_regenerate_button_updates_value(
