@@ -53,6 +53,10 @@ class WithPathDict(BaseModel):
     paths: dict[Path, int] = Field(default_factory=dict)
 
 
+class NestedWithPathDict(BaseModel):
+    items: dict[str, WithPathDict] = Field(default_factory=dict)
+
+
 class WithTupleStringDict(BaseModel):
     routes: dict[tuple[str, str], str] = Field(default_factory=dict)
 
@@ -967,6 +971,27 @@ def test_to_instance_rejects_existing_normalized_duplicate_mapping_keys() -> Non
 
     assert exc_info.value.errors == ["paths: duplicate key PosixPath('same.yaml')"]
     assert exc_info.value.paths == ["paths"]
+
+
+def test_to_instance_reports_nested_mapping_key_errors_with_form_paths() -> None:
+    tree = build_form_tree(
+        NestedWithPathDict,
+        existing={
+            "items": {
+                "alpha": {
+                    "paths": {Path("same.yaml"): 1, "same.yaml": 2},
+                },
+            },
+        },
+    )
+
+    with pytest.raises(ValidationFailedError) as exc_info:
+        tree.to_instance()
+
+    assert exc_info.value.errors == [
+        "items.0.paths: duplicate key PosixPath('same.yaml')"
+    ]
+    assert exc_info.value.paths == ["items.0.paths"]
 
 
 def test_to_output_python_rejects_mapping_keys_that_collapse_after_dump() -> None:

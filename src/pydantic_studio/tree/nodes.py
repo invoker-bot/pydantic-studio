@@ -2177,7 +2177,7 @@ def _collect_mapping_key_validation_errors(
         if node.emit_null or (node.omitted and not node.required):
             return
         seen: list[Any] = []
-        for key_node, value_node in node.entries:
+        for index, (key_node, value_node) in enumerate(node.entries):
             key = key_node.to_python()
             try:
                 hash(key)
@@ -2204,7 +2204,7 @@ def _collect_mapping_key_validation_errors(
             )
             _collect_mapping_key_validation_errors(
                 value_node,
-                _join_validation_path(base, key),
+                _join_validation_path(base, index),
                 errors,
                 paths,
             )
