@@ -161,12 +161,18 @@ def validation_envelope(tree: FormTree) -> dict[str, Any]:
     try:
         tree.to_output_python(by_alias=True)
     except ValidationFailedError as e:
-        return {"ok": False, "errors": list(_iter_failed_errors(e))}
+        return {"ok": False, "errors": list(_iter_failed_errors(tree, e))}
     except ValidationError as e:
         return {
             "ok": False,
             "errors": [
-                {"path": ".".join(str(p) for p in err["loc"]), "message": err["msg"]}
+                {
+                    "path": _form_error_path(
+                        tree,
+                        ".".join(str(p) for p in err["loc"]),
+                    ),
+                    "message": err["msg"],
+                }
                 for err in e.errors()
             ],
         }
@@ -175,16 +181,26 @@ def validation_envelope(tree: FormTree) -> dict[str, Any]:
     return {"ok": True, "errors": []}
 
 
-def _iter_failed_errors(e: Any) -> Any:
+def _iter_failed_errors(tree: FormTree, e: Any) -> Any:
     """ValidationFailedError stores a list[str] of pre-formatted messages
     shaped ``"<path>: <message>"``. Split each back into structured form."""
     for raw in getattr(e, "errors", []) or []:
         text = str(raw)
         if ": " in text:
             path, _, message = text.partition(": ")
-            yield {"path": path, "message": message}
+            yield {"path": _form_error_path(tree, path), "message": message}
         else:
-            yield {"path": "", "message": text}
+            yield {"path": _form_error_path(tree, ""), "message": text}
+
+
+def _form_error_path(tree: FormTree, validation_path: str) -> str:
+    if not getattr(tree.root.schema_class, "__pydantic_root_model__", False):
+        return validation_path
+    if validation_path == "":
+        return "root"
+    if validation_path == "root" or validation_path.startswith("root."):
+        return validation_path
+    return f"root.{validation_path}"
 
 
 def _resolve(tree: FormTree, path: str) -> Any:

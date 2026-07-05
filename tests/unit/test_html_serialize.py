@@ -107,6 +107,10 @@ class _WithTupleStringKeyDict(BaseModel):
     routes: dict[tuple[str, str], str] = Field(default_factory=dict)
 
 
+class _TextRoot(RootModel[str]):
+    pass
+
+
 class _WithIntListValueDict(BaseModel):
     buckets: dict[str, list[int]] = Field(default_factory=dict)
 
@@ -650,6 +654,15 @@ def test_validation_envelope_collects_per_field_errors() -> None:
     assert any("name" in e["path"] for e in env["errors"])
     for err in env["errors"]:
         assert set(err.keys()) >= {"path", "message"}
+
+
+def test_validation_envelope_maps_root_model_errors_to_root_path() -> None:
+    tree = build_form_tree(_TextRoot, existing=None)
+
+    env = validation_envelope(tree)
+
+    assert env["ok"] is False
+    assert env["errors"][0]["path"] == "root"
 
 
 def test_validation_envelope_reports_collapsed_mapping_output_keys() -> None:
