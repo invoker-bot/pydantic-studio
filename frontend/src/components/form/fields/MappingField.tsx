@@ -194,8 +194,10 @@ function MappingEntry({
                 },
                 {
                   onSuccess: () => setKeyError(null),
-                  onError: (e) =>
-                    setKeyError(e instanceof Error ? e.message : String(e)),
+                  onError: (e) => {
+                    setKeyLocal(entryKey);
+                    setKeyError(e instanceof Error ? e.message : String(e));
+                  },
                 },
               );
             }

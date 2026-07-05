@@ -143,6 +143,37 @@ def test_duplicate_mapping_key_rename_announces_field_error(
     )
 
 
+def test_mapping_key_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.goto(f"{fastapi_url}/")
+    expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
+
+    page.get_by_role("button", name="add env entry").click()
+
+    key_input = page.get_by_label("entry key").first
+    expect(key_input).to_have_value("key0", timeout=5000)
+    expect(page.get_by_role("button", name="remove entry key0")).to_be_visible()
+
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+
+    key_input.fill("TZ")
+    key_input.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(key_input).to_have_value("key0")
+    expect(page.get_by_role("button", name="remove entry key0")).to_be_visible()
+
+
 def test_submit_mapping_key_constraint_error_targets_entry_key_input(
     page: Page,
 ) -> None:
