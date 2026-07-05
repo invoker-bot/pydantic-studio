@@ -35,6 +35,14 @@ _TEXT_KINDS = {
 }
 
 
+def _same_choice_value(left: Any, right: Any) -> bool:
+    if left is right:
+        return True
+    if type(left) is not type(right):
+        return False
+    return bool(left == right)
+
+
 def run_console_app(
     tree: Any,
     save_path: str | Path | None = None,
@@ -328,6 +336,15 @@ def _parse_choice(node: Any, raw: str) -> tuple[bool, Any]:
             labels.add(str(value))
         if raw in labels:
             return True, choice
+    if node.kind == "literal":
+        try:
+            parsed_literal = loads_strict_json(raw)
+        except (json.JSONDecodeError, ValueError):
+            pass
+        else:
+            for choice in choices:
+                if _same_choice_value(choice, parsed_literal):
+                    return True, choice
     if raw.isdigit():
         index = int(raw) - 1
         if 0 <= index < len(choices):
