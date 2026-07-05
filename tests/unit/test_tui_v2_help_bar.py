@@ -76,6 +76,16 @@ def test_help_bar_describes_decimal_precision_and_finite_constraint() -> None:
     assert "Invoice amount" in text
 
 
+def test_help_bar_marks_fresh_literal_none_value_as_required() -> None:
+    tree = build_form_tree(_LiteralNoneSchema)
+    node = tree.root.find("flag")
+
+    assert node is not None
+    text = describe_node(node)
+
+    assert "required" in text
+
+
 def test_help_bar_does_not_mark_literal_none_value_as_required() -> None:
     tree = build_form_tree(_LiteralNoneSchema, existing={"flag": None})
     node = tree.root.find("flag")

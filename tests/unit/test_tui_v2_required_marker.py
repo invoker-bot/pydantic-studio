@@ -104,6 +104,16 @@ async def test_group_node_never_shows_required_marker():
 
 
 @pytest.mark.asyncio
+async def test_fresh_required_literal_none_value_shows_marker() -> None:
+    tree = build_form_tree(_LiteralNoneSchema)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        row = _row_named(app, "flag")
+        assert row.required_badge_text == "●"
+
+
+@pytest.mark.asyncio
 async def test_required_literal_none_value_has_no_marker() -> None:
     tree = build_form_tree(_LiteralNoneSchema, existing={"flag": None})
     app = StudioApp(tree=tree, save_path=None)

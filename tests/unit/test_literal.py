@@ -5,9 +5,11 @@ from __future__ import annotations
 from enum import Enum
 from typing import Literal as _Literal
 
+import pytest
 from pydantic import BaseModel
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.exceptions import ValidationFailedError
 from pydantic_studio.tree.nodes import LiteralNode, SequenceNode
 from tests.fixtures.schemas import WithLogLevel
 
@@ -102,13 +104,37 @@ def test_literal_with_none_member() -> None:
     assert result.ok is True, result.errors
 
 
-def test_literal_none_member_is_not_missing_required() -> None:
+def test_fresh_required_literal_none_member_is_missing_required() -> None:
+    class S(BaseModel):
+        flag: _Literal[None, "off"]
+
+    tree = build_form_tree(S)
+
+    assert tree.missing_required_paths() == ["flag"]
+    with pytest.raises(ValidationFailedError):
+        tree.to_instance()
+
+
+def test_existing_literal_none_member_is_not_missing_required() -> None:
     class S(BaseModel):
         flag: _Literal[None, "off"]
 
     tree = build_form_tree(S, existing={"flag": None})
 
     assert tree.missing_required_paths() == []
+    assert tree.to_instance().flag is None
+
+
+def test_set_literal_none_member_is_not_missing_required() -> None:
+    class S(BaseModel):
+        flag: _Literal[None, "off"]
+
+    tree = build_form_tree(S)
+    result = tree.set_value("flag", None)
+
+    assert result.ok is True, result.errors
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().flag is None
 
 
 def test_add_item_to_list_of_literal_round_trips() -> None:

@@ -2050,10 +2050,7 @@ def _leaf_none_counts_as_missing(node: Any) -> bool:
         return False
     if not hasattr(node, "value") or node.value is not None:
         return False
-    validate = getattr(node, "validate_value", None)
-    if callable(validate):
-        return bool(validate(None))
-    return True
+    return not getattr(node, "emit_null", False)
 
 
 def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
