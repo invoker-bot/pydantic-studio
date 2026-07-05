@@ -33,6 +33,10 @@ class PromptDuplicateTextLiteralSchema(BaseModel):
     choice: Literal[2, "2"] = 2
 
 
+class PromptNoneLiteralSchema(BaseModel):
+    flag: Literal[None, "off"] = None
+
+
 class PromptUnsupportedKeySchema(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -170,6 +174,16 @@ def test_console_literal_accepts_json_string_for_duplicate_text_choice() -> None
     assert ok is True
     assert parsed == "2"
     assert type(parsed) is str
+
+
+def test_console_prompt_renders_none_literal_default() -> None:
+    from pydantic_studio.renderers.console import _prompt_for
+
+    tree = build_form_tree(PromptNoneLiteralSchema)
+    node = tree.root.find("flag")
+    assert node is not None
+
+    assert _prompt_for(node, "flag") == "flag (None/off) [None]: "
 
 
 def test_console_reports_unsupported_mapping_key_without_crashing() -> None:

@@ -368,6 +368,10 @@ def _prompt_for(node: Any, path: str) -> str:
 def _format_value(node: Any) -> str:
     value = getattr(node, "value", None)
     if value is None:
+        if node.kind in {"enum", "literal"} and any(
+            choice is None for choice in _choice_values(node)
+        ):
+            return "None"
         return ""
     if node.kind == "bool":
         return "true" if value else "false"
