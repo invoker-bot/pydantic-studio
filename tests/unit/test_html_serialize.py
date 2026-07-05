@@ -13,6 +13,7 @@ from pydantic_studio.renderers.html.serialize import (
     tree_to_json,
     validation_envelope,
 )
+from pydantic_studio.tree.snapshots import draft_load, draft_save
 from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
 from tests.fixtures.schemas import WithColor
 
@@ -1817,6 +1818,43 @@ def test_dispatch_select_root_variant_coerces_seed_for_local_model_classes() -> 
     assert tree.variant.selected_id == "port"
     assert tree.root.find("port").value == 8443
     assert tree.root.find("address") is None
+
+
+def test_dispatch_select_root_variant_coerces_seed_after_local_draft_load(
+    tmp_path,
+) -> None:
+    class LocalEmailSettings(BaseModel):
+        address: str = "ops@example.com"
+
+    class LocalPortSettings(BaseModel):
+        port: int = 443
+
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=LocalEmailSettings),
+                VariantSpec(id="port", model=LocalPortSettings),
+            ]
+        ),
+        selected_id="email",
+    )
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalEmailSettings)
+    result = dispatch_mutation(
+        loaded,
+        {
+            "op": "select_root_variant",
+            "variant_id": "port",
+            "seed": {"port": "8443"},
+        },
+    )
+
+    assert result.ok is True, result.errors
+    assert loaded.schema_class is LocalPortSettings
+    assert loaded.root.find("port").value == 8443
+    assert loaded.root.find("address") is None
 
 
 def test_dispatch_select_root_variant_preserves_extra_seed_fields_for_validation() -> None:

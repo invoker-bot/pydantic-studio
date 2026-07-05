@@ -631,7 +631,7 @@ def _root_variant_seed_arg(tree: FormTree, variant_id: str, seed: Any) -> Any:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.tree.builder import default_registry
-    from pydantic_studio.tree.nodes import _resolve_type_name
+    from pydantic_studio.tree.nodes import _variant_option_model
 
     try:
         if tree.variant is None:
@@ -642,7 +642,7 @@ def _root_variant_seed_arg(tree: FormTree, variant_id: str, seed: Any) -> Any:
         )
         if option is None:
             return seed
-        model = option.model_class or _resolve_type_name(option.model_type_name)
+        model = _variant_option_model(option)
         root_node = default_registry().find(model).build(
             model, FieldInfo(annotation=model), None
         )

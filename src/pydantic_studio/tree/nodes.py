@@ -12,6 +12,7 @@ import copy
 import json
 import math
 import sys
+import weakref
 from collections import Counter, OrderedDict, defaultdict, deque
 from collections.abc import (
     Iterable,
@@ -82,6 +83,20 @@ def _legacy_schema_class_lookup_key(schema_class: type[BaseModel]) -> str:
     return f"{schema_class.__module__}.{schema_class.__name__}"
 
 
+_RUNTIME_SCHEMA_CLASS_LOOKUP: weakref.WeakValueDictionary[
+    str,
+    type[BaseModel],
+] = weakref.WeakValueDictionary()
+
+
+def _register_runtime_schema_class(schema_class: type[BaseModel]) -> None:
+    _RUNTIME_SCHEMA_CLASS_LOOKUP[_schema_class_lookup_key(schema_class)] = schema_class
+
+
+def _runtime_schema_class(name: str) -> type[BaseModel] | None:
+    return _RUNTIME_SCHEMA_CLASS_LOOKUP.get(name)
+
+
 def _resolve_qualified_name(name: str) -> Any:
     """Resolve ``module.Qualname`` using the longest imported module prefix."""
     parts = name.split(".")
@@ -122,6 +137,7 @@ def _collect_schema_class_lookup(
         if id(annotation) in seen:
             return
         seen.add(id(annotation))
+        _register_runtime_schema_class(annotation)
         lookup[_schema_class_lookup_key(annotation)] = annotation
         lookup.setdefault(_legacy_schema_class_lookup_key(annotation), annotation)
         for field_info in annotation.model_fields.values():
@@ -4244,7 +4260,15 @@ class VariantOption(BaseModel):
 def _variant_option_model(option: VariantOption) -> type[BaseModel]:
     if option.model_class is not None:
         return option.model_class
-    return cast("type[BaseModel]", _resolve_type_name(option.model_type_name))
+    try:
+        model = cast("type[BaseModel]", _resolve_type_name(option.model_type_name))
+    except ValueError:
+        runtime_model = _runtime_schema_class(option.model_type_name)
+        if runtime_model is None:
+            raise
+        model = runtime_model
+    option.model_class = model
+    return model
 
 
 class VariantState(BaseModel):
@@ -4429,6 +4453,9 @@ class FormTree(BaseModel):
             )
             for spec in variants
         ]
+        for option in options:
+            if option.model_class is not None:
+                _register_runtime_schema_class(option.model_class)
         ids = {option.id for option in options}
         if selected_id not in ids:
             msg = f"selected variant {selected_id!r} is not in registry"

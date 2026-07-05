@@ -4,6 +4,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
 from pydantic_studio.io.yaml import save_yaml
+from pydantic_studio.tree.snapshots import draft_load, draft_save
 from pydantic_studio.variants import (
     VariantRegistry,
     VariantSpec,
@@ -203,6 +204,36 @@ def test_select_root_variant_accepts_local_model_classes() -> None:
     assert tree.variant.selected_id == "slack"
     assert tree.root.find("channel").value == "#ops"
     assert tree.root.find("address") is None
+
+
+def test_draft_load_preserves_local_root_variant_switching(tmp_path) -> None:
+    class LocalEmailSettings(BaseModel):
+        address: str = "ops@example.com"
+
+    class LocalSlackSettings(BaseModel):
+        channel: str = "#ops"
+
+    tree = build_variant_form_tree(
+        VariantRegistry(
+            [
+                VariantSpec(id="email", model=LocalEmailSettings),
+                VariantSpec(id="slack", model=LocalSlackSettings),
+            ]
+        ),
+        selected_id="email",
+    )
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalEmailSettings)
+    result = loaded.select_root_variant("slack")
+
+    assert result.ok is True, result.errors
+    assert loaded.schema_class is LocalSlackSettings
+    assert loaded.variant is not None
+    assert loaded.variant.selected_id == "slack"
+    assert loaded.root.find("channel").value == "#ops"
+    assert loaded.root.find("address") is None
 
 
 def test_select_root_variant_rejects_type_errors_without_mutating() -> None:
