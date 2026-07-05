@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from enum import Enum
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,15 @@ class _CompositeSchema(BaseModel):
 
 class _IntKeyMappingSchema(BaseModel):
     settings: dict[int, int] = {1: 10}
+
+
+class _MappingKey(Enum):
+    PRIMARY = "primary"
+    BACKUP = "backup"
+
+
+class _EnumKeyMappingSchema(BaseModel):
+    settings: dict[_MappingKey, int] = {}
 
 
 def _config_screen_depth(app: StudioApp) -> int:
@@ -349,6 +359,24 @@ async def test_mapping_add_entry_generates_typed_int_key() -> None:
 
     settings = tree.root.find("settings")
     assert [key.value for key, _ in settings.entries] == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_mapping_add_entry_generates_enum_key() -> None:
+    tree = build_form_tree(_EnumKeyMappingSchema)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.pause()
+
+        field_list = app.screen.query_one(FieldListView)
+        field_list.action_add_entry()
+        await pilot.pause()
+
+    settings = tree.root.find("settings")
+    assert [key.value for key, _ in settings.entries] == [_MappingKey.PRIMARY]
 
 
 @pytest.mark.asyncio

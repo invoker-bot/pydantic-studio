@@ -21,6 +21,8 @@ from textual.widgets import Static
 from pydantic_studio.renderers.textual_.widgets.field_row import FieldRow, RowClicked
 from pydantic_studio.tree.paths import path_contains, paths_overlap
 
+_NO_CHOICE_KEY = object()
+
 if TYPE_CHECKING:
     from typing import ClassVar
 
@@ -662,6 +664,9 @@ class FieldListView(VerticalScroll):
 
     def _next_mapping_key(self) -> Any:
         existing = {key.to_python() for key, _ in self._group.entries}
+        choice_key = self._next_choice_mapping_key(existing)
+        if choice_key is not _NO_CHOICE_KEY:
+            return choice_key
         key_type = getattr(self._group, "key_type_name", "")
         if key_type == "builtins.int":
             index = 0
@@ -684,6 +689,32 @@ class FieldListView(VerticalScroll):
         while f"key{index}" in existing_text:
             index += 1
         return f"key{index}"
+
+    def _next_choice_mapping_key(self, existing: set[Any]) -> Any:
+        from pydantic.fields import FieldInfo
+
+        from pydantic_studio.tree.builder import default_registry
+        from pydantic_studio.tree.nodes import _mapping_key_annotation
+
+        try:
+            key_type = _mapping_key_annotation(self._group)
+            key_node = default_registry().find(key_type).build(
+                key_type,
+                FieldInfo(annotation=key_type),
+                None,
+            )
+        except Exception:
+            return _NO_CHOICE_KEY
+        if key_node.kind == "enum":
+            choices = [member for _, member in key_node.choices]
+        elif key_node.kind == "literal":
+            choices = list(key_node.choices)
+        else:
+            return _NO_CHOICE_KEY
+        for choice in choices:
+            if choice not in existing:
+                return choice
+        return choices[0] if choices else _NO_CHOICE_KEY
 
     def action_delete_focused(self) -> None:
         """Delete removes structure, or clears an optional group row."""
