@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, MutableSequence, Sequence
 from typing import Annotated, Any, cast
 
 import pytest
@@ -20,6 +20,14 @@ class ConstrainedList(BaseModel):
 class OptionalListHost(BaseModel):
     tags: list[str] | None = None
     seeded: list[str] | None = Field(default_factory=lambda: ["default"])
+
+
+class AbstractSequenceHost(BaseModel):
+    values: Sequence[str] = Field(default_factory=list)
+
+
+class MutableSequenceHost(BaseModel):
+    values: MutableSequence[str] = Field(default_factory=list)
 
 
 class OptionalGroupListHost(BaseModel):
@@ -202,6 +210,19 @@ def test_list_builder_pre_populates_from_existing() -> None:
     assert all(isinstance(it, StringNode) for it in tags.items)
     str_items = [cast("StringNode", it) for it in tags.items]
     assert [it.value for it in str_items] == ["a", "b", "c"]
+
+
+def test_abstract_sequence_builders_construct_list_node_and_round_trip() -> None:
+    for schema in (AbstractSequenceHost, MutableSequenceHost):
+        tree = build_form_tree(schema, existing={"values": ["a", "b"]})
+
+        values = tree.root.find("values")
+
+        assert isinstance(values, SequenceNode)
+        assert values.origin == "list"
+        str_items = [cast("StringNode", it) for it in values.items]
+        assert [it.value for it in str_items] == ["a", "b"]
+        assert tree.to_instance().values == ["a", "b"]
 
 
 def test_list_of_int_dispatches_through_int_builder() -> None:

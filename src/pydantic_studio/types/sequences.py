@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import MutableSequence, Sequence
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
 from pydantic_studio.tree.nodes import SequenceNode
@@ -52,13 +53,13 @@ def _build_items(
 
 
 class ListBuilder:
-    """Builds a SequenceNode (origin='list') for ``list[T]`` annotations."""
+    """Builds a SequenceNode (origin='list') for ``list[T]``-style annotations."""
 
     def __init__(self, registry: Registry) -> None:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) is list
+        return get_origin(strip_annotated(type_)) in {list, Sequence, MutableSequence}
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> SequenceNode:
         unwrapped = strip_annotated(type_)
