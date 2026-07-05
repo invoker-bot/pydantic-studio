@@ -10,6 +10,7 @@ from typing import Literal
 import pytest
 from pydantic import BaseModel, field_validator
 from textual.app import App
+from textual.widgets import Static
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.renderers.textual_ import StudioApp
@@ -254,6 +255,28 @@ async def test_chooser_screen_lists_all_options_and_commits_on_select() -> None:
         screen.select(4)
         await pilot.pause()
         assert tree.root.find("letter").value == _BigEnum.E
+
+
+@pytest.mark.asyncio
+async def test_large_choice_selection_refreshes_parent_row_value() -> None:
+    tree = build_form_tree(_Large)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        row = app.screen.query(FieldRow).first()
+        assert str(row.query_one(".field-row--value", Static).render()) == "a"
+
+        field_list = app.screen.query_one(FieldListView)
+        field_list.action_activate_focused()
+        await pilot.pause()
+        assert isinstance(app.screen, ChooserScreen)
+
+        app.screen.select(4)
+        await pilot.pause()
+
+        assert tree.root.find("letter").value == _BigEnum.E
+        row = app.screen.query(FieldRow).first()
+        assert str(row.query_one(".field-row--value", Static).render()) == "e"
 
 
 @pytest.mark.asyncio

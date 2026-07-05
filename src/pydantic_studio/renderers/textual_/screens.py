@@ -228,11 +228,13 @@ class ChooserScreen(Screen):
         node: AnyNode,
         path: str,
         form_tree: FormTree,
+        source_cell: Any | None = None,
     ) -> None:
         super().__init__()
         self._node = node
         self._path = path
         self._form_tree = form_tree
+        self._source_cell = source_cell
         self._error: str | None = None
 
     @property
@@ -261,6 +263,9 @@ class ChooserScreen(Screen):
             except Exception:
                 pass
             return
+        refresh_display = getattr(self._source_cell, "refresh_display", None)
+        if refresh_display is not None:
+            refresh_display()
         self.app.pop_screen()
 
     def compose(self) -> ComposeResult:

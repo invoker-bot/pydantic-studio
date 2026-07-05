@@ -76,6 +76,15 @@ class ChoiceCell(Cell):
     def compose(self) -> ComposeResult:
         yield Static(self.value_text, classes="field-row--value")
 
+    def refresh_display(self) -> None:
+        self._last_error = None
+        self.post_message(CellValueChanged(path=self._path, error=None))
+        try:
+            static = self.query_one(Static)
+        except Exception:
+            return
+        static.update(self.value_text)
+
     def cycle_next(self) -> None:
         self._cycle(+1)
 
@@ -100,15 +109,11 @@ class ChoiceCell(Cell):
             new_idx = (idx + delta) % len(choices)
         new_value = choices[new_idx][1]
         result = self.commit(new_value)
-        self._last_error = None if result.ok else ("; ".join(result.errors) or "invalid")
-        self.post_message(CellValueChanged(path=self._path, error=self._last_error))
         if not result.ok:
+            self._last_error = "; ".join(result.errors) or "invalid"
+            self.post_message(CellValueChanged(path=self._path, error=self._last_error))
             return
-        try:
-            static = self.query_one(Static)
-        except Exception:
-            return
-        static.update(self.value_text)
+        self.refresh_display()
 
     def open_chooser(self) -> None:
         """Push the ChooserScreen for large-choice fields."""
@@ -117,5 +122,10 @@ class ChoiceCell(Cell):
         if not self.large_choice:
             return
         self.app.push_screen(
-            ChooserScreen(node=self._node, path=self._path, form_tree=self._form_tree)
+            ChooserScreen(
+                node=self._node,
+                path=self._path,
+                form_tree=self._form_tree,
+                source_cell=self,
+            )
         )
