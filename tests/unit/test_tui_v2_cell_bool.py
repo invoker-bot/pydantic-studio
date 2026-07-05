@@ -3,15 +3,29 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from textual.app import App
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.renderers.textual_ import StudioApp
 from pydantic_studio.renderers.textual_.widgets.cells.bool_cell import BoolCell
+from pydantic_studio.renderers.textual_.widgets.field_list import FieldListView
+from pydantic_studio.renderers.textual_.widgets.field_row import FieldRow
 
 
 class _Schema(BaseModel):
     debug: bool = False
+
+
+class _RejectEnabledSchema(BaseModel):
+    debug: bool = False
+
+    @field_validator("debug")
+    @classmethod
+    def reject_enabled(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("debug cannot be enabled")
+        return value
 
 
 class _Host(App):
@@ -56,6 +70,22 @@ async def test_bool_cell_toggle_flips_false_to_true() -> None:
         await pilot.pause()
         assert tree.root.find("debug").value is True
         assert cell.value_text == "● on "
+
+
+@pytest.mark.asyncio
+async def test_bool_cell_toggle_validation_failure_shows_error() -> None:
+    tree = build_form_tree(_RejectEnabledSchema)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+
+        field_list = app.screen.query_one(FieldListView)
+        field_list.action_toggle_focused()
+        await pilot.pause()
+
+        assert tree.root.find("debug").value is False
+        row = app.screen.query(FieldRow).first()
+        assert "debug cannot be enabled" in row.helper_text
 
 
 @pytest.mark.asyncio

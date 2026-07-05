@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from textual.widgets import Static
 
-from pydantic_studio.renderers.textual_.widgets.cells.base import Cell
+from pydantic_studio.renderers.textual_.widgets.cells.base import Cell, CellValueChanged
 
 if TYPE_CHECKING:
     from textual.app import ComposeResult
@@ -25,6 +25,10 @@ class BoolCell(Cell):
     """Inline toggle for BoolNode."""
 
     DEFAULT_CSS = ""
+
+    @property
+    def last_error(self) -> str | None:
+        return getattr(self, "_last_error", None)
 
     @property
     def value_text(self) -> str:
@@ -46,7 +50,9 @@ class BoolCell(Cell):
     def toggle(self) -> None:
         """Flip the boolean and commit. No edit mode."""
         current = bool(getattr(self._node, "value", False) or False)
-        self.commit(not current)
+        result = self.commit(not current)
+        self._last_error = None if result.ok else ("; ".join(result.errors) or "invalid")
+        self.post_message(CellValueChanged(path=self._path, error=self._last_error))
         self._sync_on_class()
         # Re-render the static.
         try:
