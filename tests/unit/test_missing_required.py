@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import UnionNode
@@ -56,6 +56,14 @@ class _NullableLiteralSequence(BaseModel):
 
 class _NullableLiteralMapping(BaseModel):
     flags: dict[str, Literal[None, "off"]] = Field(default_factory=dict)
+
+
+class _NullableTextRoot(RootModel[str | None]):
+    pass
+
+
+class _RequiredNullableRootModelHost(BaseModel):
+    item: _NullableTextRoot
 
 
 def test_flat_schema_lists_missing_required_in_field_order() -> None:
@@ -123,6 +131,22 @@ def test_mapping_nullable_literal_value_is_not_missing() -> None:
     assert result.ok is True, result.errors
     assert tree.missing_required_paths() == []
     assert tree.to_instance().flags == {"primary": None}
+
+
+def test_required_nullable_root_model_is_missing_until_explicit_null() -> None:
+    tree = build_form_tree(_RequiredNullableRootModelHost)
+
+    assert tree.missing_required_paths() == ["item"]
+
+    result = tree.set_value("item", None)
+
+    assert result.ok is True, result.errors
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().item == _NullableTextRoot(None)
+
+    loaded = build_form_tree(_RequiredNullableRootModelHost, existing={"item": None})
+    assert loaded.missing_required_paths() == []
+    assert loaded.to_instance().item == _NullableTextRoot(None)
 
 
 def test_untouched_optional_model_is_not_missing() -> None:

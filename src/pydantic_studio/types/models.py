@@ -40,13 +40,26 @@ def _model_allows_extra(model_type: type[BaseModel]) -> bool:
     return model_type.model_config.get("extra") == "allow"
 
 
+def _root_model_allows_none(model_type: type[BaseModel]) -> bool:
+    if not _is_root_model(model_type):
+        return False
+    root_field = model_type.model_fields.get("root")
+    return root_field is not None and _field_allows_none(root_field)
+
+
 def _field_allows_none(field_info: FieldInfo) -> bool:
     annotation = strip_annotated(field_info.annotation)
     if annotation is Any or annotation is None or annotation is type(None):
         return True
     if is_optional_type(annotation):
         return True
-    return is_literal_type(annotation) and None in get_args(annotation)
+    if is_literal_type(annotation) and None in get_args(annotation):
+        return True
+    return (
+        isinstance(annotation, type)
+        and issubclass(annotation, BaseModel)
+        and _root_model_allows_none(annotation)
+    )
 
 
 def _mark_explicit_null(child: Any) -> None:
@@ -336,6 +349,7 @@ class GroupBuilder:
             name=field_info.alias or model_type.__name__,
             description=field_info.description,
             required=field_info.is_required(),
+            nullable=_root_model_allows_none(model_type),
             schema_class=model_type,
             fields=children,
             extra_values=_extra_allowed_values(

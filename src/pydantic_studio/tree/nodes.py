@@ -2079,6 +2079,9 @@ def _collect_missing_required(
             if node.required:
                 out.append(base)
             return
+        if none_is_absent and base and node.required and node.to_python() is None:
+            out.append(base)
+            return
         # An untouched optional group resolves to None (field default) —
         # its required children only become real validation gaps once
         # the subtree holds any value. Mirrors GroupNode.to_python.
