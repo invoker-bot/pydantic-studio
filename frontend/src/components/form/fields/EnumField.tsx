@@ -65,7 +65,12 @@ export function EnumField({ node, path }: { node: EnumNode; path: string }) {
           clearFieldError(error, setError);
           mutation.mutate(
             { op: "set_value", path, value: name },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(currentName(node));
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       >

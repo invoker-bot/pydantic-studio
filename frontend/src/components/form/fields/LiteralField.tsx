@@ -74,7 +74,12 @@ export function LiteralField({ node, path }: { node: LiteralNode; path: string }
               ...(valueEncoding ? { value_encoding: valueEncoding } : {}),
               ...(hasChoiceIndex ? { choice_index: choiceIndex } : {}),
             },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(choiceIndexValue(node));
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       >

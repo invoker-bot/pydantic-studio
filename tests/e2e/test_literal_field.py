@@ -89,6 +89,31 @@ def test_big_int_literal_field_preserves_precision(page: Page) -> None:
         assert choice_field["value"] == str(_NEXT_UNSAFE_LITERAL)
 
 
+def test_literal_transport_failure_rolls_back_selection(page: Page) -> None:
+    with _serve_big_literal_tree() as url:
+        page.route(
+            "**/api/mutations",
+            lambda route: route.fulfill(
+                status=500,
+                content_type="application/json",
+                json={"detail": "mutation backend unavailable"},
+            ),
+        )
+        page.goto(f"{url}/")
+
+        choice = page.get_by_role("combobox", name="choice")
+        expect(choice).to_be_visible(timeout=5000)
+        expect(choice).to_contain_text(str(_UNSAFE_LITERAL))
+
+        choice.click()
+        page.get_by_role("option", name=str(_NEXT_UNSAFE_LITERAL)).click()
+
+        alert = page.get_by_role("alert")
+        expect(alert).to_contain_text("HTTP 500", timeout=5000)
+        expect(alert).to_contain_text("mutation backend unavailable")
+        expect(choice).to_contain_text(str(_UNSAFE_LITERAL))
+
+
 @contextmanager
 def _serve_ambiguous_literal_tree() -> Iterator[str]:
     port = _find_free_port()
