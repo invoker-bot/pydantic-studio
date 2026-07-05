@@ -156,6 +156,7 @@ def test_frontend_tree_schema_rejects_extra_top_level_fields() -> None:
         re.DOTALL,
     )
     assert match is not None
+    assert "missing_required_paths: z.array(z.string())," in match.group("body")
     assert "readonly_paths: z.array(z.string())," in match.group("body")
     assert ".passthrough()" not in schema
     assert ".strip()" not in schema
@@ -169,6 +170,13 @@ def test_frontend_tree_schema_requires_readonly_paths() -> None:
 
     assert "readonly_paths: z.array(z.string())," in schema
     assert "readonly_paths: z.array(z.string()).default([])" not in schema
+
+
+def test_frontend_uses_server_required_paths_for_required_jump() -> None:
+    app = (ROOT / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
+
+    assert "data?.missing_required_paths ?? []" in app
+    assert "missingRequiredPaths(data.root)" not in app
 
 
 def test_frontend_float_schema_accepts_non_finite_wire_strings() -> None:

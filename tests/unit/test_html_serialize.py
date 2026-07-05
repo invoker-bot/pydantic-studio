@@ -38,6 +38,10 @@ class _OptionalOuter(BaseModel):
     primary: _Inner | None = None
 
 
+class _RequiredNullableOuter(BaseModel):
+    primary: _Inner | None
+
+
 class _EmailVariant(BaseModel):
     kind: Literal["email"] = "email"
     address: str
@@ -377,6 +381,23 @@ def test_tree_to_json_omits_null_tracking_internal_fields() -> None:
                 walk(child)
 
     walk(data["root"])
+
+
+def test_tree_to_json_includes_authoritative_missing_required_paths() -> None:
+    fresh = tree_to_json(build_form_tree(_RequiredNullableOuter))
+    assert fresh["missing_required_paths"] == ["primary"]
+
+    explicit_null = tree_to_json(
+        build_form_tree(_RequiredNullableOuter, existing={"primary": None})
+    )
+    assert explicit_null["missing_required_paths"] == []
+
+    tree = build_form_tree(_RequiredNullableOuter)
+    result = tree.set_value("primary", None)
+    assert result.ok is True, result.errors
+
+    after_clear = tree_to_json(tree)
+    assert after_clear["missing_required_paths"] == []
 
 
 def test_tree_to_json_preserves_any_mapping_keys_named_like_node_internals() -> None:

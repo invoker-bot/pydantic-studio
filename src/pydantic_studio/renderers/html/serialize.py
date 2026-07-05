@@ -46,9 +46,11 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
 
     The output shape mirrors §5.1 of the design spec: ``schema_name``,
     ``root`` (the root GroupNode), a top-level ``unsaved_count``
-    (derived from the snapshot ring) for the header badge, and
-    ``preview`` (YAML rendering of the effective config values via
-    ``render_yaml_preview``) for the SPA's live-preview pane.
+    (derived from the snapshot ring) for the header badge,
+    ``missing_required_paths`` (the server-authoritative required
+    guidance source), and ``preview`` (YAML rendering of the effective
+    config values via ``render_yaml_preview``) for the SPA's live-preview
+    pane.
     """
     from pydantic_studio.renderers.html.render import render_yaml_preview
     from pydantic_studio.tree.nodes import ANY_JSON_DISPLAY_CONTEXT_KEY
@@ -68,6 +70,7 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
         "can_redo": tree.cursor + 1 < len(tree.snapshots),
     }
     data["unsaved_count"] = len(tree.snapshots)
+    data["missing_required_paths"] = tree.missing_required_paths()
     data["preview"] = render_yaml_preview(tree)
     return _json_safe_non_finite(data)
 

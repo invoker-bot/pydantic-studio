@@ -394,6 +394,7 @@ export const FormTreeSchema = z.object({
     can_redo: z.boolean(),
   }),
   unsaved_count: z.number(),
+  missing_required_paths: z.array(z.string()),
   preview: z.string(),
   readonly_paths: z.array(z.string()),
 }).strict();

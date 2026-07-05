@@ -18,7 +18,6 @@ import {
 } from "@/components/form/errors";
 import { Button } from "@/components/ui/button";
 import { VariantSelector } from "@/components/form/VariantSelector";
-import { missingRequiredPaths } from "@/lib/required";
 
 type Status = "editing" | "saved" | "cancelled";
 
@@ -80,10 +79,7 @@ export default function App() {
     }),
     [submitErrors, data],
   );
-  const missingRequired = useMemo(
-    () => (data ? missingRequiredPaths(data.root) : []),
-    [data],
-  );
+  const missingRequired = data?.missing_required_paths ?? [];
 
   useEffect(() => {
     const sendHeartbeat = () => {
