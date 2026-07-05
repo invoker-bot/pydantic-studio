@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Mapping, MutableMapping
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
@@ -30,6 +30,7 @@ class DictBuilder:
     def matches(self, type_: type) -> bool:
         return get_origin(strip_annotated(type_)) in {
             dict,
+            Counter,
             OrderedDict,
             defaultdict,
             Mapping,
@@ -38,9 +39,10 @@ class DictBuilder:
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> MappingNode:
         unwrapped = strip_annotated(type_)
+        origin = get_origin(unwrapped)
         args = get_args(unwrapped)
         key_type = args[0] if len(args) >= 1 else str
-        value_type = args[1] if len(args) >= 2 else str
+        value_type = int if origin is Counter else args[1] if len(args) >= 2 else str
         c = extract_constraints(field_info)
 
         entries: list[tuple[Any, Any]] = []

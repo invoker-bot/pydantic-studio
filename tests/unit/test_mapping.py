@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -38,6 +38,14 @@ class WithDefaultDictDefault(BaseModel):
     values: defaultdict[str, int] = Field(
         default_factory=lambda: defaultdict(int, {"a": 1, "b": 2})
     )
+
+
+class WithCounter(BaseModel):
+    values: Counter[str] = Field(default_factory=Counter)
+
+
+class WithCounterDefault(BaseModel):
+    values: Counter[str] = Field(default_factory=lambda: Counter({"a": 2, "b": 1}))
 
 
 class WithPathDict(BaseModel):
@@ -237,6 +245,30 @@ def test_defaultdict_builder_pre_populates_from_default() -> None:
     assert isinstance(instance_value, defaultdict)
     assert instance_value.default_factory is int
     assert dict(instance_value) == {"a": 1, "b": 2}
+
+
+def test_counter_builder_round_trips_instance_with_int_counts() -> None:
+    tree = build_form_tree(WithCounter, existing={"values": {"a": 2, "b": 1}})
+
+    values = tree.root.find("values")
+    instance_value = tree.to_instance().values
+
+    assert isinstance(values, MappingNode)
+    assert all(isinstance(value, IntNode) for _, value in values.entries)
+    assert {(k.value, v.value) for k, v in values.entries} == {("a", 2), ("b", 1)}
+    assert instance_value == Counter({"a": 2, "b": 1})
+
+
+def test_counter_builder_pre_populates_from_default() -> None:
+    tree = build_form_tree(WithCounterDefault)
+
+    values = tree.root.find("values")
+    instance_value = tree.to_instance().values
+
+    assert isinstance(values, MappingNode)
+    assert all(isinstance(value, IntNode) for _, value in values.entries)
+    assert {(k.value, v.value) for k, v in values.entries} == {("a", 2), ("b", 1)}
+    assert instance_value == Counter({"a": 2, "b": 1})
 
 
 def test_optional_dict_default_none_stays_omitted_and_materializes_none() -> None:
