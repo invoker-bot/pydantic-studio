@@ -44,6 +44,11 @@ class _TagsSchema(BaseModel):
     name: str = "outer"
 
 
+class _EnvSchema(BaseModel):
+    env: dict[str, str] = {"LOCKED": "value", "free": "value"}
+    name: str = "outer"
+
+
 def test_bracket_and_dotted_readonly_paths_overlap() -> None:
     assert is_readonly_path("tags.0", frozenset({"tags[0]"})) is True
 
@@ -121,6 +126,52 @@ async def test_readonly_bracket_path_marks_dotted_descendant_row_after_drilldown
         assert tree._resolve_path("tags.0").value == "locked", (
             "typing must not reach a bracket-form read-only item"
         )
+
+
+@pytest.mark.asyncio
+async def test_readonly_sequence_descendant_blocks_structure_actions() -> None:
+    tree = build_form_tree(_TagsSchema)
+    app = StudioApp(tree=tree, save_path=None, readonly_paths={"tags[0]"})
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        field_list = app.screen.query_one(FieldListView)
+        before = [item.value for item in tree.root.find("tags").items]
+
+        field_list.action_delete_focused()
+        field_list.action_move_focused_down()
+        field_list.action_add_item()
+        await pilot.pause()
+
+        assert [item.value for item in tree.root.find("tags").items] == before
+        row = app.screen.query(FieldRow).first()
+        assert "read-only" in row.helper_text
+
+
+@pytest.mark.asyncio
+async def test_readonly_mapping_descendant_blocks_structure_actions() -> None:
+    tree = build_form_tree(_EnvSchema)
+    app = StudioApp(tree=tree, save_path=None, readonly_paths={"env.0"})
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        field_list = app.screen.query_one(FieldListView)
+        env = tree.root.find("env")
+        before = [(key.value, value.value) for key, value in env.entries]
+
+        field_list.action_delete_focused()
+        field_list.action_add_entry()
+        result = field_list.rename_key_at(0, "RENAMED")
+        await pilot.pause()
+
+        assert not result.ok
+        assert [(key.value, value.value) for key, value in env.entries] == before
+        row = app.screen.query(FieldRow).first()
+        assert "read-only" in row.helper_text
 
 
 @pytest.mark.asyncio

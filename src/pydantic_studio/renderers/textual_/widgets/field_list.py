@@ -22,6 +22,7 @@ from pydantic_studio.renderers.textual_.widgets.field_row import FieldRow, RowCl
 from pydantic_studio.tree.paths import path_contains, paths_overlap
 
 _NO_CHOICE_KEY = object()
+_READONLY_ERROR = "read-only — value is managed by the caller"
 
 if TYPE_CHECKING:
     from typing import ClassVar
@@ -483,7 +484,16 @@ class FieldListView(VerticalScroll):
         """Show the read-only helper and report True when ``row`` is locked."""
         if row is None or not is_readonly_path(row.path, self._readonly_paths()):
             return False
-        row.set_error("read-only — value is managed by the caller")
+        row.set_error(_READONLY_ERROR)
+        return True
+
+    def _reject_readonly_structure(self) -> bool:
+        """Reject container structure edits when any scoped path is read-only."""
+        if not is_readonly_path(self._base_path, self._readonly_paths()):
+            return False
+        row = self._focused_row()
+        if row is not None:
+            row.set_error(_READONLY_ERROR)
         return True
 
     def action_activate_focused(self) -> None:
@@ -643,6 +653,8 @@ class FieldListView(VerticalScroll):
 
     def action_add_item(self) -> None:
         """A on sequence/mapping screens appends a child entry."""
+        if self._reject_readonly_structure():
+            return
         if self._group.kind == "sequence":
             result = self._form_tree.add_item(self._base_path)
             if result.ok:
@@ -654,6 +666,8 @@ class FieldListView(VerticalScroll):
     def action_add_entry(self) -> None:
         """Append a generated-key mapping entry."""
         if self._group.kind != "mapping":
+            return
+        if self._reject_readonly_structure():
             return
         result = self._form_tree.add_entry(
             self._base_path,
@@ -731,11 +745,15 @@ class FieldListView(VerticalScroll):
                 row.set_error("; ".join(result.errors) or "invalid")
             return
         if self._group.kind == "sequence":
+            if self._reject_readonly_structure():
+                return
             result = self._form_tree.remove_item(self._base_path, self._cursor)
             if result.ok:
                 self._refresh_rows()
             return
         if self._group.kind == "mapping":
+            if self._reject_readonly_structure():
+                return
             result = self._form_tree.remove_entry(self._base_path, self._cursor)
             if result.ok:
                 self._refresh_rows()
@@ -743,6 +761,8 @@ class FieldListView(VerticalScroll):
     def action_move_focused_up(self) -> None:
         """Move the focused sequence item one slot up."""
         if self._group.kind != "sequence" or self._cursor <= 0:
+            return
+        if self._reject_readonly_structure():
             return
         result = self._form_tree.move_item(
             self._base_path,
@@ -758,6 +778,8 @@ class FieldListView(VerticalScroll):
         if self._group.kind != "sequence":
             return
         if self._cursor >= len(self._group.items) - 1:
+            return
+        if self._reject_readonly_structure():
             return
         result = self._form_tree.move_item(
             self._base_path,
@@ -775,6 +797,8 @@ class FieldListView(VerticalScroll):
         future prompt screens can pass a concrete value directly.
         """
         if self._group.kind != "mapping":
+            return
+        if self._reject_readonly_structure():
             return
         if new_key is None:
             if not (0 <= self._cursor < len(self._group.entries)):
@@ -806,6 +830,8 @@ class FieldListView(VerticalScroll):
             return ValidationResult.fail(["not a mapping"])
         if not (0 <= index < len(self._group.entries)):
             return ValidationResult.fail([f"index {index} out of range"])
+        if self._reject_readonly_structure():
+            return ValidationResult.fail([_READONLY_ERROR])
 
         key_node, _ = self._group.entries[index]
         if key_node.kind == "bool":
