@@ -36,6 +36,11 @@ class _RequiredContainers(BaseModel):
     labels: dict[str, int]
 
 
+class _RequiredNullableContainers(BaseModel):
+    items: list[str] | None
+    labels: dict[str, int] | None
+
+
 class _WithUnion(BaseModel):
     mode: Literal["a", "b"] = "a"
     payload: _Inner | int
@@ -99,6 +104,34 @@ def test_required_sequence_loaded_from_null_is_missing_at_container_path() -> No
 def test_required_mapping_loaded_from_null_is_missing_at_container_path() -> None:
     tree = build_form_tree(_RequiredContainers, existing={"items": [], "labels": None})
     assert tree.missing_required_paths() == ["labels"]
+
+
+def test_required_nullable_containers_loaded_from_null_are_not_missing() -> None:
+    tree = build_form_tree(
+        _RequiredNullableContainers,
+        existing={"items": None, "labels": None},
+    )
+
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().items is None
+    assert tree.to_instance().labels is None
+
+
+def test_required_nullable_containers_set_to_null_are_not_missing() -> None:
+    tree = build_form_tree(_RequiredNullableContainers)
+
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().items == []
+    assert tree.to_instance().labels == {}
+
+    items_result = tree.set_value("items", None)
+    labels_result = tree.set_value("labels", None)
+
+    assert items_result.ok is True, items_result.errors
+    assert labels_result.ok is True, labels_result.errors
+    assert tree.missing_required_paths() == []
+    assert tree.to_instance().items is None
+    assert tree.to_instance().labels is None
 
 
 def test_required_nullable_scalar_is_missing_until_explicit_null() -> None:

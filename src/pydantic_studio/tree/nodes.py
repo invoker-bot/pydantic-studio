@@ -2103,7 +2103,7 @@ def _collect_missing_required(
     if kind == "sequence":
         value = node.to_python()
         if value is None:
-            if node.required:
+            if node.required and not (node.nullable and node.emit_null):
                 out.append(base)
             return
         for idx, item in enumerate(node.items):
@@ -2117,7 +2117,7 @@ def _collect_missing_required(
     if kind == "mapping":
         value = node.to_python()
         if value is None:
-            if node.required:
+            if node.required and not (node.nullable and node.emit_null):
                 out.append(base)
             return
         for idx, (_key, value) in enumerate(node.entries):
