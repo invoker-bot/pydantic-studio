@@ -46,7 +46,12 @@ export function BoolField({ node, path }: { node: BoolNode; path: string }) {
             // Switches mutate immediately (no blur for a checkbox)
             mutation.mutate(
               { op: "set_value", path, value: checked },
-              { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+              {
+                onError: (e) => {
+                  setLocal(node.value ?? false);
+                  setError(e instanceof Error ? e.message : String(e));
+                },
+              },
             );
           }}
         />
