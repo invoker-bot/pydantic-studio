@@ -9,6 +9,7 @@ from pydantic import (
     AliasChoices,
     AliasPath,
     BaseModel,
+    ConfigDict,
     Field,
     RootModel,
     SecretBytes,
@@ -98,6 +99,30 @@ class TestLoadYaml:
         # FormTree only knows about schema fields.
         assert {f.name for f in tree.root.fields} == {"name", "port", "debug"}
         assert "dropping unknown YAML field(s) unknown_field" in captured.err
+
+    def test_load_preserves_extra_allowed_fields(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from pydantic_studio import save_yaml
+
+        class FlexibleConfig(BaseModel):
+            model_config = ConfigDict(extra="allow")
+
+            name: str = "prod"
+
+        src = tmp_path / "flexible.yaml"
+        src.write_text("name: prod\nfeature_flag: true\n", encoding="utf-8")
+
+        tree = load_yaml(src, FlexibleConfig)
+        captured = capsys.readouterr()
+
+        assert tree.to_instance().model_extra == {"feature_flag": True}
+        assert captured.err == ""
+
+        save_yaml(tree, src)
+
+        reloaded = load_yaml(src, FlexibleConfig)
+        assert reloaded.to_instance().model_extra == {"feature_flag": True}
 
     def test_load_nested_unknown_field_warns_with_path(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

@@ -6,7 +6,15 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr, computed_field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    SecretBytes,
+    SecretStr,
+    computed_field,
+)
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server
@@ -56,6 +64,29 @@ class TestLoadJson:
         )
         tree = load_json(src, Server)
         assert {f.name for f in tree.root.fields} == {"name", "port", "debug"}
+
+    def test_load_preserves_extra_allowed_fields(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import load_json, save_json
+
+        class FlexibleConfig(BaseModel):
+            model_config = ConfigDict(extra="allow")
+
+            name: str = "prod"
+
+        src = tmp_path / "flexible.json"
+        src.write_text(
+            '{"name": "prod", "feature_flag": true}',
+            encoding="utf-8",
+        )
+
+        tree = load_json(src, FlexibleConfig)
+
+        assert tree.to_instance().model_extra == {"feature_flag": True}
+
+        save_json(tree, src)
+
+        reloaded = load_json(src, FlexibleConfig)
+        assert reloaded.to_instance().model_extra == {"feature_flag": True}
 
     def test_load_top_level_root_model_list(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import load_json

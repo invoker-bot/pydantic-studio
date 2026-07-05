@@ -1696,6 +1696,7 @@ class GroupNode(FormNode):
     kind: Literal["group"] = "group"
     schema_class: type[BaseModel]
     fields: "list[AnyNode]"  # forward ref; rebuilt at module bottom
+    extra_values: dict[str, Any] = Field(default_factory=dict)
     # An ``Optional[Model]`` field defaulting to None starts *omitted*:
     # children carry their schema defaults for display, but ``to_python``
     # resolves the whole group to None until the user activates it by
@@ -1806,6 +1807,9 @@ class GroupNode(FormNode):
                 _field_validation_input_path(f.name, field_info),
                 v,
             )
+        for key, value in self.extra_values.items():
+            if key not in out:
+                out[key] = value
         if not out and not self.required:
             return None
         return out

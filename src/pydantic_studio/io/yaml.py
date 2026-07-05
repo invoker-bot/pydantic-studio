@@ -444,10 +444,15 @@ def _unknown_key_paths(
             path,
         )
         if candidate_path_sets is None:
-            paths.append(path)
+            if not _schema_allows_extra(schema):
+                paths.append(path)
             continue
         paths.extend(_paths_unknown_to_every_candidate(candidate_path_sets))
     return _filter_model_validator_consumed_unknown_paths(data, schema, paths, prefix)
+
+
+def _schema_allows_extra(schema: type[BaseModel]) -> bool:
+    return schema.model_config.get("extra") == "allow"
 
 
 def _filter_model_validator_consumed_unknown_paths(

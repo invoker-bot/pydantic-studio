@@ -252,6 +252,7 @@ def test_tree_to_json_excludes_internal_formtree_fields_and_keeps_group_state() 
     assert "cursor" not in data
     assert "snapshot_limit" not in data
     assert "draft_path" not in data
+    assert "extra_values" not in data["root"]
     assert "omitted" in data["root"]
     assert "omitted" in data["root"]["fields"][0]
 

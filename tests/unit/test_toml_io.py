@@ -6,7 +6,15 @@ import tomllib
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
-from pydantic import BaseModel, Field, RootModel, SecretBytes, SecretStr, computed_field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    SecretBytes,
+    SecretStr,
+    computed_field,
+)
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server, WithOptional
@@ -53,6 +61,29 @@ class TestLoadToml:
         )
         tree = load_toml(src, Server)
         assert {f.name for f in tree.root.fields} == {"name", "port", "debug"}
+
+    def test_load_preserves_extra_allowed_fields(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.toml import load_toml, save_toml
+
+        class FlexibleConfig(BaseModel):
+            model_config = ConfigDict(extra="allow")
+
+            name: str = "prod"
+
+        src = tmp_path / "flexible.toml"
+        src.write_text(
+            'name = "prod"\nfeature_flag = true\n',
+            encoding="utf-8",
+        )
+
+        tree = load_toml(src, FlexibleConfig)
+
+        assert tree.to_instance().model_extra == {"feature_flag": True}
+
+        save_toml(tree, src)
+
+        reloaded = load_toml(src, FlexibleConfig)
+        assert reloaded.to_instance().model_extra == {"feature_flag": True}
 
     def test_load_missing_file_raises(self, tmp_path: Path) -> None:
         from pydantic_studio.io.toml import load_toml

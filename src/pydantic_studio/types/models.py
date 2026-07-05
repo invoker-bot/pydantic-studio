@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 from pydantic import (
@@ -12,6 +13,7 @@ from pydantic import (
 from pydantic_studio.tree.nodes import GroupNode, MappingNode, SequenceNode
 from pydantic_studio.types.aliases import (
     InputPath,
+    field_input_paths,
     input_path_or_missing_for_field,
     input_value_or_missing_for_field,
     is_missing_input_value,
@@ -32,6 +34,10 @@ if TYPE_CHECKING:
 
 def _is_root_model(model_type: type[BaseModel]) -> bool:
     return bool(getattr(model_type, "__pydantic_root_model__", False))
+
+
+def _model_allows_extra(model_type: type[BaseModel]) -> bool:
+    return model_type.model_config.get("extra") == "allow"
 
 
 def _field_allows_none(field_info: FieldInfo) -> bool:
@@ -72,6 +78,51 @@ def _validated_existing_model(model_type: type[BaseModel], seed: Any) -> BaseMod
         return model_type.model_validate(seed, by_name=True)
     except ValidationError:
         return None
+
+
+def _extra_values_from_model(instance: BaseModel | None) -> dict[str, Any]:
+    if instance is None:
+        return {}
+    extra = getattr(instance, "model_extra", None)
+    return dict(extra) if isinstance(extra, Mapping) else {}
+
+
+def _raw_extra_values(
+    model_type: type[BaseModel],
+    existing_dict: Mapping[Any, Any],
+) -> dict[str, Any]:
+    consumed_keys = {
+        path[0]
+        for field_name, field_info in model_type.model_fields.items()
+        for path in field_input_paths(field_name, field_info)
+        if path
+    }
+    return {
+        str(key): value
+        for key, value in existing_dict.items()
+        if key not in consumed_keys and str(key) not in consumed_keys
+    }
+
+
+def _extra_allowed_values(
+    model_type: type[BaseModel],
+    seed: Any,
+    existing_dict: Mapping[Any, Any],
+    validated_seed: BaseModel | None,
+) -> dict[str, Any]:
+    if _is_root_model(model_type) or not _model_allows_extra(model_type):
+        return {}
+    extra_values = _extra_values_from_model(validated_seed)
+    if extra_values:
+        return extra_values
+    if isinstance(seed, model_type):
+        return _extra_values_from_model(seed)
+    if seed is not None:
+        try:
+            return _extra_values_from_model(model_type.model_validate(seed, by_name=True))
+        except Exception:
+            pass
+    return _raw_extra_values(model_type, existing_dict)
 
 
 def _missing_only_transformed_model_input(
@@ -287,4 +338,10 @@ class GroupBuilder:
             required=field_info.is_required(),
             schema_class=model_type,
             fields=children,
+            extra_values=_extra_allowed_values(
+                model_type,
+                seed,
+                existing_dict,
+                validated_seed,
+            ),
         )
