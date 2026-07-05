@@ -179,15 +179,28 @@ def validation_envelope(tree: FormTree) -> dict[str, Any]:
 
 
 def _iter_failed_errors(tree: FormTree, e: Any) -> Any:
-    """ValidationFailedError stores a list[str] of pre-formatted messages
-    shaped ``"<path>: <message>"``. Split each back into structured form."""
-    for raw in getattr(e, "errors", []) or []:
+    """Yield structured validation errors from ValidationFailedError."""
+    paths = [str(path) for path in getattr(e, "paths", []) or []]
+    for index, raw in enumerate(getattr(e, "errors", []) or []):
         text = str(raw)
-        if ": " in text:
+        if index < len(paths):
+            path = paths[index]
+            yield {
+                "path": _form_error_path(tree, path),
+                "message": _failed_error_message(text, path),
+            }
+        elif ": " in text:
             path, _, message = text.partition(": ")
             yield {"path": _form_error_path(tree, path), "message": message}
         else:
             yield {"path": _form_error_path(tree, ""), "message": text}
+
+
+def _failed_error_message(text: str, path: str) -> str:
+    prefix = f"{path}: "
+    if text.startswith(prefix):
+        return text.removeprefix(prefix)
+    return text
 
 
 def _form_error_path(tree: FormTree, validation_path: str) -> str:

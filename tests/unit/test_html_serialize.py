@@ -123,6 +123,10 @@ class _DottedAliasRequired(BaseModel):
     api_key: str = Field(alias="api.key")
 
 
+class _ColonAliasRequired(BaseModel):
+    api_key: str = Field(alias="api: key")
+
+
 class _AliasPathRequired(BaseModel):
     token: str = Field(validation_alias=AliasPath("auth", "token"))
 
@@ -732,6 +736,16 @@ def test_validation_envelope_preserves_dotted_validation_loc_segments() -> None:
 
         assert env["ok"] is False
         assert env["errors"][0]["path"] == expected_path
+
+
+def test_validation_envelope_uses_structured_failed_error_paths() -> None:
+    tree = build_form_tree(_ColonAliasRequired)
+
+    env = validation_envelope(tree)
+
+    assert env["ok"] is False
+    assert env["errors"][0]["path"] == "api_key"
+    assert env["errors"][0]["message"] == "Field required"
 
 
 def test_validation_envelope_maps_root_model_errors_to_root_path() -> None:
