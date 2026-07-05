@@ -307,6 +307,35 @@ def test_select_root_variant_current_id_is_noop_without_seed() -> None:
     assert tree.cursor == cursor_before
 
 
+def test_select_root_variant_without_seed_argument_builds_default_skeleton() -> None:
+    """Omitting ``seed`` entirely must not trigger full-model validation.
+
+    Switching variants is a lightweight structural operation: the caller
+    hasn't supplied any field values yet, so building a default-valued
+    skeleton (deferring to per-field validation as the user fills the form)
+    is correct — full ``model_validate({})`` is not. Regression test for a
+    bug where the omitted-seed default silently degraded to ``seed={}``,
+    which *is* a dict and therefore triggered full validation, making it
+    impossible to switch to any variant with a required field.
+    """
+    registry = VariantRegistry(
+        [
+            VariantSpec(id="email", model=EmailSettings, label="Email"),
+            VariantSpec(id="port", model=RequiredPortSettings, label="Port"),
+        ]
+    )
+    tree = build_variant_form_tree(registry, selected_id="email")
+
+    result = tree.select_root_variant("port")
+
+    assert result.ok is True, result.errors
+    assert tree.schema_class is RequiredPortSettings
+    assert tree.variant is not None
+    assert tree.variant.selected_id == "port"
+    assert tree.root.find("port") is not None
+    assert tree.root.find("address") is None
+
+
 def test_select_root_variant_rejects_unknown_id_without_mutating() -> None:
     tree = build_variant_form_tree(_registry(), selected_id="email")
 

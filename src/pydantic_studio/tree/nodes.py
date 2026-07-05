@@ -4736,7 +4736,13 @@ class FormTree(BaseModel):
             return ValidationResult.fail(
                 [f"could not resolve root variant {variant_id!r}: {exc}"]
             )
-        root_seed = {} if seed is _UNSET_VALUE else seed
+        # Omitted seed (the caller-facing default) means "no field values
+        # supplied yet" — build a default-valued skeleton without running
+        # full model validation, mirroring the plain (non-variant) node
+        # build path. This is distinct from an *explicit* seed of ``{}`` or
+        # ``None``, which the caller supplied on purpose and which must
+        # still be validated as a (possibly invalid) seed.
+        root_seed = seed
         if (
             self.variant.persistence == "inline_discriminator"
             and self.variant.discriminator

@@ -2,6 +2,20 @@
 
 All notable user-facing changes are recorded here.
 
+## 0.5.2 - Alpha
+
+- Fixes `FormTree.select_root_variant` running full model validation when the
+  caller omits the `seed` argument entirely. The omitted-seed default silently
+  became `seed={}`, an empty *dict*, which is indistinguishable from a
+  caller-supplied empty seed and therefore forced full `model_validate` on the
+  target variant. Any variant with a field that has no default (e.g. a
+  required enum, or a "must enable at least one option" model validator)
+  could never be switched to from the TUI's variant cycler or the console
+  prompt, since both omit `seed` on every switch. Omitting `seed` now builds a
+  default-valued skeleton without validation, matching the plain
+  (non-variant) node build path; explicitly passing `seed=None` or `seed={}`
+  is unchanged and is still validated (and still rejected where invalid).
+
 ## 0.5.1 - Alpha
 
 - Migrates the frontend to React 19.2.7 (with `react-dom` and the React type
