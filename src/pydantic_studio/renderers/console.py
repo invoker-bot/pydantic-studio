@@ -175,7 +175,10 @@ def _edit_sequence(
     if node.origin != "tuple_fixed":
         desired = _prompt_count(path, len(node.items), input_func, print_func)
         while len(node.items) > desired:
-            tree.remove_item(path, len(node.items) - 1)
+            result = tree.remove_item(path, len(node.items) - 1)
+            if not result.ok:
+                print_func("; ".join(result.errors) or "cannot remove item")
+                break
         while len(node.items) < desired:
             result = tree.add_item(path)
             if not result.ok:
@@ -195,7 +198,10 @@ def _edit_mapping(
 ) -> None:
     desired = _prompt_count(path, len(node.entries), input_func, print_func)
     while len(node.entries) > desired:
-        tree.remove_entry(path, len(node.entries) - 1)
+        result = tree.remove_entry(path, len(node.entries) - 1)
+        if not result.ok:
+            print_func("; ".join(result.errors) or "cannot remove entry")
+            break
     while len(node.entries) < desired:
         try:
             key = _prompt_new_mapping_key(path, node, input_func, print_func)

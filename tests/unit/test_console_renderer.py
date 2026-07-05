@@ -43,6 +43,14 @@ class PromptUnsupportedKeySchema(BaseModel):
     callbacks: dict[Callable[[], None], str]
 
 
+class PromptConstrainedListSchema(BaseModel):
+    tags: list[str] = Field(default_factory=lambda: ["a"], min_length=1)
+
+
+class PromptConstrainedDictSchema(BaseModel):
+    settings: dict[str, int] = Field(default_factory=lambda: {"a": 1}, min_length=1)
+
+
 class ConsoleEmail(BaseModel):
     address: str = "ops@example.com"
 
@@ -201,6 +209,72 @@ def test_console_reports_unsupported_mapping_key_without_crashing() -> None:
     assert outcome == EditOutcome(status="submitted")
     assert any("No NodeBuilder registered" in line for line in lines)
     assert lines[-1] == "PromptUnsupportedKeySchema(callbacks={})"
+
+
+def test_console_sequence_count_below_min_reports_error_without_retry() -> None:
+    from pydantic_studio.renderers.console import _edit_sequence
+
+    tree = build_form_tree(PromptConstrainedListSchema)
+    node = tree.root.find("tags")
+    input_func, _ = _input_from(["0", ""])
+    lines: list[str] = []
+    calls = 0
+
+    class TreeProxy:
+        def __getattr__(self, name: str):
+            return getattr(tree, name)
+
+        def remove_item(self, path: str, index: int):
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise AssertionError("remove_item retried after validation failure")
+            return tree.remove_item(path, index)
+
+    _edit_sequence(
+        tree=TreeProxy(),
+        node=node,
+        path="tags",
+        input_func=input_func,
+        print_func=lines.append,
+    )
+
+    assert calls == 1
+    assert lines == ["length must be >= 1"]
+    assert tree.to_python() == {"tags": ["a"]}
+
+
+def test_console_mapping_count_below_min_reports_error_without_retry() -> None:
+    from pydantic_studio.renderers.console import _edit_mapping
+
+    tree = build_form_tree(PromptConstrainedDictSchema)
+    node = tree.root.find("settings")
+    input_func, _ = _input_from(["0", "", ""])
+    lines: list[str] = []
+    calls = 0
+
+    class TreeProxy:
+        def __getattr__(self, name: str):
+            return getattr(tree, name)
+
+        def remove_entry(self, path: str, index: int):
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise AssertionError("remove_entry retried after validation failure")
+            return tree.remove_entry(path, index)
+
+    _edit_mapping(
+        tree=TreeProxy(),
+        node=node,
+        path="settings",
+        input_func=input_func,
+        print_func=lines.append,
+    )
+
+    assert calls == 1
+    assert lines == ["length must be >= 1"]
+    assert tree.to_python() == {"settings": {"a": 1}}
 
 
 def test_console_adds_local_enum_mapping_key_after_draft_load(tmp_path) -> None:
