@@ -61,6 +61,32 @@ def test_any_field_displays_existing_unsafe_int_without_precision_loss(
     assert value_node["value"] == str(_UNSAFE_INT)
 
 
+def test_any_transport_failure_rolls_back_input(
+    page: Page, unsafe_any_metadata_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{unsafe_any_metadata_url}/")
+
+    any_input = page.get_by_placeholder("any value (JSON or raw string)").first
+    expect(any_input).to_be_visible(timeout=5000)
+    expect(any_input).to_have_value(str(_UNSAFE_INT))
+
+    any_input.fill("42")
+    any_input.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(any_input).to_have_value(str(_UNSAFE_INT))
+
+
 def test_any_field_edits_unsafe_int_without_precision_loss(
     page: Page, fastapi_url: str
 ) -> None:

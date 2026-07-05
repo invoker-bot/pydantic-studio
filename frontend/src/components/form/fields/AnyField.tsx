@@ -98,7 +98,12 @@ export function AnyField({
                 ? { value_encoding: parsed.valueEncoding }
                 : {}),
             },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(stringifyAny(node.value));
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
         placeholder="any value (JSON or raw string)"
