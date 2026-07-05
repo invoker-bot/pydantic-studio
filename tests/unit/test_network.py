@@ -125,6 +125,27 @@ class TestEndToEnd:
         assert instance.allow_v4 == IPv4Network("10.0.0.0/8")
         assert instance.allow_v6 == IPv6Network("fe80::/64")
 
+    def test_numeric_ip_existing_values_are_parsed_before_string_storage(self) -> None:
+        tree = build_form_tree(
+            WithIp,
+            existing={
+                "bind_v4": 3232235777,
+                "bind_v6": 1,
+                "allow_v4": 3232235777,
+                "allow_v6": 1,
+            },
+        )
+
+        assert tree.root.find("bind_v4").value == "192.168.1.1"
+        assert tree.root.find("bind_v6").value == "::1"
+        assert tree.root.find("allow_v4").value == "192.168.1.1/32"
+        assert tree.root.find("allow_v6").value == "::1/128"
+        instance = tree.to_instance()
+        assert instance.bind_v4 == IPv4Address("192.168.1.1")
+        assert instance.bind_v6 == IPv6Address("::1")
+        assert instance.allow_v4 == IPv4Network("192.168.1.1/32")
+        assert instance.allow_v6 == IPv6Network("::1/128")
+
     def test_set_value_via_string_round_trips(self) -> None:
         tree = build_form_tree(WithIp)
         result = tree.set_value("bind_v4", "192.168.1.1")

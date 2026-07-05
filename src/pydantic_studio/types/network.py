@@ -18,14 +18,26 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
 
-def _coerce_existing_to_str(existing: Any) -> str | None:
-    """The IpXxxNode stores values as strings. Accept either an instance
-    or a string from the caller."""
+def _coerce_ip_address_existing_to_str(
+    existing: Any,
+    target: type[IPv4Address] | type[IPv6Address],
+) -> str | None:
     if existing is None:
         return None
     if isinstance(existing, str):
         return existing
-    return str(existing)
+    return str(target(existing))
+
+
+def _coerce_ip_network_existing_to_str(
+    existing: Any,
+    target: type[IPv4Network] | type[IPv6Network],
+) -> str | None:
+    if existing is None:
+        return None
+    if isinstance(existing, str):
+        return existing
+    return str(target(existing, strict=False))
 
 
 def _target_type_name(type_: Any) -> str:
@@ -50,13 +62,18 @@ class IpAddressBuilder:
     ) -> IpAddressNode:
         unwrapped = strip_annotated(type_)
         version: Literal[4, 6] = 4 if issubclass(unwrapped, IPv4Address) else 6
-        default = _coerce_existing_to_str(field_default(field_info))
+        target = IPv4Address if version == 4 else IPv6Address
+        default = _coerce_ip_address_existing_to_str(field_default(field_info), target)
         return IpAddressNode(
             name=field_info.alias or "<unnamed>",
             description=field_info.description,
             required=field_info.is_required(),
             version=version,
-            value=_coerce_existing_to_str(existing) if existing is not None else default,
+            value=(
+                _coerce_ip_address_existing_to_str(existing, target)
+                if existing is not None
+                else default
+            ),
             default=default,
             target_type_name=_target_type_name(type_),
         )
@@ -76,13 +93,18 @@ class IpNetworkBuilder:
     ) -> IpNetworkNode:
         unwrapped = strip_annotated(type_)
         version: Literal[4, 6] = 4 if issubclass(unwrapped, IPv4Network) else 6
-        default = _coerce_existing_to_str(field_default(field_info))
+        target = IPv4Network if version == 4 else IPv6Network
+        default = _coerce_ip_network_existing_to_str(field_default(field_info), target)
         return IpNetworkNode(
             name=field_info.alias or "<unnamed>",
             description=field_info.description,
             required=field_info.is_required(),
             version=version,
-            value=_coerce_existing_to_str(existing) if existing is not None else default,
+            value=(
+                _coerce_ip_network_existing_to_str(existing, target)
+                if existing is not None
+                else default
+            ),
             default=default,
             target_type_name=_target_type_name(type_),
         )
