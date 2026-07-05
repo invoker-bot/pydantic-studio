@@ -83,3 +83,32 @@ def test_big_int_field_displays_without_javascript_precision_loss(page: Page) ->
             field for field in body["root"]["fields"] if field["name"] == "account_id"
         )
         assert account_field["value"] == str(_NEXT_UNSAFE_INT)
+
+
+def test_int_transport_failure_rolls_back_input(
+    page: Page, fastapi_url: str
+) -> None:
+    page.route(
+        "**/api/mutations",
+        lambda route: route.fulfill(
+            status=500,
+            content_type="application/json",
+            json={"detail": "mutation backend unavailable"},
+        ),
+    )
+    page.goto(f"{fastapi_url}/")
+
+    workers = page.get_by_label("workers", exact=True)
+    expect(workers).to_be_visible(timeout=5000)
+    expect(workers).to_have_value("4")
+
+    workers.fill("8")
+    workers.blur()
+
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("HTTP 500", timeout=5000)
+    expect(alert).to_contain_text("mutation backend unavailable")
+    expect(workers).to_have_value("4")
+
+    preview = page.get_by_test_id("tree-preview")
+    expect(preview).to_contain_text("workers: 4")

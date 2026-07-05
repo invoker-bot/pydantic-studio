@@ -87,7 +87,12 @@ export function IntField({ node, path }: { node: IntNode; path: string }) {
           }
           mutation.mutate(
             { op: "set_value", path, value: parsed.value },
-            { onError: (e) => setError(e instanceof Error ? e.message : String(e)) },
+            {
+              onError: (e) => {
+                setLocal(formatIntWireValue(node.value));
+                setError(e instanceof Error ? e.message : String(e));
+              },
+            },
           );
         }}
       />
