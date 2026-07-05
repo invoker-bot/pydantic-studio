@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, EmailStr, HttpUrl, SecretBytes
+from pydantic import BaseModel, EmailStr, HttpUrl, SecretBytes, field_validator
 from textual.widgets import Input
 
 from pydantic_studio import build_form_tree
@@ -51,6 +51,17 @@ class _CompositeSchema(BaseModel):
     tags: list[str] = ["a", "b"]
     settings: dict[str, int] = {"timeout": 30}
     value: int | str = 0
+
+
+class _RejectStringUnionSchema(BaseModel):
+    value: int | str = 0
+
+    @field_validator("value")
+    @classmethod
+    def reject_string(cls, value: int | str) -> int | str:
+        if isinstance(value, str):
+            raise ValueError("string variant disabled")
+        return value
 
 
 class _IntKeyMappingSchema(BaseModel):
@@ -405,3 +416,19 @@ async def test_union_cycle_variant_drill_and_edit_selected_value() -> None:
         await pilot.pause()
 
     assert tree.to_instance().value == "from-union"
+
+
+@pytest.mark.asyncio
+async def test_union_cycle_variant_validation_failure_shows_error() -> None:
+    tree = build_form_tree(_RejectStringUnionSchema, existing={"value": 0})
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+
+        await pilot.press("right")
+        await pilot.pause()
+
+        union = tree.root.find("value")
+        assert union.selected_index == 0
+        row = app.screen.query(FieldRow).first()
+        assert row.helper_text, "failed union switch must explain why it was blocked"

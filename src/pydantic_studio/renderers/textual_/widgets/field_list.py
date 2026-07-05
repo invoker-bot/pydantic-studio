@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from textual.app import ComposeResult
 
     from pydantic_studio.tree.nodes import AnyNode, FormTree
+    from pydantic_studio.tree.validation import ValidationResult
 
 
 class AddRow(Static):
@@ -588,8 +589,12 @@ class FieldListView(VerticalScroll):
         if self._reject_readonly(row):
             return
         if row is not None and row.node.kind == "union":
-            self._cycle_union(row.node, +1)
-            row.refresh(recompose=True)
+            result = self._cycle_union(row.node, +1)
+            if result is not None and not result.ok:
+                row.set_error("; ".join(result.errors) or "invalid")
+            else:
+                row.set_error(None)
+                row.refresh(recompose=True)
             return
         if row is not None and row.node.kind == "root_variant":
             self._cycle_root_variant(+1)
@@ -613,8 +618,12 @@ class FieldListView(VerticalScroll):
         if self._reject_readonly(row):
             return
         if row is not None and row.node.kind == "union":
-            self._cycle_union(row.node, -1)
-            row.refresh(recompose=True)
+            result = self._cycle_union(row.node, -1)
+            if result is not None and not result.ok:
+                row.set_error("; ".join(result.errors) or "invalid")
+            else:
+                row.set_error(None)
+                row.refresh(recompose=True)
             return
         if row is not None and row.node.kind == "root_variant":
             self._cycle_root_variant(-1)
@@ -627,14 +636,14 @@ class FieldListView(VerticalScroll):
         if isinstance(cell, ChoiceCell) and not cell.large_choice:
             cell.cycle_prev()
 
-    def _cycle_union(self, node: Any, delta: int) -> None:
+    def _cycle_union(self, node: Any, delta: int) -> ValidationResult | None:
         names = getattr(node, "variant_type_names", [])
         if not names:
             return
         current = getattr(node, "selected_index", None)
         idx = 0 if current is None else current
         new_idx = (idx + delta) % len(names)
-        self._form_tree.select_variant(self._base_path_for_node(node), new_idx)
+        return self._form_tree.select_variant(self._base_path_for_node(node), new_idx)
 
     def _cycle_root_variant(self, delta: int) -> None:
         if self._reject_readonly(self._focused_row()):
