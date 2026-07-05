@@ -25,6 +25,10 @@ class PromptAnySchema(BaseModel):
     payload: Any = None
 
 
+class PromptNumericLiteralSchema(BaseModel):
+    choice: Literal[2, "x"] = 2
+
+
 class PromptUnsupportedKeySchema(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -134,6 +138,20 @@ def test_console_any_preserves_non_standard_json_as_plain_text() -> None:
         ok, parsed = _parse_node_value(node, raw)
         assert ok is True
         assert parsed == raw
+
+
+def test_console_literal_prefers_numeric_label_over_choice_index() -> None:
+    from pydantic_studio.renderers.console import _parse_node_value
+
+    tree = build_form_tree(PromptNumericLiteralSchema)
+    node = tree.root.find("choice")
+    assert node is not None
+
+    ok, parsed = _parse_node_value(node, "2")
+
+    assert ok is True
+    assert parsed == 2
+    assert type(parsed) is int
 
 
 def test_console_reports_unsupported_mapping_key_without_crashing() -> None:

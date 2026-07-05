@@ -318,10 +318,6 @@ def _parse_node_value(node: Any, raw: str) -> tuple[bool, Any]:
 
 def _parse_choice(node: Any, raw: str) -> tuple[bool, Any]:
     choices = _choice_values(node)
-    if raw.isdigit():
-        index = int(raw) - 1
-        if 0 <= index < len(choices):
-            return True, choices[index]
     for choice in choices:
         labels = {str(choice)}
         name = getattr(choice, "name", None)
@@ -332,6 +328,10 @@ def _parse_choice(node: Any, raw: str) -> tuple[bool, Any]:
             labels.add(str(value))
         if raw in labels:
             return True, choice
+    if raw.isdigit():
+        index = int(raw) - 1
+        if 0 <= index < len(choices):
+            return True, choices[index]
     return False, f"choose one of: {'/'.join(str(c) for c in choices)}"
 
 
