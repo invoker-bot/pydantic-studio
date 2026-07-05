@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, SecretBytes, SecretStr
+from pydantic import BaseModel, Field, SecretBytes, SecretStr
 
 from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server
@@ -54,6 +55,32 @@ def test_save_and_load_draft_rebinds_local_schema_classes(tmp_path: Path) -> Non
     assert reloaded.root.schema_class is LocalConfig
     assert reloaded.root.find("child").schema_class is LocalChild
     assert reloaded.to_python() == {"name": "ok", "child": {"token": "edited"}}
+
+
+def test_save_and_load_draft_round_trips_abstract_mapping_with_local_models(
+    tmp_path: Path,
+) -> None:
+    from pydantic_studio.tree.draft import load_draft, save_draft
+
+    class LocalChild(BaseModel):
+        token: str = "child"
+
+    class LocalConfig(BaseModel):
+        children: Mapping[str, LocalChild] = Field(default_factory=dict)
+
+    out = tmp_path / "draft.json"
+    tree = build_form_tree(
+        LocalConfig,
+        existing={"children": {"primary": {"token": "edited"}}},
+    )
+
+    save_draft(tree, out)
+    reloaded = load_draft(out, LocalConfig)
+
+    children = reloaded.root.find("children")
+    assert children is not None
+    assert children.entries[0][1].schema_class is LocalChild
+    assert reloaded.to_instance().children["primary"].token == "edited"
 
 
 def test_save_and_load_draft_round_trips_any_mapping_with_colliding_json_keys(

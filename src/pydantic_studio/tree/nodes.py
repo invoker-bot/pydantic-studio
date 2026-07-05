@@ -12,7 +12,7 @@ import copy
 import json
 import math
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path as FsPath
@@ -96,7 +96,7 @@ def _collect_schema_class_lookup(
         return
 
     origin = get_origin(annotation)
-    if origin in {dict, list, set, frozenset, tuple}:
+    if origin in {dict, Mapping, MutableMapping, list, set, frozenset, tuple}:
         for arg in get_args(annotation):
             _collect_schema_class_lookup(arg, lookup, seen)
 

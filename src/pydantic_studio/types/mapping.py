@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, MutableMapping
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
 from pydantic_studio.tree.nodes import MappingNode
@@ -26,7 +27,7 @@ class DictBuilder:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) is dict
+        return get_origin(strip_annotated(type_)) in {dict, Mapping, MutableMapping}
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> MappingNode:
         unwrapped = strip_annotated(type_)
@@ -37,10 +38,10 @@ class DictBuilder:
 
         entries: list[tuple[Any, Any]] = []
         seed = existing if existing is not None else field_default(field_info)
-        if seed is not None and not isinstance(seed, dict):
+        if seed is not None and not isinstance(seed, Mapping):
             msg = f"expected dict for mapping value, got {type(seed).__name__}"
             raise TypeError(msg)
-        if isinstance(seed, dict) and seed:
+        if isinstance(seed, Mapping) and seed:
             key_builder = self._registry.find(key_type)
             value_builder = self._registry.find(value_type)
             key_finfo = field_info_from_annotation(key_type)
