@@ -77,12 +77,15 @@ class ChoiceCell(Cell):
         if not choices:
             return
         current = getattr(self._node, "value", None)
-        idx = 0
+        idx: int | None = None
         for i, (_, raw) in enumerate(choices):
             if raw == current:
                 idx = i
                 break
-        new_idx = (idx + delta) % len(choices)
+        if idx is None:
+            new_idx = 0 if delta > 0 else len(choices) - 1
+        else:
+            new_idx = (idx + delta) % len(choices)
         new_value = choices[new_idx][1]
         result = self.commit(new_value)
         if not result.ok:

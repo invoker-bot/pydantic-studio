@@ -25,6 +25,10 @@ class _Small(BaseModel):
     level: _Level = _Level.INFO
 
 
+class _RequiredSmall(BaseModel):
+    level: _Level
+
+
 class _Literal(BaseModel):
     color: Literal["red", "green", "blue"] = "green"
 
@@ -103,6 +107,21 @@ async def test_choice_cell_small_cycle_wraps() -> None:
         await pilot.pause()
         # warn -> debug (wraps)
         assert tree.root.find("level").value == _Level.DEBUG
+
+
+@pytest.mark.asyncio
+async def test_choice_cell_small_cycle_next_from_blank_selects_first_choice() -> None:
+    tree = build_form_tree(_RequiredSmall)
+    node = tree.root.find("level")
+    assert node is not None
+    cell = ChoiceCell(node=node, path="level", form_tree=tree)
+
+    async with _Host(cell).run_test() as pilot:
+        await pilot.pause()
+        cell.cycle_next()
+        await pilot.pause()
+
+    assert tree.root.find("level").value == _Level.DEBUG
 
 
 @pytest.mark.asyncio
