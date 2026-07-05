@@ -80,13 +80,13 @@ class ListBuilder:
 
 
 class SetBuilder:
-    """Builds a SequenceNode (origin='set') for ``set[T]`` annotations."""
+    """Builds a SequenceNode (origin='set') for ``set[T]``-style annotations."""
 
     def __init__(self, registry: Registry) -> None:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) is set
+        return get_origin(strip_annotated(type_)) in {set, frozenset}
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> SequenceNode:
         unwrapped = strip_annotated(type_)

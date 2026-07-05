@@ -45,6 +45,10 @@ class WithAnySet(BaseModel):
     values: set[Any] = Field(default_factory=set)
 
 
+class WithFrozenSet(BaseModel):
+    flags: frozenset[str] = Field(default_factory=frozenset)
+
+
 class PlainTupleHost(BaseModel):
     payload: tuple = ()
 
@@ -216,6 +220,18 @@ def test_set_builder_constructs_sequence_node_origin_set() -> None:
     assert flags.origin == "set"
     str_items = [cast("StringNode", it) for it in flags.items]
     assert {it.value for it in str_items} == {"a", "b"}
+
+
+def test_frozenset_builder_constructs_set_node_and_round_trips_instance() -> None:
+    tree = build_form_tree(WithFrozenSet, existing={"flags": ["a", "b"]})
+
+    flags = tree.root.find("flags")
+
+    assert isinstance(flags, SequenceNode)
+    assert flags.origin == "set"
+    str_items = [cast("StringNode", it) for it in flags.items]
+    assert {it.value for it in str_items} == {"a", "b"}
+    assert tree.to_instance().flags == frozenset({"a", "b"})
 
 
 def test_list_to_instance_round_trip() -> None:
