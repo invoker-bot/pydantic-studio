@@ -2052,7 +2052,7 @@ def _leaf_none_counts_as_missing(node: Any, *, none_is_absent: bool = True) -> b
         return False
     if not hasattr(node, "value") or node.value is not None:
         return False
-    if getattr(node, "emit_null", False):
+    if getattr(node, "emit_null", False) and getattr(node, "nullable", False):
         return False
     if none_is_absent:
         return True
@@ -2073,7 +2073,7 @@ def _collect_missing_required(
 
     kind = getattr(node, "kind", None)
     if kind == "group":
-        if node.emit_null:
+        if node.emit_null and node.nullable:
             return
         if node.omitted:
             if node.required and (none_is_absent or not node.nullable):

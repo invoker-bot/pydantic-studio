@@ -55,6 +55,10 @@ class _RequiredNullableScalar(BaseModel):
     value: str | None
 
 
+class _RequiredScalar(BaseModel):
+    value: str
+
+
 class _NullableLiteralSequence(BaseModel):
     flags: list[Literal[None, "off"]] = Field(default_factory=list)
 
@@ -64,6 +68,14 @@ class _NullableLiteralMapping(BaseModel):
 
 
 class _NullableTextRoot(RootModel[str | None]):
+    pass
+
+
+class _TextRoot(RootModel[str]):
+    pass
+
+
+class _InnerRoot(RootModel[_Inner]):
     pass
 
 
@@ -154,6 +166,12 @@ def test_required_nullable_scalar_is_missing_until_explicit_null() -> None:
     assert tree.to_instance().value is None
 
 
+def test_required_scalar_loaded_from_null_is_missing() -> None:
+    tree = build_form_tree(_RequiredScalar, existing={"value": None})
+
+    assert tree.missing_required_paths() == ["value"]
+
+
 def test_sequence_nullable_literal_item_is_not_missing() -> None:
     tree = build_form_tree(_NullableLiteralSequence)
 
@@ -188,6 +206,14 @@ def test_required_nullable_root_model_is_missing_until_explicit_null() -> None:
     loaded = build_form_tree(_RequiredNullableRootModelHost, existing={"item": None})
     assert loaded.missing_required_paths() == []
     assert loaded.to_instance().item == _NullableTextRoot(None)
+
+
+def test_top_level_non_nullable_root_models_loaded_from_null_are_missing() -> None:
+    scalar = build_form_tree(_TextRoot, existing=None)
+    model = build_form_tree(_InnerRoot, existing=None)
+
+    assert scalar.missing_required_paths() == ["root"]
+    assert model.missing_required_paths() == ["root"]
 
 
 def test_top_level_nullable_root_model_group_is_not_missing() -> None:
