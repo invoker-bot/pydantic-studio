@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from textual.widgets import Static
 
-from pydantic_studio.renderers.textual_.widgets.cells.base import Cell
+from pydantic_studio.renderers.textual_.widgets.cells.base import Cell, CellValueChanged
 from pydantic_studio.renderers.textual_.widgets.cells.labels import enum_label
 
 if TYPE_CHECKING:
@@ -33,6 +33,10 @@ class ChoiceCell(Cell):
     """Inline cycle (small) or drill-to-screen (large) for enum + literal."""
 
     DEFAULT_CSS = ""
+
+    @property
+    def last_error(self) -> str | None:
+        return getattr(self, "_last_error", None)
 
     @property
     def _choices(self) -> list[tuple[str, Any]]:
@@ -96,6 +100,8 @@ class ChoiceCell(Cell):
             new_idx = (idx + delta) % len(choices)
         new_value = choices[new_idx][1]
         result = self.commit(new_value)
+        self._last_error = None if result.ok else ("; ".join(result.errors) or "invalid")
+        self.post_message(CellValueChanged(path=self._path, error=self._last_error))
         if not result.ok:
             return
         try:

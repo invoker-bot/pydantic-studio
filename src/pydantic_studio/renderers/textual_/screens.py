@@ -233,6 +233,7 @@ class ChooserScreen(Screen):
         self._node = node
         self._path = path
         self._form_tree = form_tree
+        self._error: str | None = None
 
     @property
     def options(self) -> list[tuple[str, Any]]:
@@ -242,19 +243,33 @@ class ChooserScreen(Screen):
             return [(enum_label(member), member) for _, member in self._node.choices]
         return [(str(c), c) for c in self._node.choices]
 
+    @property
+    def error_text(self) -> str:
+        return "" if self._error is None else f"[!] {self._error}"
+
     def select(self, idx: int) -> None:
         if not (0 <= idx < len(self.options)):
             return
         _, value = self.options[idx]
-        self._form_tree.set_value(self._path, value)
+        result = self._form_tree.set_value(self._path, value)
+        if not result.ok:
+            self._error = "; ".join(result.errors) or "invalid choice"
+            try:
+                from textual.widgets import Static
+
+                self.query_one(".chooser--error", Static).update(self.error_text)
+            except Exception:
+                pass
+            return
         self.app.pop_screen()
 
     def compose(self) -> ComposeResult:
-        from textual.widgets import Label, ListItem, ListView
+        from textual.widgets import Label, ListItem, ListView, Static
 
         with ListView(id="chooser-list"):
             for label, _ in self.options:
                 yield ListItem(Label(label))
+        yield Static(self.error_text, classes="chooser--error", markup=False)
 
 
 class RenameKeyScreen(Screen):

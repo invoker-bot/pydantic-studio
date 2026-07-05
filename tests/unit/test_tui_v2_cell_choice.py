@@ -8,11 +8,15 @@ from enum import StrEnum
 from typing import Literal
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from textual.app import App
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.renderers.textual_ import StudioApp
+from pydantic_studio.renderers.textual_.screens import ChooserScreen
 from pydantic_studio.renderers.textual_.widgets.cells.choice_cell import ChoiceCell
+from pydantic_studio.renderers.textual_.widgets.field_list import FieldListView
+from pydantic_studio.renderers.textual_.widgets.field_row import FieldRow
 
 
 class _Level(StrEnum):
@@ -54,6 +58,28 @@ class _BigEnum(StrEnum):
 
 class _Large(BaseModel):
     letter: _BigEnum = _BigEnum.A
+
+
+class _RejectWarnSmall(BaseModel):
+    level: _Level = _Level.INFO
+
+    @field_validator("level")
+    @classmethod
+    def reject_warn(cls, value: _Level) -> _Level:
+        if value == _Level.WARN:
+            raise ValueError("warn disabled")
+        return value
+
+
+class _RejectLargeChoice(BaseModel):
+    letter: _BigEnum = _BigEnum.A
+
+    @field_validator("letter")
+    @classmethod
+    def reject_e(cls, value: _BigEnum) -> _BigEnum:
+        if value == _BigEnum.E:
+            raise ValueError("letter e disabled")
+        return value
 
 
 class _Host(App):
@@ -115,6 +141,22 @@ async def test_choice_cell_small_cycle_wraps() -> None:
         await pilot.pause()
         # warn -> debug (wraps)
         assert tree.root.find("level").value == _Level.DEBUG
+
+
+@pytest.mark.asyncio
+async def test_choice_cell_small_cycle_validation_failure_shows_error() -> None:
+    tree = build_form_tree(_RejectWarnSmall)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+
+        field_list = app.screen.query_one(FieldListView)
+        field_list.action_cycle_next_focused()
+        await pilot.pause()
+
+        assert tree.root.find("level").value == _Level.INFO
+        row = app.screen.query(FieldRow).first()
+        assert "warn disabled" in row.helper_text
 
 
 @pytest.mark.asyncio
@@ -212,6 +254,26 @@ async def test_chooser_screen_lists_all_options_and_commits_on_select() -> None:
         screen.select(4)
         await pilot.pause()
         assert tree.root.find("letter").value == _BigEnum.E
+
+
+@pytest.mark.asyncio
+async def test_chooser_screen_validation_failure_stays_open_with_error() -> None:
+    tree = build_form_tree(_RejectLargeChoice)
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        field_list = app.screen.query_one(FieldListView)
+        field_list.action_activate_focused()
+        await pilot.pause()
+
+        assert isinstance(app.screen, ChooserScreen)
+        chooser = app.screen
+        chooser.select(4)
+        await pilot.pause()
+
+        assert app.screen is chooser
+        assert tree.root.find("letter").value == _BigEnum.A
+        assert "letter e disabled" in chooser.error_text
 
 
 @pytest.mark.asyncio
