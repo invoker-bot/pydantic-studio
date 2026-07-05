@@ -54,11 +54,11 @@ class ChoiceCell(Cell):
         return f"‹ {label} ›"  # noqa: RUF001
 
     def _label_for(self, value: Any) -> str:
-        if value is None:
-            return ""
         for label, raw in self._choices:
             if raw == value:
                 return label
+        if value is None:
+            return ""
         return str(value)
 
     def compose(self) -> ComposeResult:

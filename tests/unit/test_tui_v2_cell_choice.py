@@ -33,6 +33,10 @@ class _Literal(BaseModel):
     color: Literal["red", "green", "blue"] = "green"
 
 
+class _NoneLiteral(BaseModel):
+    flag: Literal[None, "off"] = None
+
+
 class _BigEnum(StrEnum):
     A = "a"
     B = "b"
@@ -132,6 +136,14 @@ async def test_choice_cell_literal_works_like_enum() -> None:
         cell.cycle_next()
         await pilot.pause()
         assert tree.root.find("color").value == "blue"
+
+
+@pytest.mark.asyncio
+async def test_choice_cell_literal_none_choice_renders_as_value() -> None:
+    _, cell = _make_cell(_NoneLiteral, "flag", None)
+    async with _Host(cell).run_test() as pilot:
+        await pilot.pause()
+        assert cell.value_text == "‹ None ›"  # noqa: RUF001
 
 
 @pytest.mark.asyncio
