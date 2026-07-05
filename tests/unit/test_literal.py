@@ -102,6 +102,15 @@ def test_literal_with_none_member() -> None:
     assert result.ok is True, result.errors
 
 
+def test_literal_none_member_is_not_missing_required() -> None:
+    class S(BaseModel):
+        flag: _Literal[None, "off"]
+
+    tree = build_form_tree(S, existing={"flag": None})
+
+    assert tree.missing_required_paths() == []
+
+
 def test_add_item_to_list_of_literal_round_trips() -> None:
     """Regression (Sentry hft-python #13 — ``NoBuilderError: typing.Literal``):
     adding an item to a ``list[Literal[...]]`` must rebuild the *parametrized*

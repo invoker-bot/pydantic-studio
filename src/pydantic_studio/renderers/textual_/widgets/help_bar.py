@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 from textual.widgets import Static
 
+from pydantic_studio.tree.nodes import _leaf_none_counts_as_missing
+
 if TYPE_CHECKING:
     from pydantic_studio.tree.nodes import AnyNode
 
@@ -43,7 +45,7 @@ def describe_node(node: AnyNode, *, readonly: bool = False) -> str:
     facts: list[str] = [str(getattr(node, "kind", "?"))]
     if readonly:
         facts.append("read-only")
-    if getattr(node, "required", False) and getattr(node, "value", object()) is None:
+    if _leaf_none_counts_as_missing(node):
         facts.append("required")
     for attr in _CONSTRAINT_ATTRS:
         value = getattr(node, attr, None)

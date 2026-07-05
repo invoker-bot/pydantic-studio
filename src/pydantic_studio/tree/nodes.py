@@ -2045,6 +2045,17 @@ MappingNode.model_rebuild()
 UnionNode.model_rebuild()
 
 
+def _leaf_none_counts_as_missing(node: Any) -> bool:
+    if not getattr(node, "required", False):
+        return False
+    if not hasattr(node, "value") or node.value is not None:
+        return False
+    validate = getattr(node, "validate_value", None)
+    if callable(validate):
+        return bool(validate(None))
+    return True
+
+
 def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
     """Preorder walk collecting required-and-unset leaf paths."""
 
@@ -2085,11 +2096,7 @@ def _collect_missing_required(node: Any, base: str, out: list[str]) -> None:
         elif node.required:
             out.append(base)
         return
-    if (
-        getattr(node, "required", False)
-        and hasattr(node, "value")
-        and node.value is None
-    ):
+    if _leaf_none_counts_as_missing(node):
         out.append(base)
 
 

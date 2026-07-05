@@ -8,6 +8,8 @@ a marker (drilling into them surfaces their own required children).
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
 from pydantic import BaseModel, Field
 
@@ -29,6 +31,10 @@ class _AllOptional(BaseModel):
 
 class _WithGroup(BaseModel):
     nested: _Required
+
+
+class _LiteralNoneSchema(BaseModel):
+    flag: Literal[None, "off"]
 
 
 def _row_named(app: StudioApp, name: str) -> FieldRow:
@@ -95,3 +101,13 @@ async def test_group_node_never_shows_required_marker():
             f"group rows must not show missing-marker on the container "
             f"itself; got {row.label_text!r}"
         )
+
+
+@pytest.mark.asyncio
+async def test_required_literal_none_value_has_no_marker() -> None:
+    tree = build_form_tree(_LiteralNoneSchema, existing={"flag": None})
+    app = StudioApp(tree=tree, save_path=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        row = _row_named(app, "flag")
+        assert row.required_badge_text == " "

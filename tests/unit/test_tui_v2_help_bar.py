@@ -10,6 +10,7 @@ required fields still missing.
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Literal
 
 import pytest
 from pydantic import BaseModel, Field
@@ -34,6 +35,10 @@ class _DecimalSchema(BaseModel):
         allow_inf_nan=False,
         description="Invoice amount",
     )
+
+
+class _LiteralNoneSchema(BaseModel):
+    flag: Literal[None, "off"]
 
 
 @pytest.mark.asyncio
@@ -69,6 +74,16 @@ def test_help_bar_describes_decimal_precision_and_finite_constraint() -> None:
     assert "decimal_places=2" in text
     assert "finite" in text
     assert "Invoice amount" in text
+
+
+def test_help_bar_does_not_mark_literal_none_value_as_required() -> None:
+    tree = build_form_tree(_LiteralNoneSchema, existing={"flag": None})
+    node = tree.root.find("flag")
+
+    assert node is not None
+    text = describe_node(node)
+
+    assert "required" not in text
 
 
 @pytest.mark.asyncio
