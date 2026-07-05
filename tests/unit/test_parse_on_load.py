@@ -245,6 +245,18 @@ class _ModelBeforeLegacyInput(BaseModel):
         return data
 
 
+class _ModelValidatorTypeErrorOnExisting(BaseModel):
+    tag: str = "<default>"
+    leverage: int = 1
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_blocked_tag(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("tag") == "blocked":
+            raise TypeError("model validator exploded")
+        return data
+
+
 def test_existing_wire_value_is_parsed_into_runtime_form() -> None:
     tree = build_form_tree(_Vault, existing={"api_key": "ENC[real]"})
     assert tree._resolve_path("api_key").value == "real"
@@ -460,6 +472,16 @@ def test_model_before_validator_sees_legacy_existing_keys() -> None:
     assert tree._resolve_path("tag").value == "raw"
     tree.set_value("leverage", 5)
     assert tree.to_output_python(by_alias=True) == {"tag": "raw", "leverage": 5}
+
+
+def test_model_validator_type_error_does_not_crash_existing_load() -> None:
+    tree = build_form_tree(
+        _ModelValidatorTypeErrorOnExisting,
+        existing={"tag": "blocked", "leverage": 2},
+    )
+
+    assert tree._resolve_path("tag").value == "blocked"
+    assert tree._resolve_path("leverage").value == 2
 
 
 def test_transforming_bytes_output_preserves_schema_serializer() -> None:

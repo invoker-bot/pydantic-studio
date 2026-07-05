@@ -4237,6 +4237,8 @@ class FormTree(BaseModel):
             ]
             paths = [".".join(str(p) for p in err["loc"]) for err in e.errors()]
             raise ValidationFailedError(errors, paths=paths) from e
+        except Exception as e:
+            raise ValidationFailedError(_validation_error_messages(e)) from e
 
     def to_output_python(
         self,

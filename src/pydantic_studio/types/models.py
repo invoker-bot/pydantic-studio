@@ -86,6 +86,8 @@ def _missing_only_transformed_model_input(
         available, transformed = missing_only_validation_input(exc)
         if available and isinstance(transformed, dict):
             return transformed
+    except Exception:
+        return None
     return None
 
 
@@ -210,7 +212,12 @@ class GroupBuilder:
                 if has_model_validators or _is_root_model(model_type)
                 else _canonical_existing_input(model_type, existing_dict)
             )
-            validated_seed = _validated_existing_model(model_type, validation_seed)
+            try:
+                validated_seed = _validated_existing_model(model_type, validation_seed)
+            except Exception:
+                if not has_model_validators or validator_fields:
+                    raise
+                validated_seed = None
         else:
             validated_seed = None
         if has_model_validators and validated_seed is None:
