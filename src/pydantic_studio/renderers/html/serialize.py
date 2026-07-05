@@ -298,7 +298,7 @@ def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> A
         MappingNode,
         SequenceNode,
         UnionNode,
-        _resolve_type_name,
+        _union_variant_annotation,
     )
 
     if isinstance(node, UnionNode):
@@ -307,9 +307,9 @@ def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> A
             candidates.append(_maybe_coerce_wire_seed_for_node(node.selected, value))
 
         registry = default_registry()
-        for type_name in node.variant_type_names:
+        for index, _type_name in enumerate(node.variant_type_names):
             try:
-                variant_type = _resolve_type_name(type_name)
+                variant_type = _union_variant_annotation(node, index)
                 variant_node = registry.find(variant_type).build(
                     variant_type, FieldInfo(annotation=variant_type), None
                 )
@@ -445,7 +445,9 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
         MappingNode,
         SequenceNode,
         UnionNode,
-        _resolve_type_name,
+        _mapping_key_annotation,
+        _mapping_value_annotation,
+        _sequence_item_annotation,
     )
 
     if isinstance(node, GroupNode):
@@ -509,11 +511,10 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
             if item_type_names is None or index >= len(item_type_names):
                 coerced_items.append(value)
                 continue
-            item_type_name = item_type_names[index]
-            if item_type_name is None:
+            item_type = _sequence_item_annotation(node, index)
+            if item_type is None:
                 coerced_items.append(value)
                 continue
-            item_type = _resolve_type_name(item_type_name)
             item_node = registry.find(item_type).build(
                 item_type, FieldInfo(annotation=item_type), None
             )
@@ -523,8 +524,8 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
         if not isinstance(seed, dict):
             return seed
         registry = default_registry()
-        key_type = _resolve_type_name(node.key_type_name)
-        value_type = _resolve_type_name(node.value_type_name)
+        key_type = _mapping_key_annotation(node)
+        value_type = _mapping_value_annotation(node)
         key_node = registry.find(key_type).build(
             key_type, FieldInfo(annotation=key_type), None
         )

@@ -1597,6 +1597,66 @@ def test_dispatch_select_variant_coerces_seed_after_local_draft_load(tmp_path) -
     assert notifier.selected.find("port").value == 8443
 
 
+def test_dispatch_select_variant_coerces_local_sequence_seed_after_draft_load(
+    tmp_path,
+) -> None:
+    class LocalChild(BaseModel):
+        count: int = 1
+
+    class LocalConfig(BaseModel):
+        value: str | list[LocalChild] = "seeded"
+
+    tree = build_form_tree(LocalConfig)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+    result = dispatch_mutation(
+        loaded,
+        {
+            "op": "select_variant",
+            "path": "value",
+            "variant_index": 1,
+            "seed": [{"count": "2"}],
+        },
+    )
+
+    assert result.ok is True, result.errors
+    value = loaded.root.find("value")
+    assert value.selected_index == 1
+    assert value.selected.items[0].find("count").value == 2
+
+
+def test_dispatch_select_variant_coerces_local_mapping_seed_after_draft_load(
+    tmp_path,
+) -> None:
+    class LocalChild(BaseModel):
+        count: int = 1
+
+    class LocalConfig(BaseModel):
+        value: str | dict[str, LocalChild] = "seeded"
+
+    tree = build_form_tree(LocalConfig)
+    target = tmp_path / "draft.json"
+
+    draft_save(tree, target)
+    loaded = draft_load(target, LocalConfig)
+    result = dispatch_mutation(
+        loaded,
+        {
+            "op": "select_variant",
+            "path": "value",
+            "variant_index": 1,
+            "seed": {"primary": {"count": "2"}},
+        },
+    )
+
+    assert result.ok is True, result.errors
+    value = loaded.root.find("value")
+    assert value.selected_index == 1
+    assert value.selected.entries[0][1].find("count").value == 2
+
+
 def test_dispatch_add_item_coerces_value_after_local_draft_load(tmp_path) -> None:
     class LocalChild(BaseModel):
         count: int = 1
