@@ -444,6 +444,9 @@ def test_none_only_annotation_rejects_non_none_without_mutating() -> None:
 
     tree = build_form_tree(Host)
     before = tree.to_python()
+    marker = tree.root.find("marker")
+    assert marker is not None
+    assert marker.emit_null is False
     result = tree.set_value("marker", "not-null")
 
     assert result.ok is False
@@ -460,7 +463,8 @@ rtk uv run pytest tests/unit/test_optional_model_none_default.py tests/unit/test
   -k 'none_only or list_none' -q
 ```
 
-Expected: `set_value` returns success and records a snapshot.
+Expected: the untouched schema default is incorrectly marked explicit, and
+`set_value` returns success and records a snapshot.
 
 - [ ] **Step 3: Reuse LiteralNode for the constant**
 
@@ -475,11 +479,12 @@ return LiteralNode(
     value=None,
     default=None,
     nullable=True,
-    emit_null=True,
 )
 ```
 
 Import `LiteralNode` locally to preserve the module's circular-import discipline.
+Do not set `emit_null` in the builder: `GroupBuilder` marks caller-provided
+`None` as explicit, while an untouched schema default must remain implicit.
 
 - [ ] **Step 4: Run None, Literal, snapshot, and renderer tests**
 
