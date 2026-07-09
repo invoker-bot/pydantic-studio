@@ -269,12 +269,19 @@ def test_group_builder_nested_none_from_model_defaults_is_not_explicit() -> None
         child: Child = Field(default_factory=lambda: Child(note=None))
 
     for schema in (DirectDefault, FactoryDefault):
-        child = build_form_tree(schema).root.find("child")
-        assert isinstance(child, GroupNode)
-        note = child.find("note")
-        assert note is not None
-        assert note.value is None
-        assert note.emit_null is False
+        schema_default = schema()
+        assert schema_default.model_fields_set == set()
+
+        for tree in (
+            build_form_tree(schema),
+            build_form_tree(schema, existing=schema_default),
+        ):
+            child = tree.root.find("child")
+            assert isinstance(child, GroupNode)
+            note = child.find("note")
+            assert note is not None
+            assert note.value is None
+            assert note.emit_null is False
 
 
 def test_group_builder_nested_none_from_existing_input_is_explicit() -> None:

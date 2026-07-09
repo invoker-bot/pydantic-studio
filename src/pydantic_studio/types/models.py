@@ -341,9 +341,18 @@ class GroupBuilder:
             field_was_provided = not input_missing
             if provided_model_fields is not None:
                 field_was_provided = fname in provided_model_fields
-            if input_missing:
+            model_field_was_omitted = (
+                seed_from_existing
+                and provided_model_fields is not None
+                and not field_was_provided
+            )
+            if input_missing or model_field_was_omitted:
                 child_existing = None
-            parsed_by_model = validated_seed is not None and fname in validator_fields
+            parsed_by_model = (
+                not model_field_was_omitted
+                and validated_seed is not None
+                and fname in validator_fields
+            )
             if parsed_by_model:
                 child_existing = getattr(validated_seed, fname)
             else:
