@@ -195,8 +195,12 @@ Create these module-level fixtures. Module scope is required because
 `StringNode.target_type_name` resolves the class by import path:
 
 ```python
-class Token(str):
-    pass
+class Token:
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Token) and other.value == self.value
 
 
 class TokenList(BaseModel):
@@ -211,11 +215,12 @@ class TokenBuilder:
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> StringNode:
         default = field_default(field_info)
+        value = existing.value if isinstance(existing, Token) else existing
         return StringNode(
             name=field_info.alias or "<unnamed>",
             description=field_info.description,
             required=field_info.is_required(),
-            value=existing if existing is not None else default,
+            value=value if value is not None else default,
             default=default,
             target_type_name=f"{Token.__module__}.{Token.__name__}",
         )
