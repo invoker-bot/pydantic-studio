@@ -916,6 +916,23 @@ def test_add_item_rejects_sequence_max_length_without_mutating() -> None:
     assert tree.snapshots == []
 
 
+def test_add_item_rejects_non_none_for_list_none_without_mutating() -> None:
+    class ListNoneHost(BaseModel):
+        markers: list[None] = Field(default_factory=list)
+
+    tree = build_form_tree(ListNoneHost)
+    before = tree.to_python()
+    markers = tree.root.find("markers")
+    assert isinstance(markers, SequenceNode)
+
+    result = tree.add_item("markers", "not-null")
+
+    assert result.ok is False
+    assert tree.to_python() == before
+    assert markers.items == []
+    assert tree.snapshots == []
+
+
 def test_insert_item_rejects_sequence_max_length_without_mutating() -> None:
     tree = build_form_tree(ConstrainedList, existing={"tags": ["a", "b"]})
     tags = tree.root.find("tags")

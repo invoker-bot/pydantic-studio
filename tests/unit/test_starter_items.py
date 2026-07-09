@@ -156,8 +156,8 @@ class TestNoneTypeNameRoundTrip:
         nulls = tree.root.find("nulls")
         assert nulls is not None
         assert len(nulls.items) == 1
-        assert nulls.items[0].kind == "any"
-        assert nulls.items[0].mode == "null"
+        assert nulls.items[0].kind == "literal"
+        assert nulls.items[0].choices == [None]
         assert nulls.items[0].to_python() is None
 
 

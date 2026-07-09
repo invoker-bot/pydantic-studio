@@ -235,9 +235,8 @@ class SecretBuilder:
 class NoneBuilder:
     """``None`` annotations (``field: None = None``) — a constant-null field.
 
-    Builds an ``AnyValueNode`` pinned to null mode so the tree round-trips
-    the only legal value instead of raising ``NoBuilderError``. Editing the
-    value to anything non-None is rejected at submit by the schema itself.
+    Builds a single-choice ``LiteralNode`` so the tree round-trips the only
+    legal value and rejects non-null mutations before snapshotting.
     """
 
     def matches(self, type_: type) -> bool:
@@ -246,14 +245,14 @@ class NoneBuilder:
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> Any:
         del type_, existing  # the only legal value is None
-        from pydantic_studio.tree.nodes import AnyValueNode
+        from pydantic_studio.tree.nodes import LiteralNode
 
-        return AnyValueNode(
+        return LiteralNode(
             name=field_info.alias or "<unnamed>",
             description=field_info.description,
             required=field_info.is_required(),
-            nullable=True,
-            emit_null=True,
-            mode="null",
+            choices=[None],
             value=None,
+            default=None,
+            nullable=True,
         )
