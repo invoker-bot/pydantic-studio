@@ -1,7 +1,7 @@
 # Stability Hardening Design
 
 **Date:** 2026-07-10
-**Status:** Scope approved; awaiting written-spec review
+**Status:** Approved for implementation
 **Scope:** Data integrity, validate-first behavior, renderer/session correctness,
 Web embedding safety, and release reproducibility
 
