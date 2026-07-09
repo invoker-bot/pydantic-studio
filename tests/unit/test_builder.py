@@ -283,6 +283,37 @@ def test_group_builder_nested_none_from_model_defaults_is_not_explicit() -> None
             assert note.value is None
             assert note.emit_null is False
 
+    factory_calls = 0
+
+    class MarkedChild(BaseModel):
+        marker: int
+        note: str | None = None
+
+    def make_marked_child() -> MarkedChild:
+        nonlocal factory_calls
+        factory_calls += 1
+        return MarkedChild(marker=factory_calls, note=None)
+
+    class Outer(BaseModel):
+        child: MarkedChild = Field(default_factory=make_marked_child)
+
+    outer = Outer()
+    assert outer.model_fields_set == set()
+    assert factory_calls == 1
+
+    tree = build_form_tree(Outer, existing=outer)
+    child = tree.root.find("child")
+
+    assert factory_calls == 1
+    assert isinstance(child, GroupNode)
+    marker = child.find("marker")
+    assert marker is not None
+    assert marker.value == outer.child.marker
+    note = child.find("note")
+    assert note is not None
+    assert note.value is None
+    assert note.emit_null is False
+
 
 def test_group_builder_nested_none_from_existing_input_is_explicit() -> None:
     class Child(BaseModel):

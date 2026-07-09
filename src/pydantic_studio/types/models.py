@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 from pydantic import (
@@ -30,6 +31,11 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.types.registry import Registry
+
+
+@dataclass(frozen=True, slots=True)
+class _DefaultDerivedModel:
+    value: Any
 
 
 def _is_root_model(model_type: type[BaseModel]) -> bool:
@@ -246,9 +252,16 @@ class GroupBuilder:
         # ``model_dump(mode="python")`` still applies field serializers,
         # which would turn runtime values back into output wire values
         # before node construction.
+        default_derived_seed = isinstance(existing, _DefaultDerivedModel)
         explicit_null_seed = existing is EXPLICIT_NULL
-        seed_from_existing = existing is not None and not explicit_null_seed
-        if explicit_null_seed:
+        seed_from_existing = (
+            existing is not None
+            and not explicit_null_seed
+            and not default_derived_seed
+        )
+        if default_derived_seed:
+            seed = existing.value
+        elif explicit_null_seed:
             seed = None
         elif existing is not None:
             seed = existing
@@ -342,11 +355,9 @@ class GroupBuilder:
             if provided_model_fields is not None:
                 field_was_provided = fname in provided_model_fields
             model_field_was_omitted = (
-                seed_from_existing
-                and provided_model_fields is not None
-                and not field_was_provided
+                provided_model_fields is not None and not field_was_provided
             )
-            if input_missing or model_field_was_omitted:
+            if input_missing:
                 child_existing = None
             parsed_by_model = (
                 not model_field_was_omitted
@@ -357,6 +368,8 @@ class GroupBuilder:
                 child_existing = getattr(validated_seed, fname)
             else:
                 child_existing = parse_existing_if_transforming(finfo, child_existing)
+            if model_field_was_omitted and isinstance(child_builder, GroupBuilder):
+                child_existing = _DefaultDerivedModel(child_existing)
             child = child_builder.build(child_type, finfo, child_existing)
             child.nullable = _field_allows_none(finfo)
             if field_was_provided and child_existing is None:
