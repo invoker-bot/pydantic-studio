@@ -247,6 +247,7 @@ class GroupBuilder:
         # which would turn runtime values back into output wire values
         # before node construction.
         explicit_null_seed = existing is EXPLICIT_NULL
+        seed_from_existing = existing is not None and not explicit_null_seed
         if explicit_null_seed:
             seed = None
         elif existing is not None:
@@ -255,12 +256,11 @@ class GroupBuilder:
             seed = field_default(field_info)
         validator_fields: set[str] = (
             _field_validator_fields(model_type)
-            if existing is not None and not explicit_null_seed
+            if seed_from_existing
             else set()
         )
         has_model_validators = (
-            existing is not None
-            and not explicit_null_seed
+            seed_from_existing
             and _has_model_validators(model_type)
         )
         prevalidated_seed: BaseModel | None = None
@@ -322,9 +322,9 @@ class GroupBuilder:
                 validated_seed,
             )
 
-        provided_model_fields = (
-            seed.model_fields_set if isinstance(seed, BaseModel) else None
-        )
+        provided_model_fields = None
+        if isinstance(seed, BaseModel):
+            provided_model_fields = seed.model_fields_set if seed_from_existing else set()
         children: list[Any] = []
         for fname, finfo in model_type.model_fields.items():
             child_type = finfo.annotation

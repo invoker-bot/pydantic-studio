@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from pydantic_studio import build_form_tree
-from tests.fixtures.schemas import Server, WithOptional
+from tests.fixtures.schemas import Server
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -252,21 +252,22 @@ class TestSaveToml:
         assert "Service identifier" in content
         assert "Listening port" in content
 
-    def test_save_omits_none_values_that_toml_cannot_represent(
+    def test_save_omits_none_with_required_serialization_alias_sibling(
         self, tmp_path: Path
     ) -> None:
         from pydantic_studio.io.toml import load_toml, save_toml
 
-        out = tmp_path / "optional.toml"
-        tree = build_form_tree(WithOptional)
+        class AliasConfig(BaseModel):
+            required_value: int = Field(serialization_alias="wire")
+            optional: int | None = None
+
+        out = tmp_path / "serialization-alias.toml"
+        tree = build_form_tree(AliasConfig, existing={"required_value": 7})
+
         save_toml(tree, out)
 
-        content = out.read_text(encoding="utf-8")
-        assert "nickname" not in content
-        assert "age" not in content
-        reloaded = load_toml(out, WithOptional).to_instance()
-        assert reloaded.nickname is None
-        assert reloaded.age is None
+        assert tomllib.loads(out.read_text(encoding="utf-8")) == {"wire": 7}
+        assert load_toml(out, AliasConfig).to_instance() == AliasConfig(required_value=7)
 
     def test_save_rejects_none_sequence_item_without_touching_target(
         self, tmp_path: Path
@@ -424,21 +425,67 @@ class TestSaveToml:
 
         assert not out.exists()
 
-    def test_save_rejects_mapping_none_values_that_would_drop_keys(
-        self, tmp_path: Path
+    def test_save_rejects_none_mapping_keys_and_values_before_creating_temp_file(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from pydantic_studio.io.toml import save_toml
+        import pydantic_studio.io.toml as toml_io
 
         class MappingHost(BaseModel):
-            values: dict[str, str | None] = {"one": None, "two": "kept"}
+            values: dict[str | None, int | None]
 
-        out = tmp_path / "mapping-null-value.toml"
-        tree = build_form_tree(MappingHost)
+        class AnyHost(BaseModel):
+            payload: Any
 
-        with pytest.raises(ValueError, match=r"cannot represent explicit null at values\.one"):
-            save_toml(tree, out)
+        class ExtraHost(BaseModel):
+            model_config = ConfigDict(extra="allow")
 
-        assert not out.exists()
+            value: int
+
+        original = b"original = true\n"
+        monkeypatch.setattr(
+            toml_io.tempfile,
+            "mkstemp",
+            lambda *_args, **_kwargs: pytest.fail("temporary file was created"),
+        )
+
+        for filename, schema, existing, path in (
+            (
+                "mapping-null-key.toml",
+                MappingHost,
+                {"values": {None: 1}},
+                "values.None",
+            ),
+            (
+                "mapping-null-value.toml",
+                MappingHost,
+                {"values": {"one": None}},
+                "values.one",
+            ),
+            (
+                "any-mapping-null-key.toml",
+                AnyHost,
+                {"payload": {None: 1}},
+                "payload.None",
+            ),
+            (
+                "extra-mapping-null-key.toml",
+                ExtraHost,
+                {"value": 1, "extra_payload": {None: 1}},
+                "extra_payload.None",
+            ),
+        ):
+            out = tmp_path / filename
+            out.write_bytes(original)
+            out.chmod(0o640)
+            tree = build_form_tree(schema, existing=existing)
+
+            with pytest.raises(ValueError, match=rf"explicit null at {path}"):
+                toml_io.save_toml(tree, out)
+
+            assert out.read_bytes() == original
+            assert stat.S_IMODE(out.stat().st_mode) == 0o640
 
     def test_save_rejects_root_model_mapping_explicit_none_that_reloads_as_default(
         self, tmp_path: Path

@@ -262,13 +262,13 @@ def test_group_builder_nested_none_from_model_defaults_is_not_explicit() -> None
     class Child(BaseModel):
         note: str | None = None
 
-    class ModelDefault(BaseModel):
-        child: Child = Child()
+    class DirectDefault(BaseModel):
+        child: Child = Child(note=None)
 
     class FactoryDefault(BaseModel):
-        child: Child = Field(default_factory=Child)
+        child: Child = Field(default_factory=lambda: Child(note=None))
 
-    for schema in (ModelDefault, FactoryDefault):
+    for schema in (DirectDefault, FactoryDefault):
         child = build_form_tree(schema).root.find("child")
         assert isinstance(child, GroupNode)
         note = child.find("note")
@@ -284,16 +284,17 @@ def test_group_builder_nested_none_from_existing_input_is_explicit() -> None:
     class Config(BaseModel):
         child: Child = Field(default_factory=Child)
 
-    child = build_form_tree(
-        Config,
-        existing={"child": {"note": None}},
-    ).root.find("child")
+    for existing in (
+        {"child": {"note": None}},
+        Config(child=Child(note=None)),
+    ):
+        child = build_form_tree(Config, existing=existing).root.find("child")
 
-    assert isinstance(child, GroupNode)
-    note = child.find("note")
-    assert note is not None
-    assert note.value is None
-    assert note.emit_null is True
+        assert isinstance(child, GroupNode)
+        note = child.find("note")
+        assert note is not None
+        assert note.value is None
+        assert note.emit_null is True
 
 
 def test_build_form_tree_returns_form_tree_with_root_group():

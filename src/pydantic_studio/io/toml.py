@@ -114,7 +114,13 @@ def _build_document(data: dict[str, Any], schema: type[BaseModel]) -> Any:
 
 
 def _reject_explicit_toml_null_nodes(node: AnyNode, path: str = "") -> None:
-    from pydantic_studio.tree.nodes import GroupNode, MappingNode, SequenceNode, UnionNode
+    from pydantic_studio.tree.nodes import (
+        AnyValueNode,
+        GroupNode,
+        MappingNode,
+        SequenceNode,
+        UnionNode,
+    )
 
     if node.emit_null:
         _raise_unrepresentable_toml_null(path or "<root>")
@@ -129,6 +135,11 @@ def _reject_explicit_toml_null_nodes(node: AnyNode, path: str = "") -> None:
                 output_key = _output_key_for_field(child.name, field_info)
                 child_path = _toml_child_path(path, output_key)
             _reject_explicit_toml_null_nodes(child, child_path)
+        for key, value in node.extra_values.items():
+            extra_path = _toml_child_path(path, key)
+            if key is None:
+                _raise_unrepresentable_toml_null(extra_path)
+            _reject_unroundtrippable_toml_nulls_for_unknown_value(value, extra_path)
         return
     if isinstance(node, SequenceNode):
         for index, item in enumerate(node.items):
@@ -136,11 +147,17 @@ def _reject_explicit_toml_null_nodes(node: AnyNode, path: str = "") -> None:
         return
     if isinstance(node, MappingNode):
         for key_node, value_node in node.entries:
-            child_path = _toml_child_path(path, key_node.to_python())
+            key = key_node.to_python()
+            child_path = _toml_child_path(path, key)
+            if key is None:
+                _raise_unrepresentable_toml_null(child_path)
             _reject_explicit_toml_null_nodes(value_node, child_path)
         return
     if isinstance(node, UnionNode) and node.selected is not None:
         _reject_explicit_toml_null_nodes(node.selected, path)
+        return
+    if isinstance(node, AnyValueNode) and isinstance(node.value, (dict, list, tuple)):
+        _reject_unroundtrippable_toml_nulls_for_unknown_value(node.value, path)
 
 
 def _reject_unroundtrippable_toml_nulls(
@@ -229,7 +246,7 @@ def _reject_unroundtrippable_toml_nulls_for_field_value(
     if isinstance(value, dict):
         for key, item in value.items():
             item_path = _toml_child_path(path, key)
-            if item is None:
+            if key is None or item is None:
                 _raise_unrepresentable_toml_null(item_path)
             elif mapping_value_field_info is not None:
                 _reject_unroundtrippable_toml_nulls_for_field_value(
@@ -250,9 +267,12 @@ def _reject_unroundtrippable_toml_nulls_for_unknown_value(
         return
     if isinstance(value, dict):
         for key, item in value.items():
+            item_path = _toml_child_path(path, key)
+            if key is None:
+                _raise_unrepresentable_toml_null(item_path)
             _reject_unroundtrippable_toml_nulls_for_unknown_value(
                 item,
-                _toml_child_path(path, key),
+                item_path,
             )
         return
     if isinstance(value, (list, tuple)):
@@ -290,7 +310,7 @@ def _model_field_omission_reloads_as_none(
     candidate = dict(data)
     candidate.pop(output_key, None)
     try:
-        restored = schema.model_validate(candidate, by_alias=True, by_name=True)
+        restored = build_form_tree(schema, existing=candidate).to_instance()
     except Exception:
         return False
     return getattr(restored, field_name) is None
