@@ -322,6 +322,9 @@ class GroupBuilder:
                 validated_seed,
             )
 
+        provided_model_fields = (
+            seed.model_fields_set if isinstance(seed, BaseModel) else None
+        )
         children: list[Any] = []
         for fname, finfo in model_type.model_fields.items():
             child_type = finfo.annotation
@@ -334,18 +337,20 @@ class GroupBuilder:
                 finfo,
             )
             child_existing = input_value_or_missing_for_field(existing_dict, fname, finfo)
-            explicit_null = child_existing is None
-            if is_missing_input_value(child_existing):
+            input_missing = is_missing_input_value(child_existing)
+            field_was_provided = not input_missing
+            if provided_model_fields is not None:
+                field_was_provided = fname in provided_model_fields
+            if input_missing:
                 child_existing = None
             parsed_by_model = validated_seed is not None and fname in validator_fields
             if parsed_by_model:
                 child_existing = getattr(validated_seed, fname)
-                explicit_null = child_existing is None
             else:
                 child_existing = parse_existing_if_transforming(finfo, child_existing)
             child = child_builder.build(child_type, finfo, child_existing)
             child.nullable = _field_allows_none(finfo)
-            if explicit_null:
+            if field_was_provided and child_existing is None:
                 _mark_explicit_null(child)
             # The child builder uses ``field_info.alias`` (or "<unnamed>") as a
             # placeholder; overwrite with the real field-attribute name from

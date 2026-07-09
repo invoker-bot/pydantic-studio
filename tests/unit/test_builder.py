@@ -258,6 +258,44 @@ def test_group_builder_populates_nested_model_field_default_instance():
     assert tree.to_instance() == Config(child=Child(name="field-default"))
 
 
+def test_group_builder_nested_none_from_model_defaults_is_not_explicit() -> None:
+    class Child(BaseModel):
+        note: str | None = None
+
+    class ModelDefault(BaseModel):
+        child: Child = Child()
+
+    class FactoryDefault(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    for schema in (ModelDefault, FactoryDefault):
+        child = build_form_tree(schema).root.find("child")
+        assert isinstance(child, GroupNode)
+        note = child.find("note")
+        assert note is not None
+        assert note.value is None
+        assert note.emit_null is False
+
+
+def test_group_builder_nested_none_from_existing_input_is_explicit() -> None:
+    class Child(BaseModel):
+        note: str | None = None
+
+    class Config(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    child = build_form_tree(
+        Config,
+        existing={"child": {"note": None}},
+    ).root.find("child")
+
+    assert isinstance(child, GroupNode)
+    note = child.find("note")
+    assert note is not None
+    assert note.value is None
+    assert note.emit_null is True
+
+
 def test_build_form_tree_returns_form_tree_with_root_group():
     tree = build_form_tree(Simple)
     assert isinstance(tree, FormTree)
