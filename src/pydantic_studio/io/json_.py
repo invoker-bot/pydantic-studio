@@ -20,9 +20,15 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from pydantic_studio.tree.nodes import FormTree
+    from pydantic_studio.types.registry import Registry
 
 
-def load_json(path: str | Path, schema: type[BaseModel]) -> FormTree:
+def load_json(
+    path: str | Path,
+    schema: type[BaseModel],
+    *,
+    registry: Registry | None = None,
+) -> FormTree:
     """Load a JSON file into a FormTree bound to ``schema``.
 
     Raises:
@@ -36,7 +42,7 @@ def load_json(path: str | Path, schema: type[BaseModel]) -> FormTree:
     if not isinstance(data, dict) and not is_root_model_schema(schema):
         msg = f"expected JSON object at top level, got {type(data).__name__}"
         raise ValueError(msg)
-    return build_form_tree(schema, existing=data)
+    return build_form_tree(schema, existing=data, registry=registry)
 
 
 def save_json(tree: FormTree, path: str | Path) -> None:

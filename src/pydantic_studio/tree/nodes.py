@@ -26,7 +26,7 @@ from collections.abc import (
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path as FsPath
-from typing import Annotated, Any, Literal, cast, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast, get_args, get_origin
 from uuid import UUID
 
 from pydantic import (
@@ -37,6 +37,7 @@ from pydantic import (
     Discriminator,
     Field,
     FieldSerializationInfo,
+    PrivateAttr,
     TypeAdapter,
     ValidationError,
     ValidationInfo,
@@ -52,6 +53,9 @@ from pydantic_core import (
 )
 
 from pydantic_studio.tree.validation import ValidationResult
+
+if TYPE_CHECKING:
+    from pydantic_studio.types.registry import Registry  # noqa: TC004
 
 AnyValueMode = Literal["null", "str", "int", "float", "bool", "list", "dict"]
 _MISSING_KEY = object()
@@ -3473,6 +3477,7 @@ def _validate_seed_against_node(
     node: Any,
     seed: Any,
     *,
+    registry: Registry,
     none_is_absent: bool = True,
 ) -> list[str]:
     if seed is None and none_is_absent:
@@ -3485,6 +3490,7 @@ def _validate_seed_against_node(
             errors = _validate_seed_against_node(
                 root,
                 seed,
+                registry=registry,
                 none_is_absent=none_is_absent,
             )
             if errors:
@@ -3534,6 +3540,7 @@ def _validate_seed_against_node(
             for message in _validate_seed_against_node(
                 child,
                 value,
+                registry=registry,
                 none_is_absent=False,
             ):
                 errors.append(f"{child.name}: {message}")
@@ -3558,7 +3565,6 @@ def _validate_seed_against_node(
         if node.max_length is not None and length > node.max_length:
             errors.append(f"length must be <= {node.max_length}")
 
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
         values = list(seed)
@@ -3570,7 +3576,6 @@ def _validate_seed_against_node(
                 expected_length = len(node.slot_type_names)
             if expected_length is not None and len(values) != expected_length:
                 errors.append(f"length must be exactly {expected_length}")
-        registry = default_registry()
         items: list[Any] = []
         for index, value in enumerate(values):
             item_type = _sequence_item_annotation(node, index)
@@ -3591,6 +3596,7 @@ def _validate_seed_against_node(
             for message in _validate_seed_against_node(
                 child,
                 value,
+                registry=registry,
                 none_is_absent=False,
             ):
                 errors.append(f"[{index}]: {message}")
@@ -3608,10 +3614,8 @@ def _validate_seed_against_node(
             errors.append(f"length must be >= {node.min_length}")
         if node.max_length is not None and length > node.max_length:
             errors.append(f"length must be <= {node.max_length}")
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
-        registry = default_registry()
         key_type = _mapping_key_annotation(node)
         value_type = _mapping_value_annotation(node)
         key_builder = registry.find(key_type)
@@ -3630,6 +3634,7 @@ def _validate_seed_against_node(
             for message in _validate_seed_against_node(
                 key_node,
                 raw_key,
+                registry=registry,
                 none_is_absent=False,
             ):
                 errors.append(f"key {raw_key!r}: {message}")
@@ -3643,6 +3648,7 @@ def _validate_seed_against_node(
             for message in _validate_seed_against_node(
                 value_node,
                 raw_value,
+                registry=registry,
                 none_is_absent=False,
             ):
                 errors.append(f"[{raw_key!r}]: {message}")
@@ -3656,6 +3662,7 @@ def _validate_seed_against_node(
         return _validate_union_seed_against_node(
             node,
             seed,
+            registry=registry,
             none_is_absent=none_is_absent,
         )
     return _validate_value_against_node(node, seed)
@@ -3665,6 +3672,7 @@ def _validate_union_seed_against_node(
     union: UnionNode,
     seed: Any,
     *,
+    registry: Registry,
     none_is_absent: bool,
 ) -> list[str]:
     if seed is None and none_is_absent:
@@ -3673,11 +3681,9 @@ def _validate_union_seed_against_node(
         return _validate_union_selected_against_node(union, None, None)
 
     from pydantic_studio.exceptions import NoBuilderError
-    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.types.transforms import field_info_from_annotation
     from pydantic_studio.types.unions import UnionBuilder
 
-    registry = default_registry()
     variants = [
         _union_variant_annotation(union, index)
         for index in range(len(union.variant_type_names))
@@ -3712,6 +3718,7 @@ def _validate_union_seed_against_node(
             variant_type,
             field_info_from_annotation(variant_type),
             seed,
+            registry=registry,
         )
         if errors or selected is None:
             detail_errors = errors or ["did not build a selected node"]
@@ -3815,6 +3822,8 @@ def _build_seeded_node(
     type_: Any,
     field_info: Any,
     seed: Any = _UNSET_VALUE,
+    *,
+    registry: Registry,
 ) -> tuple[Any | None, list[str]]:
     try:
         node = builder.build(type_, field_info, None)
@@ -3823,12 +3832,37 @@ def _build_seeded_node(
     _attach_runtime_annotations_to_node(node, type_, field_info)
     if seed is _UNSET_VALUE:
         return node, []
+    seeded: Any | None = None
+    validation_seed = seed
+    target_type_name = getattr(node, "target_type_name", None)
+    if (
+        not isinstance(node, (GroupNode, SequenceNode, MappingNode, UnionNode))
+        and isinstance(target_type_name, str)
+    ):
+        try:
+            target_type = _resolve_type_name(target_type_name)
+        except (AttributeError, TypeError, ValueError):
+            target_type = None
+        if isinstance(target_type, type) and isinstance(seed, target_type):
+            try:
+                seeded = builder.build(type_, field_info, seed)
+            except Exception as exc:
+                return None, _validation_error_messages(exc)
+            _attach_runtime_annotations_to_node(seeded, type_, field_info)
+            validation_seed = getattr(seeded, "value", seed)
     try:
-        errors = _validate_seed_against_node(node, seed, none_is_absent=False)
+        errors = _validate_seed_against_node(
+            node,
+            validation_seed,
+            registry=registry,
+            none_is_absent=False,
+        )
     except Exception as exc:
         return None, _validation_error_messages(exc)
     if errors:
         return None, errors
+    if seeded is not None:
+        return seeded, []
     try:
         seeded = builder.build(type_, field_info, seed)
     except Exception as exc:
@@ -3837,11 +3871,12 @@ def _build_seeded_node(
     return seeded, []
 
 
-def _reset_group_to_schema_defaults(group: GroupNode) -> None:
+def _reset_group_to_schema_defaults(
+    group: GroupNode,
+    *,
+    registry: Registry,
+) -> None:
     """Reset a group subtree to the same children produced for no existing value."""
-    from pydantic_studio.tree.builder import default_registry
-
-    registry = default_registry()
     rebuilt: list[Any] = []
     for name, field_info in group.schema_class.model_fields.items():
         child_type = field_info.annotation or str
@@ -4534,9 +4569,23 @@ class FormTree(BaseModel):
     draft_path: FsPath | None = None
     variant: VariantState | None = None
 
+    _registry: Registry | None = PrivateAttr(default=None)
+
     # Stashed source CommentedMap for round-trip save (preserves comments).
     # Excluded from JSON snapshots — re-populated only via load_yaml.
     yaml_source: Any = Field(default=None, exclude=True, repr=False)
+
+    @property
+    def registry(self) -> Registry:
+        if self._registry is None:
+            from pydantic_studio.tree.builder import default_registry
+
+            self._registry = default_registry()
+        return self._registry
+
+    def bind_registry(self, registry: Registry) -> FormTree:
+        self._registry = registry
+        return self
 
     @field_validator("cursor")
     @classmethod
@@ -4727,11 +4776,10 @@ class FormTree(BaseModel):
 
         from pydantic_studio.exceptions import NoBuilderError
         from pydantic_studio.tree import snapshots as _snap
-        from pydantic_studio.tree.builder import default_registry
 
         try:
             model = _variant_option_model(option)
-            builder = default_registry().find(model)
+            builder = self.registry.find(model)
         except (NoBuilderError, TypeError, ValueError) as exc:
             return ValidationResult.fail(
                 [f"could not resolve root variant {variant_id!r}: {exc}"]
@@ -4771,7 +4819,11 @@ class FormTree(BaseModel):
                 if key != self.variant.discriminator
             }
         new_root, errors = _build_seeded_node(
-            builder, model, FieldInfo(annotation=model), root_seed
+            builder,
+            model,
+            FieldInfo(annotation=model),
+            root_seed,
+            registry=self.registry,
         )
         if errors:
             return ValidationResult.fail(errors)
@@ -4875,7 +4927,10 @@ class FormTree(BaseModel):
                 if target.omitted and not target.required:
                     return ValidationResult.ok()
                 candidate_target = target.model_copy(deep=True)
-                _reset_group_to_schema_defaults(candidate_target)
+                _reset_group_to_schema_defaults(
+                    candidate_target,
+                    registry=self.registry,
+                )
                 candidate_target.omitted = True
                 candidate_target.emit_null = target.nullable
                 union_errors = _validate_union_contexts_with_replacement(
@@ -4893,7 +4948,7 @@ class FormTree(BaseModel):
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
                     return snapshot_result
-                _reset_group_to_schema_defaults(target)
+                _reset_group_to_schema_defaults(target, registry=self.registry)
                 target.omitted = True
                 target.emit_null = target.nullable
                 for group in walked_groups:
@@ -5046,7 +5101,10 @@ class FormTree(BaseModel):
                 if write_target.omitted:
                     return ValidationResult.ok()
                 candidate_selected = write_target.model_copy(deep=True)
-                _reset_group_to_schema_defaults(candidate_selected)
+                _reset_group_to_schema_defaults(
+                    candidate_selected,
+                    registry=self.registry,
+                )
                 candidate_selected.omitted = True
                 candidate_selected.emit_null = write_target.nullable
                 union_errors = _validate_union_contexts_with_replacement(
@@ -5066,7 +5124,10 @@ class FormTree(BaseModel):
                 snapshot_result = self._push_current_snapshot()
                 if not snapshot_result.ok:
                     return snapshot_result
-                _reset_group_to_schema_defaults(write_target)
+                _reset_group_to_schema_defaults(
+                    write_target,
+                    registry=self.registry,
+                )
                 write_target.omitted = True
                 write_target.emit_null = write_target.nullable
             else:
@@ -5612,14 +5673,15 @@ class FormTree(BaseModel):
         union: UnionNode,
         value: Any,
     ) -> tuple[ValidationResult, int | None, AnyNode | None]:
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
-        reg = default_registry()
         errors_by_variant: list[str] = []
         for index, type_name in enumerate(union.variant_type_names):
             variant_type = _union_variant_annotation(union, index)
-            builder_result, builder = self._find_node_builder(reg, variant_type)
+            builder_result, builder = self._find_node_builder(
+                self.registry,
+                variant_type,
+            )
             if not builder_result.ok:
                 detail = ", ".join(builder_result.errors)
                 errors_by_variant.append(f"variant {index} ({type_name}): {detail}")
@@ -5630,6 +5692,7 @@ class FormTree(BaseModel):
                 variant_type,
                 field_info_from_annotation(variant_type),
                 value,
+                registry=self.registry,
             )
             if not errors and selected is not None:
                 return ValidationResult.ok(), index, selected
@@ -5649,15 +5712,14 @@ class FormTree(BaseModel):
     ) -> tuple[ValidationResult, list[AnyNode]]:
         from pydantic.fields import FieldInfo
 
-        from pydantic_studio.tree.builder import default_registry
-
-        builder = default_registry().find(group.schema_class)
+        builder = self.registry.find(group.schema_class)
         field_info = group.validation_field_info or FieldInfo(annotation=group.schema_class)
         candidate, errors = _build_seeded_node(
             builder,
             group.schema_class,
             field_info,
             value,
+            registry=self.registry,
         )
         if errors:
             return ValidationResult.fail(errors), []
@@ -5670,7 +5732,6 @@ class FormTree(BaseModel):
     def _build_sequence_items(
         self, seq: SequenceNode, value: Any
     ) -> tuple[ValidationResult, list[AnyNode]]:
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
         errors = list(seq.validate_value(value))
@@ -5695,14 +5756,16 @@ class FormTree(BaseModel):
                     [f"length must be exactly {expected_length}"]
                 ), []
 
-        reg = default_registry()
         items: list[AnyNode] = []
         for index, raw_value in enumerate(values):
             item_type = _sequence_item_annotation(seq, index)
             if item_type is None:
                 return ValidationResult.fail(["sequence has no item_type_name"]), []
             item_field = field_info_from_annotation(item_type)
-            item_builder_result, item_builder = self._find_node_builder(reg, item_type)
+            item_builder_result, item_builder = self._find_node_builder(
+                self.registry,
+                item_type,
+            )
             if not item_builder_result.ok:
                 return item_builder_result, []
             assert item_builder is not None
@@ -5720,6 +5783,7 @@ class FormTree(BaseModel):
                 value_errors = _validate_seed_against_node(
                     probe,
                     raw_value,
+                    registry=self.registry,
                     none_is_absent=False,
                 )
             except Exception as exc:
@@ -5751,7 +5815,6 @@ class FormTree(BaseModel):
     def add_item(self, path: str, value: Any = _UNSET_VALUE) -> ValidationResult:
         """Append a default child to the SequenceNode at ``path``."""
         from pydantic_studio.tree import snapshots as _snap
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
         seq, union_contexts, walked_groups = self._walk_to_sequence_with_union_contexts(path)
@@ -5765,12 +5828,18 @@ class FormTree(BaseModel):
             return length_result
         # Resolve + build BEFORE snapshotting — failure here must not pollute
         # the undo history (mirrors the validate-first contract of set_value).
-        builder_result, builder = self._find_node_builder(default_registry(), item_type)
+        builder_result, builder = self._find_node_builder(self.registry, item_type)
         if not builder_result.ok:
             return builder_result
         assert builder is not None
         item_field = field_info_from_annotation(item_type)
-        child, errors = _build_seeded_node(builder, item_type, item_field, value)
+        child, errors = _build_seeded_node(
+            builder,
+            item_type,
+            item_field,
+            value,
+            registry=self.registry,
+        )
         if errors:
             return ValidationResult.fail(errors)
         if child is None:
@@ -5884,7 +5953,6 @@ class FormTree(BaseModel):
     ) -> ValidationResult:
         """Insert a new child at ``index`` in the SequenceNode at ``path``."""
         from pydantic_studio.tree import snapshots as _snap
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
         seq, union_contexts, walked_groups = self._walk_to_sequence_with_union_contexts(path)
@@ -5903,12 +5971,18 @@ class FormTree(BaseModel):
         length_result = self._validate_sequence_length(seq, len(seq.items) + 1)
         if not length_result.ok:
             return length_result
-        builder_result, builder = self._find_node_builder(default_registry(), item_type)
+        builder_result, builder = self._find_node_builder(self.registry, item_type)
         if not builder_result.ok:
             return builder_result
         assert builder is not None
         item_field = field_info_from_annotation(item_type)
-        child, errors = _build_seeded_node(builder, item_type, item_field, value)
+        child, errors = _build_seeded_node(
+            builder,
+            item_type,
+            item_field,
+            value,
+            registry=self.registry,
+        )
         if errors:
             return ValidationResult.fail(errors)
         if child is None:
@@ -6083,7 +6157,6 @@ class FormTree(BaseModel):
     def _build_mapping_entries(
         self, mp: MappingNode, value: Any
     ) -> tuple[ValidationResult, list[tuple[AnyNode, AnyNode]]]:
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
         errors = list(mp.validate_value(value))
@@ -6094,7 +6167,6 @@ class FormTree(BaseModel):
         if not length_result.ok:
             return length_result, []
 
-        reg = default_registry()
         key_type = _mapping_key_annotation(mp)
         value_type = _mapping_value_annotation(mp)
         key_builder: Any | None = None
@@ -6106,13 +6178,16 @@ class FormTree(BaseModel):
         normalized_keys: list[Any] = []
         for raw_key, raw_value in value.items():
             if key_builder is None:
-                key_builder_result, key_builder = self._find_node_builder(reg, key_type)
+                key_builder_result, key_builder = self._find_node_builder(
+                    self.registry,
+                    key_type,
+                )
                 if not key_builder_result.ok:
                     return key_builder_result, []
                 assert key_builder is not None
             if value_builder is None:
                 value_builder_result, value_builder = self._find_node_builder(
-                    reg,
+                    self.registry,
                     value_type,
                 )
                 if not value_builder_result.ok:
@@ -6131,6 +6206,7 @@ class FormTree(BaseModel):
                 key_errors = _validate_seed_against_node(
                     key_probe,
                     raw_key,
+                    registry=self.registry,
                     none_is_absent=False,
                 )
             except Exception as exc:
@@ -6173,6 +6249,7 @@ class FormTree(BaseModel):
                 value_errors = _validate_seed_against_node(
                     value_probe,
                     raw_value,
+                    registry=self.registry,
                     none_is_absent=False,
                 )
             except Exception as exc:
@@ -6207,7 +6284,6 @@ class FormTree(BaseModel):
     ) -> ValidationResult:
         """Append a (key, value) entry to the MappingNode at ``path``."""
         from pydantic_studio.tree import snapshots as _snap
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
         mp, union_contexts, walked_groups = self._walk_to_mapping_with_union_contexts(path)
@@ -6216,17 +6292,28 @@ class FormTree(BaseModel):
             return length_result
         key_type = _mapping_key_annotation(mp)
         value_type = _mapping_value_annotation(mp)
-        reg = default_registry()
-        key_builder_result, k_builder = self._find_node_builder(reg, key_type)
+        key_builder_result, k_builder = self._find_node_builder(
+            self.registry,
+            key_type,
+        )
         if not key_builder_result.ok:
             return key_builder_result
         assert k_builder is not None
-        value_builder_result, v_builder = self._find_node_builder(reg, value_type)
+        value_builder_result, v_builder = self._find_node_builder(
+            self.registry,
+            value_type,
+        )
         if not value_builder_result.ok:
             return value_builder_result
         assert v_builder is not None
         key_field = field_info_from_annotation(key_type)
-        k_node, key_errors = _build_seeded_node(k_builder, key_type, key_field, key)
+        k_node, key_errors = _build_seeded_node(
+            k_builder,
+            key_type,
+            key_field,
+            key,
+            registry=self.registry,
+        )
         if key_errors:
             return ValidationResult.fail(key_errors)
         if k_node is None:
@@ -6236,7 +6323,11 @@ class FormTree(BaseModel):
             return unique_result
         value_field = field_info_from_annotation(value_type)
         v_node, value_errors = _build_seeded_node(
-            v_builder, value_type, value_field, value
+            v_builder,
+            value_type,
+            value_field,
+            value,
+            registry=self.registry,
         )
         if value_errors:
             return ValidationResult.fail(value_errors)
@@ -6350,7 +6441,6 @@ class FormTree(BaseModel):
     ) -> ValidationResult:
         """Rename the key at ``index`` in the MappingNode at ``path``."""
         from pydantic_studio.tree import snapshots as _snap
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
         mp, union_contexts, walked_groups = self._walk_to_mapping_with_union_contexts(path)
@@ -6363,14 +6453,18 @@ class FormTree(BaseModel):
         key_type = _mapping_key_annotation(mp)
         key_field = field_info_from_annotation(key_type)
         key_builder_result, key_builder = self._find_node_builder(
-            default_registry(),
+            self.registry,
             key_type,
         )
         if not key_builder_result.ok:
             return key_builder_result
         assert key_builder is not None
         candidate_key, errors = _build_seeded_node(
-            key_builder, key_type, key_field, new_key
+            key_builder,
+            key_type,
+            key_field,
+            new_key,
+            registry=self.registry,
         )
         if errors:
             return ValidationResult.fail(errors)
@@ -6531,7 +6625,6 @@ class FormTree(BaseModel):
         with that value (otherwise its value is None / default).
         """
         from pydantic_studio.tree import snapshots as _snap
-        from pydantic_studio.tree.builder import default_registry
         from pydantic_studio.types.transforms import field_info_from_annotation
 
         union, union_contexts, walked_groups = self._walk_to_union_with_mutation_contexts(
@@ -6550,12 +6643,16 @@ class FormTree(BaseModel):
         v_type = _union_variant_annotation(union, variant_index)
         if variant_index == union.selected_index and seed is _UNSET_VALUE:
             return ValidationResult.ok()
-        builder_result, builder = self._find_node_builder(default_registry(), v_type)
+        builder_result, builder = self._find_node_builder(self.registry, v_type)
         if not builder_result.ok:
             return builder_result
         assert builder is not None
         new_selected, errors = _build_seeded_node(
-            builder, v_type, field_info_from_annotation(v_type), seed
+            builder,
+            v_type,
+            field_info_from_annotation(v_type),
+            seed,
+            registry=self.registry,
         )
         if errors:
             return ValidationResult.fail(errors)

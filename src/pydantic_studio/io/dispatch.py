@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from pydantic_studio.tree.nodes import FormTree
+    from pydantic_studio.types.registry import Registry
 
 
 _Format = Literal["yaml", "toml", "json"]
@@ -58,6 +59,7 @@ def load_config(
     schema: type[BaseModel],
     *,
     format: _Format | None = None,
+    registry: Registry | None = None,
 ) -> FormTree:
     """Load a config file into a FormTree, picking parser by extension.
 
@@ -71,14 +73,14 @@ def load_config(
     if fmt == "yaml":
         from pydantic_studio.io.yaml import load_yaml
 
-        return load_yaml(path, schema)
+        return load_yaml(path, schema, registry=registry)
     if fmt == "toml":
         from pydantic_studio.io.toml import load_toml
 
-        return load_toml(path, schema)
+        return load_toml(path, schema, registry=registry)
     from pydantic_studio.io.json_ import load_json
 
-    return load_json(path, schema)
+    return load_json(path, schema, registry=registry)
 
 
 def save_config(

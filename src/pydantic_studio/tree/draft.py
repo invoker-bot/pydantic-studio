@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from pydantic_studio.tree.nodes import FormTree
+    from pydantic_studio.types.registry import Registry
 
 DRAFT_FILENAME = ".pydantic-studio.draft.json"
 
@@ -44,8 +45,14 @@ def save_draft(tree: FormTree, path: str | Path) -> None:
         raise
 
 
-def load_draft(path: str | Path, schema: type[BaseModel]) -> FormTree:
+def load_draft(
+    path: str | Path,
+    schema: type[BaseModel],
+    *,
+    registry: Registry | None = None,
+) -> FormTree:
     """Load a previously saved draft, re-binding ``schema_class``."""
+    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import (
         ANY_SNAPSHOT_CONTEXT_KEY,
         SCHEMA_CLASS_LOOKUP_CONTEXT_KEY,
@@ -54,13 +61,16 @@ def load_draft(path: str | Path, schema: type[BaseModel]) -> FormTree:
     )
 
     raw = Path(path).read_bytes()
-    return FormTree.model_validate_json(
+    tree = FormTree.model_validate_json(
         raw,
         context={
             "schema_class": schema,
             ANY_SNAPSHOT_CONTEXT_KEY: True,
             SCHEMA_CLASS_LOOKUP_CONTEXT_KEY: schema_class_lookup_context(schema),
         },
+    )
+    return tree.bind_registry(
+        registry if registry is not None else default_registry()
     )
 
 

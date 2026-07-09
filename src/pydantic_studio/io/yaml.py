@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.tree.nodes import FormTree
+    from pydantic_studio.types.registry import Registry
 
 
 _VALIDATION_FAILED = object()
@@ -61,7 +62,12 @@ def _yaml() -> YAML:
     return y
 
 
-def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
+def load_yaml(
+    path: str | Path,
+    schema: type[BaseModel],
+    *,
+    registry: Registry | None = None,
+) -> FormTree:
     """Load a YAML file into a FormTree bound to ``schema``.
 
     Args:
@@ -86,7 +92,7 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
         text = path.read_text(encoding="utf-8")
         cm: Any = yaml.load(text)
         if cm is None and not text.strip():
-            tree = build_form_tree(schema)
+            tree = build_form_tree(schema, registry=registry)
             tree.yaml_source = cm
             return tree
         root_field_info = _root_model_field_info(schema)
@@ -101,7 +107,11 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
                     )
                 ]
             )
-        tree = build_form_tree(schema, existing=dict(cm) if isinstance(cm, Mapping) else cm)
+        tree = build_form_tree(
+            schema,
+            existing=dict(cm) if isinstance(cm, Mapping) else cm,
+            registry=registry,
+        )
         tree.yaml_source = cm
         return tree
     with path.open("r", encoding="utf-8") as f:
@@ -115,7 +125,7 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
     # CommentedMap is a dict subclass — pass directly to build_form_tree.
     # Unknown keys are filtered automatically because GroupBuilder iterates
     # only over schema fields.
-    tree = build_form_tree(schema, existing=dict(cm))
+    tree = build_form_tree(schema, existing=dict(cm), registry=registry)
     tree.yaml_source = cm
     return tree
 

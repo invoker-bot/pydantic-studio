@@ -32,9 +32,15 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.tree.nodes import AnyNode, FormTree
+    from pydantic_studio.types.registry import Registry
 
 
-def load_toml(path: str | Path, schema: type[BaseModel]) -> FormTree:
+def load_toml(
+    path: str | Path,
+    schema: type[BaseModel],
+    *,
+    registry: Registry | None = None,
+) -> FormTree:
     """Load a TOML file into a FormTree bound to ``schema``.
 
     Raises:
@@ -44,7 +50,7 @@ def load_toml(path: str | Path, schema: type[BaseModel]) -> FormTree:
     path = Path(path)
     with path.open("rb") as f:
         data = tomllib.load(f)
-    return build_form_tree(schema, existing=data)
+    return build_form_tree(schema, existing=data, registry=registry)
 
 
 def save_toml(tree: FormTree, path: str | Path) -> None:
