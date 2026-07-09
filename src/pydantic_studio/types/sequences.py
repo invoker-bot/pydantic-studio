@@ -75,7 +75,7 @@ class ListBuilder:
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> SequenceNode:
         unwrapped = strip_annotated(type_)
         args = get_args(unwrapped)
-        item_type = args[0] if args else Any
+        item_type = args[0] if args else (Any if unwrapped is list else str)
         c = extract_constraints(field_info)
         seed = existing if existing is not None else field_default(field_info)
         return SequenceNode(
@@ -109,7 +109,7 @@ class SetBuilder:
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> SequenceNode:
         unwrapped = strip_annotated(type_)
         args = get_args(unwrapped)
-        item_type = args[0] if args else Any
+        item_type = args[0] if args else (Any if unwrapped is set else str)
         c = extract_constraints(field_info)
         seed = existing if existing is not None else field_default(field_info)
         return SequenceNode(

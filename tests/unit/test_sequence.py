@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import typing
 from collections import deque
 from collections.abc import Callable, MutableSequence, MutableSet, Sequence, Set
 from typing import Annotated, Any, cast
@@ -10,6 +11,7 @@ import pytest
 from pydantic import BaseModel, Field, PlainValidator, create_model, field_validator
 
 from pydantic_studio import build_form_tree
+from pydantic_studio.tree.builder import default_registry
 from pydantic_studio.tree.nodes import GroupNode, IntNode, SequenceNode, StringNode
 from pydantic_studio.tree.snapshots import draft_load, draft_save
 from tests.fixtures.schemas import WithFixedTuple, WithList, WithSet, WithTuple
@@ -308,6 +310,32 @@ def test_bare_sequence_empty_container_accepts_any_item_mutation(
     assert value.item_annotation is Any
     assert value.item_type_name == "typing.Any"
     assert tree.to_instance().value == expected
+
+
+@pytest.mark.parametrize(
+    ("annotation", "default_factory"),
+    [
+        pytest.param(typing.Sequence, list, id="sequence"),
+        pytest.param(typing.MutableSequence, list, id="mutable-sequence"),
+        pytest.param(typing.Set, set, id="set"),  # noqa: UP006 - legacy alias regression
+        pytest.param(typing.MutableSet, set, id="mutable-set"),
+    ],
+)
+def test_unparameterized_abstract_sequence_retains_str_item_metadata(
+    annotation: Any,
+    default_factory: Callable[[], Any],
+) -> None:
+    model = create_model(
+        "UnparameterizedAbstractSequence",
+        value=(annotation, Field(default_factory=default_factory)),
+    )
+
+    builder = default_registry().find(annotation)
+    value = builder.build(annotation, model.model_fields["value"], None)
+
+    assert isinstance(value, SequenceNode)
+    assert value.item_annotation is str
+    assert value.item_type_name == "builtins.str"
 
 
 def test_list_builder_pre_populates_from_existing() -> None:

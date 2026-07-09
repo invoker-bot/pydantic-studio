@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import typing
 from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field, PlainValidator, create_model, field_valid
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.exceptions import ValidationFailedError
+from pydantic_studio.tree.builder import default_registry
 from pydantic_studio.tree.nodes import IntNode, MappingNode, StringNode
 from pydantic_studio.tree.snapshots import draft_load, draft_save
 from tests.fixtures.schemas import WithDict
@@ -240,6 +242,31 @@ def test_bare_dict_empty_container_accepts_any_entry_mutation() -> None:
     assert value.key_type_name == "typing.Any"
     assert value.value_type_name == "typing.Any"
     assert tree.to_instance().value == {1: {"nested": [True]}}
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        pytest.param(typing.Mapping, id="mapping"),
+        pytest.param(typing.MutableMapping, id="mutable-mapping"),
+    ],
+)
+def test_unparameterized_abstract_mapping_retains_str_key_and_value_metadata(
+    annotation: Any,
+) -> None:
+    model = create_model(
+        "UnparameterizedAbstractMapping",
+        value=(annotation, Field(default_factory=dict)),
+    )
+
+    builder = default_registry().find(annotation)
+    value = builder.build(annotation, model.model_fields["value"], None)
+
+    assert isinstance(value, MappingNode)
+    assert value.key_annotation is str
+    assert value.value_annotation is str
+    assert value.key_type_name == "builtins.str"
+    assert value.value_type_name == "builtins.str"
 
 
 def test_dict_builder_rejects_non_mapping_existing_value() -> None:

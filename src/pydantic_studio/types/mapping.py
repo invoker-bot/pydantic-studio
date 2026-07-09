@@ -42,8 +42,11 @@ class DictBuilder:
         unwrapped = strip_annotated(type_)
         origin = get_origin(unwrapped)
         args = get_args(unwrapped)
-        key_type: Any = args[0] if len(args) >= 1 else Any
-        value_type: Any = int if origin is Counter else args[1] if len(args) >= 2 else Any
+        fallback_type: Any = Any if unwrapped is dict else str
+        key_type: Any = args[0] if len(args) >= 1 else fallback_type
+        value_type: Any = (
+            int if origin is Counter else args[1] if len(args) >= 2 else fallback_type
+        )
         c = extract_constraints(field_info)
 
         entries: list[tuple[Any, Any]] = []
