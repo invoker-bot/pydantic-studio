@@ -44,6 +44,38 @@ def test_enum_validate_value_rejects_non_member() -> None:
     assert any("not a Color member" in e for e in result.errors)
 
 
+def test_enum_rejects_same_name_member_from_foreign_enum_without_mutating() -> None:
+    class OtherColor(Enum):
+        RED = "other-red"
+
+    tree = build_form_tree(WithColor)
+    before = tree.root.find("favorite").value
+
+    result = tree.set_value("favorite", OtherColor.RED)
+
+    assert result.ok is False
+    assert tree.root.find("favorite").value is before
+    assert tree.snapshots == []
+
+
+def test_enum_rejects_foreign_member_when_enum_class_name_is_unresolved() -> None:
+    class LocalColor(Enum):
+        RED = "red"
+
+    class OtherColor(Enum):
+        RED = "other-red"
+
+    node = EnumNode(
+        name="favorite",
+        enum_class_name="missing.module.LocalColor",
+        choices=[("RED", LocalColor.RED)],
+    )
+
+    assert node.validate_value(OtherColor.RED) == (
+        f"{OtherColor.RED!r} is not a LocalColor member",
+    )
+
+
 def test_enum_validate_value_accepts_member() -> None:
     tree = build_form_tree(WithColor)
     result = tree.set_value("favorite", Color.RED)

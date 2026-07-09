@@ -1608,12 +1608,22 @@ class EnumNode(FormNode):
 
         if value is None:
             return () if not self.required else ("value is required",)
+        short_name = self.enum_class_name.rsplit(".", 1)[-1]
         if not isinstance(value, Enum):
-            short_name = self.enum_class_name.rsplit(".", 1)[-1]
             return (f"{value!r} is not a {short_name} member",)
+        enum_cls = self._lookup_enum_class()
+        if enum_cls is not None and not isinstance(value, enum_cls):
+            return (f"{value!r} is not a {short_name} member",)
+        if enum_cls is None:
+            choice_classes = {
+                type(member)
+                for _, member in self.choices
+                if isinstance(member, Enum)
+            }
+            if choice_classes and type(value) not in choice_classes:
+                return (f"{value!r} is not a {short_name} member",)
         # Compare by name to avoid identity drift across imports.
         if value.name not in [name for name, _ in self.choices]:
-            short_name = self.enum_class_name.rsplit(".", 1)[-1]
             return (f"{value!r} is not a {short_name} member",)
         return ()
 
