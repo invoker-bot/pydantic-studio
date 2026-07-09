@@ -557,9 +557,9 @@ def edit(
 
             outcome = run_console_app(tree=tree, save_path=save_path)
         elif frontend == "tui":
-            from pydantic_studio.renderers.textual_ import StudioApp
+            from pydantic_studio.renderers.textual_ import run_app
 
-            outcome = StudioApp(tree=tree, save_path=save_path).run()
+            outcome = run_app(tree=tree, save_path=save_path)
         elif frontend == "web":
             from pydantic_studio.renderers import html as html_module
 
