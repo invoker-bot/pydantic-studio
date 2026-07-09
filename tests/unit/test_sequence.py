@@ -7,7 +7,7 @@ from collections.abc import Callable, MutableSequence, MutableSet, Sequence, Set
 from typing import Annotated, Any, cast
 
 import pytest
-from pydantic import BaseModel, Field, PlainValidator, field_validator
+from pydantic import BaseModel, Field, PlainValidator, create_model, field_validator
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.tree.nodes import GroupNode, IntNode, SequenceNode, StringNode
@@ -266,6 +266,48 @@ def test_list_builder_constructs_sequence_node() -> None:
     assert tags.origin == "list"
     assert tags.item_type_name == "builtins.str"
     assert tags.items == []
+
+
+@pytest.mark.parametrize(
+    ("annotation", "existing", "expected"),
+    [(list, [1, "two"], [1, "two"]), (set, {1, "two"}, {1, "two"})],
+)
+def test_bare_sequence_uses_any_items(
+    annotation: type,
+    existing: Any,
+    expected: Any,
+) -> None:
+    model = create_model("BareSequence", value=(annotation, annotation()))
+
+    tree = build_form_tree(model, existing={"value": existing})
+
+    value = tree.root.find("value")
+    assert isinstance(value, SequenceNode)
+    assert value.item_annotation is Any
+    assert value.item_type_name == "typing.Any"
+    assert tree.to_instance().value == expected
+
+
+@pytest.mark.parametrize(
+    ("annotation", "new_item", "expected"),
+    [(list, {"nested": True}, [{"nested": True}]), (set, 3, {3})],
+)
+def test_bare_sequence_empty_container_accepts_any_item_mutation(
+    annotation: type,
+    new_item: Any,
+    expected: Any,
+) -> None:
+    model = create_model("EmptyBareSequence", value=(annotation, annotation()))
+    tree = build_form_tree(model)
+
+    result = tree.add_item("value", new_item)
+
+    value = tree.root.find("value")
+    assert result.ok is True, result.errors
+    assert isinstance(value, SequenceNode)
+    assert value.item_annotation is Any
+    assert value.item_type_name == "typing.Any"
+    assert tree.to_instance().value == expected
 
 
 def test_list_builder_pre_populates_from_existing() -> None:

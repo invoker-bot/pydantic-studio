@@ -64,7 +64,8 @@ class ListBuilder:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) in {
+        unwrapped = strip_annotated(type_)
+        return unwrapped is list or get_origin(unwrapped) in {
             list,
             deque,
             Sequence,
@@ -74,7 +75,7 @@ class ListBuilder:
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> SequenceNode:
         unwrapped = strip_annotated(type_)
         args = get_args(unwrapped)
-        item_type = args[0] if args else str
+        item_type = args[0] if args else Any
         c = extract_constraints(field_info)
         seed = existing if existing is not None else field_default(field_info)
         return SequenceNode(
@@ -97,12 +98,18 @@ class SetBuilder:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) in {set, frozenset, Set, MutableSet}
+        unwrapped = strip_annotated(type_)
+        return unwrapped is set or get_origin(unwrapped) in {
+            set,
+            frozenset,
+            Set,
+            MutableSet,
+        }
 
     def build(self, type_: type, field_info: FieldInfo, existing: Any) -> SequenceNode:
         unwrapped = strip_annotated(type_)
         args = get_args(unwrapped)
-        item_type = args[0] if args else str
+        item_type = args[0] if args else Any
         c = extract_constraints(field_info)
         seed = existing if existing is not None else field_default(field_info)
         return SequenceNode(

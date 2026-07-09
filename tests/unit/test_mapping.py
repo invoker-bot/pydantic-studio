@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel, Field, PlainValidator, field_validator
+from pydantic import BaseModel, Field, PlainValidator, create_model, field_validator
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.exceptions import ValidationFailedError
@@ -210,6 +210,36 @@ def test_dict_builder_constructs_mapping_node() -> None:
     assert settings.key_type_name == "builtins.str"
     assert settings.value_type_name == "builtins.int"
     assert settings.entries == []
+
+
+def test_bare_dict_uses_any_keys_and_values() -> None:
+    model = create_model("BareMapping", value=(dict, {}))
+
+    tree = build_form_tree(model, existing={"value": {1: "one"}})
+
+    value = tree.root.find("value")
+    assert isinstance(value, MappingNode)
+    assert value.key_annotation is Any
+    assert value.value_annotation is Any
+    assert value.key_type_name == "typing.Any"
+    assert value.value_type_name == "typing.Any"
+    assert tree.to_instance().value == {1: "one"}
+
+
+def test_bare_dict_empty_container_accepts_any_entry_mutation() -> None:
+    model = create_model("EmptyBareMapping", value=(dict, {}))
+    tree = build_form_tree(model)
+
+    result = tree.add_entry("value", 1, {"nested": [True]})
+
+    value = tree.root.find("value")
+    assert result.ok is True, result.errors
+    assert isinstance(value, MappingNode)
+    assert value.key_annotation is Any
+    assert value.value_annotation is Any
+    assert value.key_type_name == "typing.Any"
+    assert value.value_type_name == "typing.Any"
+    assert tree.to_instance().value == {1: {"nested": [True]}}
 
 
 def test_dict_builder_rejects_non_mapping_existing_value() -> None:
