@@ -17,6 +17,7 @@ from pydantic_studio.tree.validation import ValidationResult
 
 if TYPE_CHECKING:
     from pydantic_studio.tree.nodes import FormTree
+    from pydantic_studio.types.registry import Registry
 
 
 # Fields on FormTree itself that should not ship over the wire:
@@ -670,7 +671,6 @@ def _maybe_decode_literal_choice_index(
 def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> Any:
     from pydantic.fields import FieldInfo
 
-    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import (
         GroupNode,
         MappingNode,
@@ -679,12 +679,18 @@ def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> A
         _union_variant_annotation,
     )
 
+    registry = tree.registry
     if isinstance(node, UnionNode):
         candidates: list[Any] = []
         if node.selected is not None:
-            candidates.append(_maybe_coerce_wire_seed_for_node(node.selected, value))
+            candidates.append(
+                _maybe_coerce_wire_seed_for_node(
+                    node.selected,
+                    value,
+                    registry=registry,
+                )
+            )
 
-        registry = default_registry()
         for index, _type_name in enumerate(node.variant_type_names):
             try:
                 variant_type = _union_variant_annotation(node, index)
@@ -693,7 +699,13 @@ def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> A
                 )
             except Exception:
                 continue
-            candidates.append(_maybe_coerce_wire_seed_for_node(variant_node, value))
+            candidates.append(
+                _maybe_coerce_wire_seed_for_node(
+                    variant_node,
+                    value,
+                    registry=registry,
+                )
+            )
 
         for candidate in candidates:
             result, _, _ = tree._build_union_variant_for_value(node, candidate)
@@ -705,7 +717,7 @@ def _maybe_coerce_set_value_for_node(tree: FormTree, node: Any, value: Any) -> A
         return value
 
     if isinstance(node, (GroupNode, SequenceNode, MappingNode)):
-        return _maybe_coerce_wire_seed_for_node(node, value)
+        return _maybe_coerce_wire_seed_for_node(node, value, registry=registry)
 
     return _maybe_coerce_wire_value_for_node(node, value)
 
@@ -814,10 +826,14 @@ def _maybe_coerce_wire_value_for_node(node: Any, value: Any) -> Any:
     return value
 
 
-def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
+def _maybe_coerce_wire_seed_for_node(
+    node: Any,
+    seed: Any,
+    *,
+    registry: Registry,
+) -> Any:
     from pydantic.fields import FieldInfo
 
-    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import (
         GroupNode,
         MappingNode,
@@ -831,7 +847,11 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
     if isinstance(node, GroupNode):
         if getattr(node.schema_class, "__pydantic_root_model__", False):
             root = node.find("root")
-            return seed if root is None else _maybe_coerce_wire_seed_for_node(root, seed)
+            return (
+                seed
+                if root is None
+                else _maybe_coerce_wire_seed_for_node(root, seed, registry=registry)
+            )
         if not isinstance(seed, dict):
             return seed
         from pydantic_studio.types.aliases import (
@@ -859,7 +879,11 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
             value = input_value_or_missing_for_field(seed, child.name, field_info)
             if is_missing_input_value(value):
                 continue
-            coerced_value = _maybe_coerce_wire_seed_for_node(child, value)
+            coerced_value = _maybe_coerce_wire_seed_for_node(
+                child,
+                value,
+                registry=registry,
+            )
             input_paths = field_input_paths(child.name, field_info)
             if child.name in seed or any(
                 len(input_path) == 1 and input_path[0] in seed
@@ -884,7 +908,6 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
             else [node.item_type_name] * len(values)
         )
         coerced_items: list[Any] = []
-        registry = default_registry()
         for index, value in enumerate(values):
             if item_type_names is None or index >= len(item_type_names):
                 coerced_items.append(value)
@@ -896,12 +919,17 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
             item_node = registry.find(item_type).build(
                 item_type, FieldInfo(annotation=item_type), None
             )
-            coerced_items.append(_maybe_coerce_wire_seed_for_node(item_node, value))
+            coerced_items.append(
+                _maybe_coerce_wire_seed_for_node(
+                    item_node,
+                    value,
+                    registry=registry,
+                )
+            )
         return coerced_items
     if isinstance(node, MappingNode):
         if not isinstance(seed, dict):
             return seed
-        registry = default_registry()
         key_type = _mapping_key_annotation(node)
         value_type = _mapping_value_annotation(node)
         key_node = registry.find(key_type).build(
@@ -912,16 +940,26 @@ def _maybe_coerce_wire_seed_for_node(node: Any, seed: Any) -> Any:
         )
         coerced_entries: dict[Any, Any] = {}
         for key, value in seed.items():
-            coerced_key = _maybe_coerce_wire_seed_for_node(key_node, key)
+            coerced_key = _maybe_coerce_wire_seed_for_node(
+                key_node,
+                key,
+                registry=registry,
+            )
             if coerced_key in coerced_entries:
                 msg = f"duplicate key {coerced_key!r} after coercion"
                 raise ValueError(msg)
             coerced_entries[coerced_key] = _maybe_coerce_wire_seed_for_node(
-                value_node, value
+                value_node,
+                value,
+                registry=registry,
             )
         return coerced_entries
     if isinstance(node, UnionNode) and node.selected is not None:
-        return _maybe_coerce_wire_seed_for_node(node.selected, seed)
+        return _maybe_coerce_wire_seed_for_node(
+            node.selected,
+            seed,
+            registry=registry,
+        )
     return _maybe_coerce_wire_value_for_node(node, seed)
 
 
@@ -965,13 +1003,13 @@ def _replace_seed_path_value(
 def _sequence_item_arg(tree: FormTree, path: str, value: Any) -> Any:
     from pydantic.fields import FieldInfo
 
-    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import (
         SequenceNode,
         UnionNode,
         _sequence_item_annotation,
     )
 
+    registry = tree.registry
     try:
         node = _resolve(tree, path)
         if isinstance(node, UnionNode) and isinstance(node.selected, SequenceNode):
@@ -981,12 +1019,12 @@ def _sequence_item_arg(tree: FormTree, path: str, value: Any) -> Any:
         item_type = _sequence_item_annotation(node, len(node.items))
         if item_type is None:
             return value
-        item_node = default_registry().find(item_type).build(
+        item_node = registry.find(item_type).build(
             item_type, FieldInfo(annotation=item_type), None
         )
     except Exception:
         return value
-    return _maybe_coerce_wire_seed_for_node(item_node, value)
+    return _maybe_coerce_wire_seed_for_node(item_node, value, registry=registry)
 
 
 def _union_variant_seed_arg(
@@ -994,9 +1032,9 @@ def _union_variant_seed_arg(
 ) -> Any:
     from pydantic.fields import FieldInfo
 
-    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import UnionNode, _union_variant_annotation
 
+    registry = tree.registry
     try:
         node = _resolve(tree, path)
         if not isinstance(node, UnionNode):
@@ -1004,20 +1042,20 @@ def _union_variant_seed_arg(
         if not (0 <= variant_index < len(node.variant_type_names)):
             return seed
         variant_type = _union_variant_annotation(node, variant_index)
-        variant_node = default_registry().find(variant_type).build(
+        variant_node = registry.find(variant_type).build(
             variant_type, FieldInfo(annotation=variant_type), None
         )
     except Exception:
         return seed
-    return _maybe_coerce_wire_seed_for_node(variant_node, seed)
+    return _maybe_coerce_wire_seed_for_node(variant_node, seed, registry=registry)
 
 
 def _root_variant_seed_arg(tree: FormTree, variant_id: str, seed: Any) -> Any:
     from pydantic.fields import FieldInfo
 
-    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import _variant_option_model
 
+    registry = tree.registry
     try:
         if tree.variant is None:
             return seed
@@ -1028,18 +1066,17 @@ def _root_variant_seed_arg(tree: FormTree, variant_id: str, seed: Any) -> Any:
         if option is None:
             return seed
         model = _variant_option_model(option)
-        root_node = default_registry().find(model).build(
+        root_node = registry.find(model).build(
             model, FieldInfo(annotation=model), None
         )
     except Exception:
         return seed
-    return _maybe_coerce_wire_seed_for_node(root_node, seed)
+    return _maybe_coerce_wire_seed_for_node(root_node, seed, registry=registry)
 
 
 def _mapping_key_template(tree: FormTree, path: str) -> Any:
     from pydantic.fields import FieldInfo
 
-    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import (
         MappingNode,
         UnionNode,
@@ -1053,7 +1090,7 @@ def _mapping_key_template(tree: FormTree, path: str) -> Any:
         msg = f"{path!r} is not a MappingNode"
         raise TypeError(msg)
     key_type = _mapping_key_annotation(node)
-    return default_registry().find(key_type).build(
+    return tree.registry.find(key_type).build(
         key_type, FieldInfo(annotation=key_type), None
     )
 
@@ -1061,7 +1098,6 @@ def _mapping_key_template(tree: FormTree, path: str) -> Any:
 def _mapping_value_template(tree: FormTree, path: str) -> Any:
     from pydantic.fields import FieldInfo
 
-    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import (
         MappingNode,
         UnionNode,
@@ -1075,7 +1111,7 @@ def _mapping_value_template(tree: FormTree, path: str) -> Any:
         msg = f"{path!r} is not a MappingNode"
         raise TypeError(msg)
     value_type = _mapping_value_annotation(node)
-    return default_registry().find(value_type).build(
+    return tree.registry.find(value_type).build(
         value_type, FieldInfo(annotation=value_type), None
     )
 
@@ -1092,7 +1128,11 @@ def _mapping_key_arg(tree: FormTree, mutation: dict[str, Any], key: str) -> Any:
     if key_node.kind == "string" and not isinstance(value, str):
         msg = f"{key} must be a string"
         raise TypeError(msg)
-    return _maybe_coerce_wire_seed_for_node(key_node, value)
+    return _maybe_coerce_wire_seed_for_node(
+        key_node,
+        value,
+        registry=tree.registry,
+    )
 
 
 def _mapping_value_arg(tree: FormTree, path: str, value: Any) -> Any:
@@ -1102,7 +1142,11 @@ def _mapping_value_arg(tree: FormTree, path: str, value: Any) -> Any:
         value_node = _mapping_value_template(tree, path)
     except PydanticStudioError:
         return value
-    return _maybe_coerce_wire_seed_for_node(value_node, value)
+    return _maybe_coerce_wire_seed_for_node(
+        value_node,
+        value,
+        registry=tree.registry,
+    )
 
 
 def _required_arg(mutation: dict[str, Any], key: str) -> Any:

@@ -15,6 +15,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.fields import FieldInfo  # noqa: TC002
 
 from pydantic_studio import build_form_tree, load_yaml
 from pydantic_studio.renderers.html.serialize import (
@@ -22,7 +23,12 @@ from pydantic_studio.renderers.html.serialize import (
     tree_to_json,
     validation_envelope,
 )
+from pydantic_studio.tree.nodes import IntNode
 from pydantic_studio.tree.snapshots import draft_load, draft_save
+from pydantic_studio.types.models import GroupBuilder
+from pydantic_studio.types.registry import Registry
+from pydantic_studio.types.sequences import ListBuilder
+from pydantic_studio.types.utils import field_default
 from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
 from tests.fixtures.schemas import WithColor
 
@@ -74,6 +80,45 @@ class _WithList(BaseModel):
 
 class _WithIntList(BaseModel):
     counts: list[int] = Field(default_factory=list)
+
+
+class _HtmlCode:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _HtmlCode) and other.value == self.value
+
+
+class _WithHtmlCodes(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    codes: list[_HtmlCode] = Field(default_factory=list)
+
+
+class _HtmlCodeBuilder:
+    def matches(self, type_: type) -> bool:
+        return type_ is _HtmlCode
+
+    def build(self, type_: type, field_info: FieldInfo, existing: Any) -> IntNode:
+        default = field_default(field_info)
+        value = existing.value if isinstance(existing, _HtmlCode) else existing
+        return IntNode(
+            name=field_info.alias or "<unnamed>",
+            description=field_info.description,
+            required=field_info.is_required(),
+            value=value if value is not None else default,
+            default=default,
+            target_type_name=f"{_HtmlCode.__module__}.{_HtmlCode.__name__}",
+        )
+
+
+def _html_code_registry() -> Registry:
+    registry = Registry()
+    registry.register(_HtmlCodeBuilder())
+    registry.register(ListBuilder(registry))
+    registry.register(GroupBuilder(registry))
+    return registry
 
 
 class _WithIntMatrix(BaseModel):
@@ -1112,6 +1157,31 @@ def test_dispatch_add_item_coerces_typed_value() -> None:
     assert result.ok is True
     values = [it.value for it in tree.root.find("counts").items]
     assert values == [1, 2]
+
+
+def test_dispatch_add_item_uses_bound_registry_for_custom_scalar_coercion() -> None:
+    registry = _html_code_registry()
+    tree = build_form_tree(_WithHtmlCodes, registry=registry)
+
+    result = dispatch_mutation(
+        tree, {"op": "add_item", "path": "codes", "value": "5"}
+    )
+
+    assert result.ok, result.errors
+    assert tree.to_instance().codes == [_HtmlCode(5)]
+    assert tree.registry is registry
+
+    failed_registry = _html_code_registry()
+    failed_tree = build_form_tree(_WithHtmlCodes, registry=failed_registry)
+    failed_result = dispatch_mutation(
+        failed_tree,
+        {"op": "add_item", "path": "codes", "value": "not-an-integer"},
+    )
+
+    assert failed_result.ok is False
+    assert failed_tree.to_instance().codes == []
+    assert failed_tree.snapshots == []
+    assert failed_tree.registry is failed_registry
 
 
 def test_dispatch_add_item_coerces_nested_sequence_seed_values() -> None:
