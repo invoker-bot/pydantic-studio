@@ -61,6 +61,7 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
         exclude=_TREE_EXCLUDE,
         context={ANY_JSON_DISPLAY_CONTEXT_KEY: True},
     )
+    _attach_mapping_key_descriptors(tree.root, data["root"], tree.registry)
     _strip_node_internal_fields(data["root"])
     _stringify_unsafe_int_node_values(data["root"])
     data["variant"] = (
@@ -74,6 +75,75 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
     data["missing_required_paths"] = tree.missing_required_paths()
     data["preview"] = render_yaml_preview(tree)
     return _json_safe_non_finite(data)
+
+
+def _attach_mapping_key_descriptors(
+    runtime_node: Any,
+    wire_node: dict[str, Any],
+    registry: Registry,
+) -> None:
+    """Attach fresh mapping-key editor nodes without changing tree state."""
+    from pydantic_studio.tree.nodes import (
+        ANY_JSON_DISPLAY_CONTEXT_KEY,
+        GroupNode,
+        MappingNode,
+        SequenceNode,
+        UnionNode,
+        _mapping_key_annotation,
+    )
+    from pydantic_studio.types.transforms import field_info_from_annotation
+
+    if isinstance(runtime_node, MappingNode):
+        key_type = _mapping_key_annotation(runtime_node)
+        key_node = registry.find(key_type).build(
+            key_type,
+            field_info_from_annotation(key_type),
+            None,
+        )
+        key_node.name = "key"
+        key_descriptor = key_node.model_dump(
+            mode="json",
+            context={ANY_JSON_DISPLAY_CONTEXT_KEY: True},
+        )
+        _attach_mapping_key_descriptors(key_node, key_descriptor, registry)
+        wire_node["key_descriptor"] = key_descriptor
+        for runtime_entry, wire_entry in zip(
+            runtime_node.entries,
+            wire_node["entries"],
+            strict=True,
+        ):
+            for runtime_child, wire_child in zip(
+                runtime_entry,
+                wire_entry,
+                strict=True,
+            ):
+                _attach_mapping_key_descriptors(runtime_child, wire_child, registry)
+        return
+
+    if isinstance(runtime_node, GroupNode):
+        for runtime_child, wire_child in zip(
+            runtime_node.fields,
+            wire_node["fields"],
+            strict=True,
+        ):
+            _attach_mapping_key_descriptors(runtime_child, wire_child, registry)
+        return
+
+    if isinstance(runtime_node, SequenceNode):
+        for runtime_child, wire_child in zip(
+            runtime_node.items,
+            wire_node["items"],
+            strict=True,
+        ):
+            _attach_mapping_key_descriptors(runtime_child, wire_child, registry)
+        return
+
+    if isinstance(runtime_node, UnionNode) and runtime_node.selected is not None:
+        _attach_mapping_key_descriptors(
+            runtime_node.selected,
+            wire_node["selected"],
+            registry,
+        )
 
 
 def _stringify_unsafe_int_node_values(value: Any) -> None:
@@ -143,6 +213,9 @@ def _strip_node_internal_fields(value: Any) -> None:
             if isinstance(entry, list | tuple):
                 for child in entry:
                     _strip_node_internal_fields(child)
+        key_descriptor = value.get("key_descriptor")
+        if key_descriptor is not None:
+            _strip_node_internal_fields(key_descriptor)
         selected = value.get("selected")
         if selected is not None:
             _strip_node_internal_fields(selected)

@@ -281,6 +281,7 @@ export interface MappingNodeData {
   error: string | null;
   omitted: boolean;
   entries: Array<[FormNodeData, FormNodeData]>;
+  key_descriptor: FormNodeData;
   key_type_name: string;
   value_type_name: string;
   min_length: number | null;
@@ -292,6 +293,7 @@ export const MappingNodeSchema: z.ZodType<MappingNodeData> = z.lazy(() =>
     kind: z.literal("mapping"),
     omitted: z.boolean(),
     entries: z.array(z.tuple([FormNodeSchema, FormNodeSchema])),
+    key_descriptor: FormNodeSchema,
     key_type_name: z.string(),
     value_type_name: z.string(),
     min_length: z.number().nullable(),

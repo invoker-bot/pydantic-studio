@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from pydantic import (
     AliasChoices,
@@ -17,13 +18,18 @@ from pydantic import (
 )
 from pydantic.fields import FieldInfo  # noqa: TC002
 
-from pydantic_studio import build_form_tree, load_yaml
+from pydantic_studio import (
+    build_form_tree,
+    default_registry,
+    load_yaml,
+    reset_default_registry,
+)
 from pydantic_studio.renderers.html.serialize import (
     dispatch_mutation,
     tree_to_json,
     validation_envelope,
 )
-from pydantic_studio.tree.nodes import IntNode
+from pydantic_studio.tree.nodes import IntNode, StringNode
 from pydantic_studio.tree.snapshots import draft_load, draft_save
 from pydantic_studio.types.models import GroupBuilder
 from pydantic_studio.types.registry import Registry
@@ -131,6 +137,33 @@ class _WithDict(BaseModel):
 
 class _WithIntDict(BaseModel):
     ports: dict[int, str] = Field(default_factory=dict)
+
+
+class _WithUuidDict(BaseModel):
+    labels: dict[UUID, str] = Field(default_factory=dict)
+
+
+class _WithNestedUuidDict(BaseModel):
+    payload: list[dict[str, str | dict[UUID, str]]] = Field(
+        default_factory=lambda: [{"nested": {}}]
+    )
+
+
+_TREE_REGISTRY_UUID_PATTERN = "^tree-registry-uuid$"
+
+
+class _PatternedUuidBuilder:
+    def matches(self, type_: type) -> bool:
+        return type_ is UUID
+
+    def build(self, type_: type, field_info: FieldInfo, existing: Any) -> StringNode:
+        return StringNode(
+            name=field_info.alias or "<unnamed>",
+            description=field_info.description,
+            required=field_info.is_required(),
+            value=str(existing) if existing is not None else None,
+            pattern=_TREE_REGISTRY_UUID_PATTERN,
+        )
 
 
 class _BigIntHolder(BaseModel):
@@ -548,6 +581,61 @@ def test_tree_to_json_mapping_renders_as_mapping_node_with_entries() -> None:
     assert env["kind"] == "mapping"
     pairs = [(k["value"], v["value"]) for k, v in env["entries"]]
     assert pairs == [("TZ", "UTC"), ("LOG", "info")]
+
+
+def test_tree_to_json_includes_non_stateful_mapping_key_descriptor() -> None:
+    tree = build_form_tree(_WithUuidDict)
+    before = tree.model_dump_json(exclude={"schema_class"})
+    cursor = tree.cursor
+
+    data = tree_to_json(tree)
+
+    labels = next(field for field in data["root"]["fields"] if field["name"] == "labels")
+    descriptor = labels["key_descriptor"]
+    assert labels["entries"] == []
+    assert descriptor["kind"] == "uuid"
+    assert descriptor["name"] == "key"
+    assert "nullable" not in descriptor
+    assert "emit_null" not in descriptor
+    assert "validation_input_path" not in descriptor
+    assert tree.snapshots == []
+    assert tree.cursor == cursor
+    assert tree.model_dump_json(exclude={"schema_class"}) == before
+    assert "key_descriptor" not in before
+
+
+def test_mapping_key_descriptor_uses_tree_registry() -> None:
+    registry = default_registry()
+    registry.register(_PatternedUuidBuilder())
+    try:
+        tree = build_form_tree(_WithUuidDict, registry=registry)
+        assert tree.registry is registry
+        reset_default_registry()
+
+        data = tree_to_json(tree)
+
+        labels = next(
+            field for field in data["root"]["fields"] if field["name"] == "labels"
+        )
+        descriptor = labels["key_descriptor"]
+        assert descriptor["kind"] == "string"
+        assert descriptor["pattern"] == _TREE_REGISTRY_UUID_PATTERN
+        assert tree.snapshots == []
+    finally:
+        reset_default_registry()
+
+
+def test_tree_to_json_adds_mapping_key_descriptor_through_nested_containers() -> None:
+    tree = build_form_tree(_WithNestedUuidDict)
+
+    data = tree_to_json(tree)
+
+    payload = next(field for field in data["root"]["fields"] if field["name"] == "payload")
+    outer_mapping = payload["items"][0]
+    assert outer_mapping["key_descriptor"]["kind"] == "string"
+    inner_mapping = outer_mapping["entries"][0][1]["selected"]
+    assert inner_mapping["kind"] == "mapping"
+    assert inner_mapping["key_descriptor"]["kind"] == "uuid"
 
 
 def test_tree_to_json_load_yaml_enum_value_matches_choice_name(tmp_path) -> None:
