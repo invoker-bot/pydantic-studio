@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -158,6 +159,17 @@ class TestSaveJson:
         content = out.read_text(encoding="utf-8")
         assert "prod" in content
         assert "8080" in content
+
+    def test_save_preserves_existing_mode(self, tmp_path: Path) -> None:
+        from pydantic_studio.io.json_ import save_json
+
+        out = tmp_path / "out.json"
+        out.write_text("old", encoding="utf-8")
+        out.chmod(0o644)
+
+        save_json(build_form_tree(Server), out)
+
+        assert stat.S_IMODE(out.stat().st_mode) == 0o644
 
     def test_save_round_trip(self, tmp_path: Path) -> None:
         from pydantic_studio.io.json_ import load_json, save_json

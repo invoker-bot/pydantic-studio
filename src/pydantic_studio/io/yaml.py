@@ -12,9 +12,7 @@ from the stashed source (preserving user comments) or from
 
 from __future__ import annotations
 
-import os
 import sys
-import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard, get_args, get_origin
@@ -23,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
+from pydantic_studio._atomic import atomic_open
 from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.types.aliases import (
@@ -149,7 +148,7 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
     defaults still produces a populated YAML rather than ``{}``).
 
     The write is atomic: writes to a temp file in the same directory,
-    then ``os.replace``s into place. Parent directories are created as
+    then atomically replaces the destination. Parent directories are created as
     needed (mirroring ``draft_save``).
 
     Raises:
@@ -160,7 +159,6 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
         ValueError: If ``tree.schema_class`` is None.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
 
     schema = tree.schema_class
     if schema is None:
@@ -208,14 +206,8 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
             )
 
     if is_root_model_schema(schema) and not isinstance(data, Mapping):
-        fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                yaml.dump(data, f)
-            os.replace(tmp, path)
-        except Exception:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        with atomic_open(path, prefix=".tmp-yaml-", mode="w", encoding="utf-8") as handle:
+            yaml.dump(data, handle)
         return
 
     data = require_mapping_output(data, kind="YAML mapping")
@@ -223,14 +215,8 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
         _warn_unknown_yaml_fields(_dropped_source_key_paths(source, data, schema))
     cm = _build_commented_map(data, schema, source)
 
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            yaml.dump(cm, f)
-        os.replace(tmp, path)
-    except Exception:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_open(path, prefix=".tmp-yaml-", mode="w", encoding="utf-8") as handle:
+        yaml.dump(cm, handle)
 
 
 def _build_commented_map(

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -11,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from pydantic import TypeAdapter
 from pydantic_core import to_jsonable_python
 
+from pydantic_studio._atomic import atomic_open
 from pydantic_studio.io.yaml import (
     _build_commented_map,
     _output_key_for_field,
@@ -45,7 +44,6 @@ def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
     ``FieldInfo.description`` only.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
 
     schema = tree.schema_class
     if schema is None:
@@ -54,19 +52,19 @@ def save_draft_yaml(tree: FormTree, path: str | Path) -> None:
 
     data = _draft_output_python(tree)
     yaml = _yaml()
+    output = (
+        data
+        if getattr(tree.root.schema_class, "__pydantic_root_model__", False)
+        else _build_commented_map(data, schema, source=None)
+    )
 
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-draft-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            if getattr(tree.root.schema_class, "__pydantic_root_model__", False):
-                yaml.dump(data, f)
-            else:
-                cm = _build_commented_map(data, schema, source=None)
-                yaml.dump(cm, f)
-        os.replace(tmp, path)
-    except Exception:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_open(
+        path,
+        prefix=".tmp-yaml-draft-",
+        mode="w",
+        encoding="utf-8",
+    ) as handle:
+        yaml.dump(output, handle)
 
 
 def _draft_output_python(tree: FormTree) -> Any:

@@ -10,6 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pydantic_studio._atomic import atomic_open
+
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
@@ -24,25 +26,15 @@ def save_draft(tree: FormTree, path: str | Path) -> None:
 
     Atomic via temp file + rename. Excludes schema_class (re-bound on load).
     """
-    import os
-    import tempfile
-
     from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY
 
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = tree.model_dump_json(
         exclude={"schema_class"},
         context={ANY_SNAPSHOT_CONTEXT_KEY: True},
     ).encode("utf-8")
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-draft-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
-        os.replace(tmp, path)
-    except Exception:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_open(path, prefix=".tmp-draft-", mode="wb") as handle:
+        handle.write(payload)
 
 
 def load_draft(

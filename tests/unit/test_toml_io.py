@@ -445,8 +445,8 @@ class TestSaveToml:
 
         original = b"original = true\n"
         monkeypatch.setattr(
-            toml_io.tempfile,
-            "mkstemp",
+            toml_io,
+            "atomic_open",
             lambda *_args, **_kwargs: pytest.fail("temporary file was created"),
         )
 

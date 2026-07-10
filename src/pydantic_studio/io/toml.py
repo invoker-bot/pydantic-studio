@@ -7,8 +7,6 @@ field's ``FieldInfo.description``.
 
 from __future__ import annotations
 
-import os
-import tempfile
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -17,6 +15,7 @@ from typing import TYPE_CHECKING, Any, get_args, get_origin
 import tomlkit
 from tomlkit import comment, document
 
+from pydantic_studio._atomic import atomic_open
 from pydantic_studio.io._shape import require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.types.annotated import (
@@ -64,7 +63,6 @@ def save_toml(tree: FormTree, path: str | Path) -> None:
         ValueError: If schema_class is None.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
 
     schema = tree.schema_class
     if schema is None:
@@ -78,15 +76,10 @@ def save_toml(tree: FormTree, path: str | Path) -> None:
     )
     _reject_unroundtrippable_toml_nulls(data, schema)
     doc = _build_document(data, schema)
+    payload = tomlkit.dumps(doc)
 
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-toml-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(tomlkit.dumps(doc))
-        os.replace(tmp, path)
-    except Exception:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_open(path, prefix=".tmp-toml-", mode="w", encoding="utf-8") as handle:
+        handle.write(payload)
 
 
 def _build_document(data: dict[str, Any], schema: type[BaseModel]) -> Any:
