@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from starlette.routing import BaseRoute
 
     from pydantic_studio.outcome import EditOutcome
+    from pydantic_studio.renderers.html.security import RequestGuard
     from pydantic_studio.tree.nodes import FormTree
 
 __all__ = ["StudioEmbedManager", "mount_embed_app"]
@@ -84,9 +85,13 @@ class StudioEmbedManager:
         host_external_path: str,
         *,
         idle_ttl_seconds: float | None = _DEFAULT_IDLE_TTL_SECONDS,
+        csrf_protection: bool = True,
+        request_guard: RequestGuard | None = None,
     ) -> None:
         self.host_external_path = normalize_base_path(host_external_path)
         self.idle_ttl_seconds = idle_ttl_seconds
+        self.csrf_protection = csrf_protection
+        self.request_guard = request_guard
         self.app = FastAPI()
         self._sessions: dict[str, tuple[StudioServer, BaseRoute]] = {}
 
@@ -106,7 +111,11 @@ class StudioEmbedManager:
         )
         base_path = f"{self.host_external_path}/s/{session_id}"
         server = StudioServer(
-            session=session, base_path=base_path, session_id=session_id
+            session=session,
+            base_path=base_path,
+            session_id=session_id,
+            csrf_protection=self.csrf_protection,
+            request_guard=self.request_guard,
         )
         self.app.mount(f"/s/{session_id}", server.app)
         route = self.app.router.routes[-1]
@@ -173,12 +182,19 @@ def mount_embed_app(
     path: str,
     *,
     idle_ttl_seconds: float | None = _DEFAULT_IDLE_TTL_SECONDS,
+    csrf_protection: bool = True,
+    request_guard: RequestGuard | None = None,
 ) -> StudioEmbedManager:
     """Mount a :class:`StudioEmbedManager` onto a Starlette-compatible ASGI host."""
     mount = getattr(host_app, "mount", None)
     if mount is None:
         raise TypeError("mount_embed_app requires a host app with mount(path, app)")
     prefix = normalize_base_path(path)
-    manager = StudioEmbedManager(prefix, idle_ttl_seconds=idle_ttl_seconds)
+    manager = StudioEmbedManager(
+        prefix,
+        idle_ttl_seconds=idle_ttl_seconds,
+        csrf_protection=csrf_protection,
+        request_guard=request_guard,
+    )
     mount(prefix or "/", manager.app)
     return manager

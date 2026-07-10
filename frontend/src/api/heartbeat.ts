@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { studioUrl } from "@/api/base";
+import { csrfHeaders, studioUrl } from "@/api/base";
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const HEARTBEAT_REQUEST_TIMEOUT_MS = 10_000;
@@ -14,6 +14,7 @@ export async function sendHeartbeat(): Promise<void> {
   try {
     const response = await fetch(studioUrl("/api/heartbeat"), {
       method: "GET",
+      headers: csrfHeaders(),
       cache: "no-store",
       signal: controller.signal,
     });

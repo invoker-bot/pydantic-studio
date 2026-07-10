@@ -35,6 +35,11 @@ app = FastAPI()
 server = mount_html_app(app, "/studio", tree=build_form_tree(Settings))
 ```
 
+Hosted editors should supply a request guard that authenticates and authorizes
+both the shell and API routes. The per-session CSRF token protects browser
+requests, but it is not bearer authentication. See [Web security](security.md)
+for synchronous and asynchronous guard examples and direct API usage.
+
 The returned `StudioServer` exposes `server.session`. Persist only after an
 explicit submit:
 
@@ -42,6 +47,12 @@ explicit submit:
 if server.session.submitted:
     settings = server.session.tree.to_instance()
 ```
+
+Every `StudioEmbedManager` session receives a distinct CSRF token. Direct API
+callers must attach the matching session token, while the bundled SPA reads it
+from that session's injected runtime configuration. Existing direct clients
+can temporarily opt into `csrf_protection=False` while migrating, but the
+request guard remains active even when CSRF protection is disabled.
 
 ## Textual Embedding
 

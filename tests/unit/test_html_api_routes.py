@@ -13,9 +13,11 @@ from pydantic_studio import build_form_tree
 from pydantic_studio.renderers.html import StudioServer
 from pydantic_studio.session import SubmitResult
 from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
+from tests.html_helpers import studio_test_client
 
 if TYPE_CHECKING:
     import pytest
+    from fastapi import Request
 
 
 class _Demo(BaseModel):
@@ -101,7 +103,7 @@ class _WithUnsupportedUnion(BaseModel):
 def _client(existing: dict | None = None) -> TestClient:
     tree = build_form_tree(_Demo, existing=existing)
     server = StudioServer(tree=tree, save_path=None)
-    return TestClient(server.app)
+    return studio_test_client(server)
 
 
 def _server_and_client(
@@ -113,7 +115,140 @@ def _server_and_client(
     """
     tree = build_form_tree(_Demo, existing=existing)
     server = StudioServer(tree=tree, save_path=None)
-    return server, TestClient(server.app)
+    return server, studio_test_client(server)
+
+
+def test_state_changing_routes_require_csrf_token() -> None:
+    server = StudioServer(tree=build_form_tree(_Demo, existing={"name": "before"}))
+    client = TestClient(server.app)
+
+    requests = (
+        ("post", "/api/mutations", {"op": "set_value", "path": "name", "value": "after"}),
+        ("post", "/api/submit", None),
+        ("post", "/api/cancel", None),
+        ("get", "/api/heartbeat", None),
+    )
+    for method, path, payload in requests:
+        response = client.request(method, path, json=payload)
+        assert response.status_code == 403
+        assert response.json() == {"detail": "missing or invalid CSRF token"}
+
+    assert server.tree.to_python()["name"] == "before"
+    assert server.session.outcome is None
+    assert server.last_heartbeat_ts is None
+
+
+def test_async_request_guard_can_reject_before_mutation() -> None:
+    from fastapi import HTTPException
+
+    async def reject_request(_request: Request) -> None:
+        raise HTTPException(status_code=401, detail="host authentication required")
+
+    server = StudioServer(
+        tree=build_form_tree(_Demo, existing={"name": "before"}),
+        request_guard=reject_request,
+    )
+    response = studio_test_client(server).post(
+        "/api/mutations",
+        headers={"X-Pydantic-Studio-CSRF": server.csrf_token},
+        json={"op": "set_value", "path": "name", "value": "after"},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "host authentication required"}
+    assert server.tree.to_python()["name"] == "before"
+    assert server.tree.snapshots == []
+
+
+def test_invalid_csrf_is_rejected_before_state_or_body_inspection() -> None:
+    server = StudioServer(tree=build_form_tree(_Demo, existing={"name": "before"}))
+    client = TestClient(server.app)
+    before = server.tree.model_dump_json(exclude={"schema_class"})
+    server.expired = True
+
+    responses = (
+        client.post(
+            "/api/mutations",
+            headers={"X-Pydantic-Studio-CSRF": "invalid"},
+            content=b"not-json",
+        ),
+        client.post("/api/submit", headers={"X-Pydantic-Studio-CSRF": "invalid"}),
+        client.post("/api/cancel", headers={"X-Pydantic-Studio-CSRF": "invalid"}),
+        client.get("/api/heartbeat", headers={"X-Pydantic-Studio-CSRF": "invalid"}),
+    )
+
+    assert [response.status_code for response in responses] == [403, 403, 403, 403]
+    assert all(
+        response.json() == {"detail": "missing or invalid CSRF token"}
+        for response in responses
+    )
+    assert server.tree.model_dump_json(exclude={"schema_class"}) == before
+    assert server.tree.snapshots == []
+    assert server.session.outcome is None
+    assert server.last_heartbeat_ts is None
+    assert server.expired is True
+
+
+def test_csrf_token_uses_constant_time_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic_studio.renderers.html import security
+
+    compared: list[tuple[str, str]] = []
+
+    def compare_digest(supplied: str, expected: str) -> bool:
+        compared.append((supplied, expected))
+        return True
+
+    monkeypatch.setattr(security.secrets, "compare_digest", compare_digest)
+    server = StudioServer(tree=build_form_tree(_Demo))
+    response = studio_test_client(server).get(
+        "/api/heartbeat", headers={"X-Pydantic-Studio-CSRF": "candidate"}
+    )
+
+    assert response.status_code == 200
+    assert compared == [("candidate", server.csrf_token)]
+
+
+def test_disabling_csrf_preserves_legacy_api_but_not_request_guard() -> None:
+    from fastapi import HTTPException
+
+    guarded_paths: list[str] = []
+
+    def guard(request: Request) -> None:
+        guarded_paths.append(request.url.path)
+        if request.url.path == "/api/cancel":
+            raise HTTPException(status_code=401, detail="not authenticated")
+
+    server = StudioServer(
+        tree=build_form_tree(_Demo, existing={"name": "before"}),
+        csrf_protection=False,
+        request_guard=guard,
+    )
+    client = TestClient(server.app)
+
+    mutation = client.post(
+        "/api/mutations",
+        json={"op": "set_value", "path": "name", "value": "after"},
+    )
+    cancel = client.post("/api/cancel")
+
+    assert mutation.status_code == 200
+    assert server.tree.to_python()["name"] == "after"
+    assert cancel.status_code == 401
+    assert guarded_paths == ["/api/mutations", "/api/cancel"]
+
+
+def test_sync_request_guard_runs_for_shell_and_tree_routes() -> None:
+    guarded_paths: list[str] = []
+
+    def guard(request: Request) -> None:
+        guarded_paths.append(request.url.path)
+
+    server = StudioServer(tree=build_form_tree(_Demo), request_guard=guard)
+    client = studio_test_client(server)
+
+    assert client.get("/").status_code == 200
+    assert client.get("/api/tree").status_code == 200
+    assert guarded_paths == ["/", "/api/tree"]
 
 
 def test_api_tree_returns_json_with_schema_and_root() -> None:
@@ -131,7 +266,7 @@ def test_api_tree_returns_json_with_schema_and_root() -> None:
 def test_api_tree_returns_json_for_non_finite_float_defaults() -> None:
     tree = build_form_tree(_WithNonFiniteFloat)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.get("/api/tree")
 
@@ -145,7 +280,7 @@ def test_api_tree_returns_json_for_non_finite_float_defaults() -> None:
 def test_api_tree_reports_unsupported_empty_mapping_key_without_mutating_tree() -> None:
     tree = build_form_tree(_WithUnsupportedCallbackKeys)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
     before = tree.model_dump_json(exclude={"schema_class"})
     cursor = tree.cursor
 
@@ -176,7 +311,7 @@ def test_api_tree_exception_returns_json_detail(
         raise RuntimeError("tree backend unavailable")
 
     monkeypatch.setattr(routes, "_tree_payload", broken_tree_payload)
-    response = TestClient(server.app, raise_server_exceptions=False).get("/api/tree")
+    response = studio_test_client(server, raise_server_exceptions=False).get("/api/tree")
 
     assert response.status_code == 500
     assert response.headers["content-type"].startswith("application/json")
@@ -186,7 +321,7 @@ def test_api_tree_exception_returns_json_detail(
 def test_api_mutations_accept_non_finite_float_wire_strings() -> None:
     tree = build_form_tree(_WithNonFiniteFloat)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -222,7 +357,7 @@ def test_api_mutations_set_value_returns_updated_tree() -> None:
 def test_api_mutations_output_type_error_returns_validation_envelope() -> None:
     tree = build_form_tree(_WithFragileExcludeIf)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -253,7 +388,7 @@ def test_api_mutations_tree_payload_exception_returns_json_detail(
         raise RuntimeError("tree backend unavailable")
 
     monkeypatch.setattr(routes, "_tree_payload", broken_tree_payload)
-    response = TestClient(server.app, raise_server_exceptions=False).post(
+    response = studio_test_client(server, raise_server_exceptions=False).post(
         "/api/mutations",
         json={"op": "set_value", "path": "name", "value": "after"},
     )
@@ -311,7 +446,7 @@ def test_api_mutations_non_string_op_returns_400() -> None:
 def test_api_mutations_non_object_request_returns_400() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post("/api/mutations", json=["set_value", "name"])
 
@@ -322,7 +457,7 @@ def test_api_mutations_non_object_request_returns_400() -> None:
 def test_api_mutations_invalid_json_returns_400() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -361,7 +496,7 @@ def test_api_mutations_bad_numeric_argument_returns_400() -> None:
 def test_api_mutations_non_string_path_returns_400() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -375,7 +510,7 @@ def test_api_mutations_non_string_path_returns_400() -> None:
 def test_api_mutations_missing_path_returns_400() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -389,7 +524,7 @@ def test_api_mutations_missing_path_returns_400() -> None:
 def test_api_mutations_missing_set_value_payload_returns_400() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -403,7 +538,7 @@ def test_api_mutations_missing_set_value_payload_returns_400() -> None:
 def test_api_mutations_add_entry_with_unsupported_value_type_returns_validation_error() -> None:
     tree = build_form_tree(_WithUnsupportedCallbacks)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -430,7 +565,7 @@ def test_api_mutations_add_entry_with_unsupported_value_type_returns_validation_
 def test_api_mutations_set_value_with_unsupported_sequence_item_returns_validation_error() -> None:
     tree = build_form_tree(_WithUnsupportedCallbackList)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -452,7 +587,7 @@ def test_api_mutations_set_value_with_unsupported_sequence_item_returns_validati
 def test_api_mutations_set_value_with_unsupported_mapping_value_returns_validation_error() -> None:
     tree = build_form_tree(_WithUnsupportedCallbacks)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -478,7 +613,7 @@ def test_api_mutations_set_value_with_unsupported_mapping_value_returns_validati
 def test_api_set_value_duplicate_coerced_mapping_keys_returns_validation_error() -> None:
     tree = build_form_tree(_WithIntPorts)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -501,7 +636,7 @@ def test_api_set_value_duplicate_coerced_mapping_keys_returns_validation_error()
 def test_api_rename_key_validation_error_targets_entry_key_path() -> None:
     tree = build_form_tree(_WithIntPorts, existing={"ports": {80: 1, 81: 2}})
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -520,7 +655,7 @@ def test_api_rename_key_validation_error_targets_entry_key_path() -> None:
 def test_api_select_variant_duplicate_coerced_mapping_keys_returns_validation_error() -> None:
     tree = build_form_tree(_WithStructuredUnion)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -545,7 +680,7 @@ def test_api_select_variant_duplicate_coerced_mapping_keys_returns_validation_er
 def test_api_mutations_set_value_with_unsupported_union_variant_returns_validation_error() -> None:
     tree = build_form_tree(_WithUnsupportedUnion)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post(
         "/api/mutations",
@@ -602,7 +737,7 @@ def test_api_submit_validation_failure_returns_400_with_errors() -> None:
 def test_api_submit_validation_failure_uses_form_error_paths() -> None:
     tree = build_form_tree(_AliasRequired)
     server = StudioServer(tree=tree, save_path=None)
-    response = TestClient(server.app).post("/api/submit")
+    response = studio_test_client(server).post("/api/submit")
 
     assert response.status_code == 400
     assert response.json() == {
@@ -615,7 +750,7 @@ def test_api_submit_validation_failure_uses_form_error_paths() -> None:
 def test_api_submit_output_type_error_returns_400_with_errors() -> None:
     tree = build_form_tree(_WithFragileExcludeIf)
     server = StudioServer(tree=tree, save_path=None)
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post("/api/submit")
 
@@ -649,7 +784,7 @@ def test_api_submit_preserves_errors_without_paths() -> None:
         return SubmitResult(ok=False, errors=("model-level failure",), paths=())
 
     server.session.submit = submit_pathless_error
-    response = TestClient(server.app).post("/api/submit")
+    response = studio_test_client(server).post("/api/submit")
 
     assert response.status_code == 400
     assert response.json() == {
@@ -674,7 +809,7 @@ def test_api_submit_validation_fallback_exception_returns_json_detail(
         return SubmitResult(ok=False, errors=(), paths=())
 
     server.session.submit = submit_without_errors
-    response = TestClient(server.app, raise_server_exceptions=False).post("/api/submit")
+    response = studio_test_client(server, raise_server_exceptions=False).post("/api/submit")
 
     assert response.status_code == 500
     assert response.headers["content-type"].startswith("application/json")
@@ -691,7 +826,7 @@ def test_api_submit_exception_returns_json_detail() -> None:
         raise RuntimeError("submit backend unavailable")
 
     server.session.submit = broken_submit
-    response = TestClient(server.app, raise_server_exceptions=False).post("/api/submit")
+    response = studio_test_client(server, raise_server_exceptions=False).post("/api/submit")
 
     assert response.status_code == 500
     assert response.headers["content-type"].startswith("application/json")
@@ -742,7 +877,7 @@ def test_api_cancel_exception_returns_json_detail() -> None:
         raise RuntimeError("cancel backend unavailable")
 
     server.session.cancel = broken_cancel
-    response = TestClient(server.app, raise_server_exceptions=False).post("/api/cancel")
+    response = studio_test_client(server, raise_server_exceptions=False).post("/api/cancel")
 
     assert response.status_code == 500
     assert response.headers["content-type"].startswith("application/json")
@@ -790,7 +925,7 @@ def test_studio_server_exposes_session_and_compat_flags() -> None:
     assert server.submitted is False
     assert server.cancelled is False
 
-    response = TestClient(server.app).post("/api/submit")
+    response = studio_test_client(server).post("/api/submit")
     assert response.status_code == 200
     assert server.session.submitted is True
     assert server.submitted is True
@@ -800,7 +935,7 @@ def test_studio_server_exposes_session_and_compat_flags() -> None:
 def test_api_cancel_uses_session_outcome() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     server = StudioServer(tree=tree, save_path=None)
-    response = TestClient(server.app).post("/api/cancel")
+    response = studio_test_client(server).post("/api/cancel")
     assert response.status_code == 200
     assert server.session.cancelled is True
     assert server.cancelled is True
@@ -809,7 +944,6 @@ def test_api_cancel_uses_session_outcome() -> None:
 def test_api_tree_includes_readonly_paths() -> None:
     """The server's readonly_paths reach the SPA via /api/tree — the
     frontend renders those fields inside a disabled fieldset."""
-    from fastapi.testclient import TestClient
     from pydantic import BaseModel
 
     from pydantic_studio import build_form_tree
@@ -822,7 +956,7 @@ def test_api_tree_includes_readonly_paths() -> None:
     server = StudioServer(
         tree=build_form_tree(_S), save_path=None, readonly_paths={"path"}
     )
-    client = TestClient(server.app)
+    client = studio_test_client(server)
     payload = client.get("/api/tree").json()
     assert payload["readonly_paths"] == ["path"]
 
@@ -831,7 +965,7 @@ def test_api_tree_disables_readonly_undo_when_next_snapshot_changes_readonly_pat
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     assert tree.set_value("name", "beta").ok is True
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"name"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     payload = client.get("/api/tree").json()
 
@@ -844,7 +978,7 @@ def test_api_tree_disables_readonly_undo_for_lossless_any_snapshot_state() -> No
     tree = build_form_tree(_WithAnyPayload, existing={"payload": initial})
     assert tree.set_value("payload", changed).ok is True
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"payload"})
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.get("/api/tree")
 
@@ -866,7 +1000,7 @@ def test_api_tree_readonly_history_supports_local_schema_classes() -> None:
         save_path=None,
         readonly_paths={"child.token"},
     )
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.get("/api/tree")
 
@@ -879,7 +1013,7 @@ def test_api_tree_disables_readonly_redo_when_next_snapshot_changes_readonly_pat
     assert tree.set_value("name", "beta").ok is True
     assert tree.undo() is True
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"name"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     payload = client.get("/api/tree").json()
 
@@ -889,7 +1023,7 @@ def test_api_tree_disables_readonly_redo_when_next_snapshot_changes_readonly_pat
 def test_api_mutations_tree_includes_readonly_paths() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"name"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     response = client.post(
         "/api/mutations",
@@ -903,7 +1037,7 @@ def test_api_mutations_tree_includes_readonly_paths() -> None:
 def test_api_mutations_reject_readonly_path_without_mutating() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"name"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     response = client.post(
         "/api/mutations",
@@ -928,7 +1062,7 @@ def test_api_mutations_reject_readonly_path_without_mutating() -> None:
 def test_api_mutations_reject_readonly_descendant_without_mutating() -> None:
     tree = build_form_tree(_WithProfile)
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"profile"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     response = client.post(
         "/api/mutations",
@@ -947,7 +1081,7 @@ def test_api_mutations_reject_readonly_descendant_without_mutating() -> None:
 def test_api_mutations_reject_bracket_form_readonly_path_without_mutating() -> None:
     tree = build_form_tree(_WithTags, existing={"tags": ["locked", "free"]})
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"tags[0]"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     response = client.post(
         "/api/mutations",
@@ -974,7 +1108,7 @@ def test_api_mutations_reject_root_variant_switch_when_any_path_is_readonly() ->
         selected_id="email",
     )
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"address"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     response = client.post(
         "/api/mutations",
@@ -1002,7 +1136,7 @@ def test_api_mutations_reject_readonly_undo_without_mutating() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     assert tree.set_value("name", "beta").ok is True
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"name"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     response = client.post("/api/mutations", json={"op": "undo"})
 
@@ -1028,7 +1162,7 @@ def test_api_mutations_reject_readonly_undo_for_lossless_any_snapshot_state() ->
     tree = build_form_tree(_WithAnyPayload, existing={"payload": initial})
     assert tree.set_value("payload", changed).ok is True
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"payload"})
-    client = TestClient(server.app, raise_server_exceptions=False)
+    client = studio_test_client(server, raise_server_exceptions=False)
 
     response = client.post("/api/mutations", json={"op": "undo"})
 
@@ -1047,7 +1181,7 @@ def test_api_mutations_reject_readonly_redo_without_mutating() -> None:
     assert tree.set_value("name", "beta").ok is True
     assert tree.undo() is True
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"name"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     response = client.post("/api/mutations", json={"op": "redo"})
 
@@ -1067,7 +1201,7 @@ def test_api_mutations_allows_readonly_undo_when_path_is_unchanged() -> None:
     tree = build_form_tree(_Demo, existing={"name": "alpha", "workers": 4})
     assert tree.set_value("workers", 8).ok is True
     server = StudioServer(tree=tree, save_path=None, readonly_paths={"name"})
-    client = TestClient(server.app)
+    client = studio_test_client(server)
 
     response = client.post("/api/mutations", json={"op": "undo"})
 
@@ -1088,7 +1222,8 @@ def test_api_mutations_root_variant_validation_error_uses_root_path() -> None:
         ),
         selected_id="email",
     )
-    client = TestClient(StudioServer(tree=tree, save_path=None).app)
+    server = StudioServer(tree=tree, save_path=None)
+    client = studio_test_client(server)
 
     response = client.post(
         "/api/mutations",
@@ -1119,6 +1254,8 @@ def test_run_html_app_signature_matches_run_app_contract() -> None:
 
     signature = inspect.signature(run_html_app)
     assert "readonly_paths" in signature.parameters
+    assert signature.parameters["csrf_protection"].default is True
+    assert signature.parameters["request_guard"].default is None
 
 
 def test_legacy_form_routes_are_not_registered() -> None:

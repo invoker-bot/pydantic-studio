@@ -13,7 +13,7 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { z } from "zod";
-import { studioUrl } from "@/api/base";
+import { csrfHeaders, studioUrl } from "@/api/base";
 import { useOperationCoordinator } from "@/api/operationCoordinator";
 
 const SubmitErrorSchema = z.object({
@@ -51,7 +51,10 @@ export type SubmitResponse =
     };
 
 export async function submitTree(): Promise<SubmitResponse> {
-  const response = await fetch(studioUrl("/api/submit"), { method: "POST" });
+  const response = await fetch(studioUrl("/api/submit"), {
+    method: "POST",
+    headers: csrfHeaders(),
+  });
   if (response.status === 400) {
     try {
       return SubmitFailureResponseSchema.parse(await response.clone().json());
@@ -67,7 +70,10 @@ export async function submitTree(): Promise<SubmitResponse> {
 }
 
 export async function cancelEdit(): Promise<void> {
-  const response = await fetch(studioUrl("/api/cancel"), { method: "POST" });
+  const response = await fetch(studioUrl("/api/cancel"), {
+    method: "POST",
+    headers: csrfHeaders(),
+  });
   if (!response.ok) {
     throw new Error(await responseErrorMessage(response, "POST /api/cancel"));
   }

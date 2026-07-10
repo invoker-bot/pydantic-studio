@@ -28,6 +28,7 @@ nav:
   - Home: index.md
   - Tutorial: tutorial.md
   - Embedding: embedding.md
+  - Web security: security.md
   - Release: release.md
   - Architecture: architecture.md
   - CLI: cli.md

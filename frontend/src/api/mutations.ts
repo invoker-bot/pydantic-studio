@@ -6,7 +6,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { studioUrl } from "@/api/base";
+import { csrfHeaders, studioUrl } from "@/api/base";
 import { useOperationCoordinator } from "@/api/operationCoordinator";
 import { FormTreeSchema, type FormTree } from "@/api/schemas";
 
@@ -75,7 +75,7 @@ export type MutationResponse = z.infer<typeof MutationResponseSchema>;
 export async function applyMutation(mutation: Mutation): Promise<MutationResponse> {
   const response = await fetch(studioUrl("/api/mutations"), {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...csrfHeaders() },
     body: JSON.stringify(mutation),
   });
   if (response.status === 400) {

@@ -7,7 +7,7 @@ Textual TUI, and a React-backed local web app.
 
 [![status](https://img.shields.io/badge/status-alpha-blue)](#status)
 [![python](https://img.shields.io/badge/python-3.11%2B-blue)](#install)
-[![tests](https://img.shields.io/badge/tests-1903%20passing-brightgreen)](#development)
+[![tests](https://img.shields.io/badge/tests-1915%20passing-brightgreen)](#development)
 
 ---
 
@@ -77,7 +77,7 @@ your hand-written comments.
 
 **v0.4.0 — Alpha.** All 9 implementation phases plus the task-oriented
 TUI overhaul are merged on master. Production code paths are exercised
-by 1903 tests: 1809 default unit/integration/TUI/web smoke tests plus 94
+by 1915 tests: 1820 default unit/integration/TUI/web smoke tests plus 95
 explicit Playwright browser e2e tests. The editing session now has an
 explicit submit/cancel contract (`run_app` returns `EditOutcome`), and
 loading is symmetric with saving (existing values run through field/model validators — see
@@ -417,7 +417,7 @@ cd pydantic-studio
 uv sync
 
 # Tests
-uv run pytest -q                          # 1809 default tests; skips tests/e2e/
+uv run pytest -q                          # 1820 default tests; skips tests/e2e/
 uv run pytest tests/unit/test_yaml_io.py  # focused
 
 # Lint
@@ -472,6 +472,11 @@ uv run python frontend/scripts/dev-backend.py
 # then open http://localhost:5173 (Vite's port; the proxy forwards
 # /api/* to FastAPI on :8000).
 
+# This loopback-only helper explicitly disables CSRF because Vite owns the
+# development index and cannot receive StudioServer's injected runtime token.
+# Packaged/mounted apps remain protected by default; do not copy this setting
+# into a hosted deployment. Disabling CSRF never disables a request guard.
+
 # To refresh the committed bundle:
 pnpm build            # or frontend/scripts/build.sh
 git add ../src/pydantic_studio/renderers/html/static/dist
@@ -485,7 +490,7 @@ The unit-test default skips `tests/e2e/` and disables the `pytest-playwright` pl
 
 ```bash
 uv run playwright install chromium                                  # one-time, ~150 MB
-uv run python -m pytest tests/e2e -p playwright -o "addopts=-ra"    # 94 browser tests
+uv run python -m pytest tests/e2e -p playwright -o "addopts=-ra"    # 95 browser tests
 ```
 
 ## License
