@@ -31,6 +31,7 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
         instance,
         by_alias=True,
         node=tree.root,
+        allow_node_fallback=True,
     )
     json_output = tree.to_output_python(by_alias=True)
     schema = tree.schema_class
@@ -46,6 +47,7 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
             restored_instance,
             by_alias=True,
             node=tree.root,
+            allow_node_fallback=False,
         )
     except Exception:
         restored_output = _UNRESTORED
@@ -66,6 +68,7 @@ def _raw_python_state(
     by_alias: bool,
     node: Any | None = None,
     annotation: Any | None = None,
+    allow_node_fallback: bool = False,
 ) -> Any:
     from pydantic import BaseModel
 
@@ -92,6 +95,7 @@ def _raw_python_state(
                 by_alias=by_alias,
                 node=root_node,
                 annotation=root_info.annotation,
+                allow_node_fallback=allow_node_fallback,
             )
 
         output: dict[Any, Any] = {}
@@ -110,9 +114,14 @@ def _raw_python_state(
                 by_alias=by_alias,
                 node=child_node,
                 annotation=field_info.annotation,
+                allow_node_fallback=allow_node_fallback,
             )
         for key, item in (value.model_extra or {}).items():
-            output[key] = _raw_python_state(item, by_alias=by_alias)
+            output[key] = _raw_python_state(
+                item,
+                by_alias=by_alias,
+                allow_node_fallback=allow_node_fallback,
+            )
         return output
 
     if isinstance(node, UnionNode) and node.selected is not None:
@@ -128,12 +137,18 @@ def _raw_python_state(
             by_alias=by_alias,
             node=node.selected,
             annotation=selected_annotation,
+            allow_node_fallback=allow_node_fallback,
         )
     if (
         (isinstance(node, MappingNode) and not isinstance(value, Mapping))
         or (isinstance(node, SequenceNode) and not _is_supported_sequence(value))
     ) and isinstance(annotation, type):
-        value = _strip_or_unwrap_existing(value, annotation)
+        unwrapped = _strip_or_unwrap_existing(value, annotation)
+        value = (
+            node.to_python()
+            if unwrapped is None and allow_node_fallback and value is not None
+            else unwrapped
+        )
 
     if isinstance(value, Mapping):
         mapping_node = node if isinstance(node, MappingNode) else None
@@ -151,6 +166,7 @@ def _raw_python_state(
                     if mapping_node is not None
                     else None
                 ),
+                allow_node_fallback=allow_node_fallback,
             )
         return output_mapping
     if _is_supported_sequence(value):
@@ -169,6 +185,7 @@ def _raw_python_state(
                     if sequence_node is not None
                     else None
                 ),
+                allow_node_fallback=allow_node_fallback,
             )
             for index, item in enumerate(value)
         ]
