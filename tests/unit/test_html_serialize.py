@@ -721,8 +721,8 @@ def test_tree_to_json_redacts_secret_mapping_key_descriptor_default(
 ) -> None:
     from pydantic.warnings import UnsupportedFieldAttributeWarning
 
+    key_type = Annotated[secret_type, Field(default=secret_default)]
     with pytest.warns(UnsupportedFieldAttributeWarning, match="default"):
-        key_type = Annotated[secret_type, Field(default=secret_default)]
         secret_key_mapping = create_model(
             "SecretKeyMapping",
             values=(dict[key_type, str], Field(default_factory=dict)),
