@@ -48,6 +48,24 @@ class SerializedTupleKeyConfig(BaseModel):
         return [[list(key), item] for key, item in value.items()]
 
 
+class ValidatorRestoredTupleKeyConfig(BaseModel):
+    routes: dict[tuple[int, int], str] = Field(
+        default_factory=lambda: {(1, 2): "route"},
+    )
+
+    @field_validator("routes", mode="before")
+    @classmethod
+    def restore_string_keys(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        return {
+            tuple(int(part) for part in key.split(","))
+            if isinstance(key, str)
+            else key: item
+            for key, item in value.items()
+        }
+
+
 @pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
 def test_save_rejects_lossy_tuple_mapping_keys_before_replacing_target(
     tmp_path: Path,
@@ -94,3 +112,18 @@ def test_save_honors_reversible_tuple_mapping_serializer(
     assert load_config(target, SerializedTupleKeyConfig).to_instance().routes == {
         (1, 2): "route",
     }
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_honors_validator_that_restores_projected_tuple_keys(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+
+    save_config(build_form_tree(ValidatorRestoredTupleKeyConfig), target)
+
+    assert load_config(
+        target,
+        ValidatorRestoredTupleKeyConfig,
+    ).to_instance().routes == {(1, 2): "route"}

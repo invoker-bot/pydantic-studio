@@ -12,9 +12,9 @@ if TYPE_CHECKING:
 def reject_lossy_mapping_keys(tree: FormTree) -> None:
     """Reject mapping keys whose serialized text cannot restore their runtime type.
 
-    Pydantic's JSON-mode serialization flattens tuple mapping keys to comma-separated
-    strings.  JSON, YAML, and TOML then all persist that normalized string, so a later
-    load cannot validate it back into the tuple key annotation.
+    Pydantic's default JSON-mode serialization flattens tuple mapping keys to
+    comma-separated strings. Before rejecting one, validate the actual persistence
+    projection through the schema and confirm whether the same tuple key/value returns.
     """
     from pydantic_studio.exceptions import ValidationFailedError
     from pydantic_studio.tree.nodes import _model_dump_python_for_serializer_key_check
@@ -32,7 +32,22 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
         by_alias=False,
     )
     json_output = tree.to_output_python(by_alias=False)
-    _reject_lossy_tuple_mapping_projections(runtime_output, json_output, "")
+    schema = tree.schema_class
+    if schema is None:
+        msg = "FormTree.schema_class is not set"
+        raise RuntimeError(msg)
+    try:
+        restored_instance = schema.model_validate(
+            json_output,
+            by_name=True,
+        )
+        restored_output = _model_dump_python_for_serializer_key_check(
+            restored_instance,
+            by_alias=False,
+        )
+    except Exception:
+        restored_output = _UNRESTORED
+    _reject_unrestored_tuple_mapping_keys(runtime_output, restored_output, "")
 
 
 def reject_lossy_stub_mapping_keys(tree: FormTree) -> None:
@@ -40,28 +55,44 @@ def reject_lossy_stub_mapping_keys(tree: FormTree) -> None:
     _reject_visible_tuple_mapping_keys_for_node(tree.root, "")
 
 
-def _reject_lossy_tuple_mapping_projections(
+_UNRESTORED = object()
+
+
+def _reject_unrestored_tuple_mapping_keys(
     runtime_value: Any,
-    json_value: Any,
+    restored_value: Any,
     path: str,
 ) -> None:
     from pydantic_studio.tree.nodes import _pydantic_json_mapping_key
 
     if isinstance(runtime_value, Mapping):
-        if not isinstance(json_value, Mapping):
-            # A serializer changed the container shape, so the default mapping-key
-            # projection is not what reaches disk. Trust that explicit contract.
-            return
+        restored_mapping = restored_value if isinstance(restored_value, Mapping) else None
         for key, item in runtime_value.items():
-            projected_key = _pydantic_json_mapping_key(key)
-            if isinstance(key, tuple) and projected_key in json_value:
+            restored_key = _matching_restored_key(
+                restored_mapping,
+                key,
+                _pydantic_json_mapping_key(key),
+            )
+            if restored_key is _UNRESTORED:
+                restored_item = _UNRESTORED
+            else:
+                assert restored_mapping is not None
+                restored_item = restored_mapping[restored_key]
+            if isinstance(key, tuple) and (
+                restored_item is _UNRESTORED
+                or not _values_equal(restored_item, item)
+            ):
                 _raise_lossy_tuple_key(path, key)
-            output_key = _matching_output_key(json_value, key, projected_key)
-            if output_key is None:
+            if restored_item is _UNRESTORED:
+                _reject_unrestored_tuple_mapping_keys(
+                    item,
+                    _UNRESTORED,
+                    _mapping_item_path(path, key),
+                )
                 continue
-            _reject_lossy_tuple_mapping_projections(
+            _reject_unrestored_tuple_mapping_keys(
                 item,
-                json_value[output_key],
+                restored_item,
                 _mapping_item_path(path, key),
             )
         return
@@ -69,35 +100,51 @@ def _reject_lossy_tuple_mapping_projections(
         runtime_value,
         str | bytes | bytearray,
     ):
-        if not isinstance(json_value, Sequence) or isinstance(
-            json_value,
+        if not isinstance(restored_value, Sequence) or isinstance(
+            restored_value,
             str | bytes | bytearray,
         ):
+            for index, runtime_item in enumerate(runtime_value):
+                item_path = f"{path}[{index}]" if path else f"[{index}]"
+                _reject_unrestored_tuple_mapping_keys(
+                    runtime_item,
+                    _UNRESTORED,
+                    item_path,
+                )
             return
-        for index, (runtime_item, json_item) in enumerate(
-            zip(runtime_value, json_value, strict=False),
+        for index, (runtime_item, restored_item) in enumerate(
+            zip(runtime_value, restored_value, strict=False),
         ):
             item_path = f"{path}[{index}]" if path else f"[{index}]"
-            _reject_lossy_tuple_mapping_projections(
+            _reject_unrestored_tuple_mapping_keys(
                 runtime_item,
-                json_item,
+                restored_item,
                 item_path,
             )
 
 
-def _matching_output_key(
-    output: Mapping[Any, Any],
+def _matching_restored_key(
+    restored: Mapping[Any, Any] | None,
     runtime_key: Any,
     projected_key: str,
-) -> Any | None:
+) -> Any:
+    if restored is None:
+        return _UNRESTORED
     try:
-        if runtime_key in output:
+        if runtime_key in restored:
             return runtime_key
     except TypeError:
         pass
-    if projected_key in output:
+    if projected_key in restored:
         return projected_key
-    return None
+    return _UNRESTORED
+
+
+def _values_equal(left: Any, right: Any) -> bool:
+    try:
+        return bool(left == right)
+    except Exception:
+        return False
 
 
 def _reject_visible_tuple_mapping_keys_for_node(node: Any, path: str) -> None:
