@@ -25,11 +25,13 @@ VERIFIED_ACTION_PINS = {
     "pypa/gh-action-pypi-publish": ("cef221092ed1bacb1cc03d23a2d87d1d172e277b", "v1.14.0"),
 }
 _EXTERNAL_ACTION_USE = re.compile(
-    r"^(?P<repository>[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)@(?P<ref>[^@\s]+)$"
+    r"^(?P<action_id>[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+"
+    r"(?:/[A-Za-z0-9_.-]+)*)@(?P<ref>[^@\s]+)$"
 )
 _EXTERNAL_ACTION_SOURCE_LINE = re.compile(
     r"^\s*-?\s*uses:\s*"
-    r"(?P<repository>[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)@(?P<ref>[^@\s]+)"
+    r"(?P<action_id>[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+"
+    r"(?:/[A-Za-z0-9_.-]+)*)@(?P<ref>[^@\s]+)"
     r"\s+#\s+(?P<version>v\d+\.\d+\.\d+)\s*$"
 )
 
@@ -38,7 +40,7 @@ def _parse_external_action_use(uses: str) -> tuple[str, str] | None:
     match = _EXTERNAL_ACTION_USE.fullmatch(uses)
     if match is None:
         return None
-    return match["repository"], match["ref"]
+    return match["action_id"], match["ref"]
 
 
 def _assert_verified_action_pin(uses: str, source_line: str) -> None:
@@ -47,10 +49,10 @@ def _assert_verified_action_pin(uses: str, source_line: str) -> None:
 
     assert parsed_use is not None
     assert source_match is not None
-    repository, ref = parsed_use
-    assert (source_match["repository"], source_match["ref"]) == parsed_use
-    assert repository in VERIFIED_ACTION_PINS
-    assert (ref, source_match["version"]) == VERIFIED_ACTION_PINS[repository]
+    action_id, ref = parsed_use
+    assert (source_match["action_id"], source_match["ref"]) == parsed_use
+    assert action_id in VERIFIED_ACTION_PINS
+    assert (ref, source_match["version"]) == VERIFIED_ACTION_PINS[action_id]
 
 
 def _collect_pytest_count(args: list[str]) -> int:
@@ -359,6 +361,13 @@ def test_workflows_persist_checkout_safely_and_pin_external_actions() -> None:
         )
     assert _parse_external_action_use(f"./local-action@{'a' * 40}") is None
     assert _parse_external_action_use(f"docker://example.invalid/action@{'a' * 40}") is None
+    unknown_subdirectory_uses = f"github/codeql-action/init@{'a' * 40}"
+    assert _parse_external_action_use(unknown_subdirectory_uses) is not None
+    with pytest.raises(AssertionError):
+        _assert_verified_action_pin(
+            unknown_subdirectory_uses,
+            f"      - uses: {unknown_subdirectory_uses} # v3.0.0",
+        )
 
     for workflow_name, expected_checkout_count in expected_checkout_counts.items():
         path = ROOT / ".github" / "workflows" / workflow_name
