@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { UnionNodeData } from "@/api/schemas";
 import { useApplyMutation } from "@/api/mutations";
+import { useOperationPending } from "@/api/operationCoordinator";
 import { Description } from "@/components/form/chrome/Description";
 import {
   FieldError,
@@ -25,6 +26,7 @@ export function UnionField({
   path,
 }: { node: UnionNodeData; path: string }) {
   const mutation = useApplyMutation();
+  const operationPending = useOperationPending();
   const flags = useFormFlags();
   const readonlyVariant = hasReadonlyUnder(flags, path);
   const [variantError, setVariantError] = useState<string | null>(null);
@@ -74,7 +76,7 @@ export function UnionField({
               size="sm"
               aria-pressed={active}
               aria-label={`select ${node.name} variant ${shortTypeName(variantName)}`}
-              disabled={readonlyVariant}
+              disabled={operationPending || readonlyVariant}
               onClick={() => onSelect(index)}
               {...variantErrorProps}
             >

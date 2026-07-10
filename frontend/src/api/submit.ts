@@ -14,6 +14,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { z } from "zod";
 import { studioUrl } from "@/api/base";
+import { useOperationCoordinator } from "@/api/operationCoordinator";
 
 const SubmitErrorSchema = z.object({
   path: z.string(),
@@ -87,9 +88,11 @@ async function responseErrorMessage(
 }
 
 export function useSubmitTree() {
-  return useMutation({ mutationFn: submitTree });
+  const { enqueueSubmit } = useOperationCoordinator();
+  return useMutation({ mutationFn: () => enqueueSubmit(submitTree) });
 }
 
 export function useCancelEdit() {
-  return useMutation({ mutationFn: cancelEdit });
+  const { enqueueTerminal } = useOperationCoordinator();
+  return useMutation({ mutationFn: () => enqueueTerminal(cancelEdit) });
 }

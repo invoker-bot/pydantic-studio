@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { VariantStateData } from "@/api/schemas";
 import { useApplyMutation } from "@/api/mutations";
+import { useOperationPending } from "@/api/operationCoordinator";
 import {
   FieldError,
   fieldErrorControlProps,
@@ -18,6 +19,7 @@ import {
 
 export function VariantSelector({ variant }: { variant: VariantStateData }) {
   const mutation = useApplyMutation();
+  const operationPending = useOperationPending();
   const flags = useFormFlags();
   const isRootVariantReadonly = flags.readonlyPaths.size > 0;
   const [variantError, setVariantError] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export function VariantSelector({ variant }: { variant: VariantStateData }) {
         Variant
       </Label>
       <Select
-        disabled={isRootVariantReadonly}
+        disabled={operationPending || isRootVariantReadonly}
         value={variant.selected_id}
         onValueChange={(variant_id) => {
           setVariantError(null);
@@ -58,7 +60,7 @@ export function VariantSelector({ variant }: { variant: VariantStateData }) {
         <SelectTrigger
           id="variant-selector"
           aria-label="Variant"
-          disabled={isRootVariantReadonly}
+          disabled={operationPending || isRootVariantReadonly}
           {...variantErrorProps}
         >
           <SelectValue />

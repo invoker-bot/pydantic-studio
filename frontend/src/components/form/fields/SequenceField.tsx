@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { SequenceNodeData } from "@/api/schemas";
 import { useApplyMutation } from "@/api/mutations";
+import { useOperationPending } from "@/api/operationCoordinator";
 import { ContainerConstraintChips } from "@/components/form/chrome/ContainerConstraintChips";
 import { Description } from "@/components/form/chrome/Description";
 import {
@@ -27,10 +28,12 @@ export function SequenceField({
   path,
 }: { node: SequenceNodeData; path: string }) {
   const mutation = useApplyMutation();
+  const operationPending = useOperationPending();
   const flags = useFormFlags();
   const [structureError, setStructureError] = useState<string | null>(null);
   const readonlyStructure = hasReadonlyUnder(flags, path);
-  const structureDisabled = readonlyStructure || node.origin === "tuple_fixed";
+  const structureDisabled =
+    operationPending || readonlyStructure || node.origin === "tuple_fixed";
   const structureErrorPath = `${path}.structure`;
   const itemCount = node.items.length;
   const atMinLength = node.min_length !== null && itemCount <= node.min_length;

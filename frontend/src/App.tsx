@@ -5,6 +5,7 @@ import { Redo2, Undo2 } from "lucide-react";
 import { studioUrl } from "@/api/base";
 import { fetchTree } from "@/api/tree";
 import { APPLY_MUTATION_KEY, useApplyMutation } from "@/api/mutations";
+import { useOperationPending } from "@/api/operationCoordinator";
 import {
   useCancelEdit,
   useSubmitTree,
@@ -51,6 +52,7 @@ export default function App() {
   const submit = useSubmitTree();
   const cancel = useCancelEdit();
   const history = useApplyMutation();
+  const operationPending = useOperationPending();
   const [status, setStatus] = useState<Status>("editing");
   const [submitErrors, setSubmitErrors] = useState<SubmitError[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -224,8 +226,6 @@ export default function App() {
       },
     );
   };
-  const isActionPending = submit.isPending || cancel.isPending || history.isPending;
-
   return (
     <div className="grid min-h-screen grid-cols-1 gap-6 bg-white p-4 font-sans sm:p-6 lg:grid-cols-2 lg:gap-8 lg:p-8">
       <section
@@ -264,7 +264,7 @@ export default function App() {
               aria-label="Undo"
               title="Undo"
               onClick={() => handleHistoryAction("Undo", "undo")}
-              disabled={isActionPending || !data.history.can_undo}
+              disabled={operationPending || !data.history.can_undo}
             >
               <Undo2 aria-hidden="true" />
             </Button>
@@ -274,20 +274,20 @@ export default function App() {
               aria-label="Redo"
               title="Redo"
               onClick={() => handleHistoryAction("Redo", "redo")}
-              disabled={isActionPending || !data.history.can_redo}
+              disabled={operationPending || !data.history.can_redo}
             >
               <Redo2 aria-hidden="true" />
             </Button>
             <Button
               variant="outline"
               onClick={handleCancel}
-              disabled={isActionPending}
+              disabled={operationPending}
             >
               Cancel
             </Button>
             <Button
               onClick={handleSave}
-              disabled={isActionPending}
+              disabled={operationPending}
             >
               {submit.isPending ? "Saving..." : "Save"}
             </Button>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 
 import { useApplyMutation } from "@/api/mutations";
+import { useOperationPending } from "@/api/operationCoordinator";
 import type { GroupNodeData } from "@/api/schemas";
 import {
   FieldError,
@@ -53,6 +54,7 @@ function NestedGroup({
   const [expanded, setExpanded] = useState(false);
   const flags = useFormFlags();
   const mutation = useApplyMutation();
+  const operationPending = useOperationPending();
   const errored = hasErrorUnder(flags, path);
   const readonlyStructure = hasReadonlyUnder(flags, path);
   const [clearError, setClearError] = useState<string | null>(null);
@@ -96,7 +98,7 @@ function NestedGroup({
             className="m-1 h-8 w-8 shrink-0 text-zinc-500 hover:text-red-700"
             aria-label={`Clear ${node.name}`}
             title={`Clear ${node.name}`}
-            disabled={unset || readonlyStructure || mutation.isPending}
+            disabled={unset || readonlyStructure || operationPending}
             {...fieldErrorControlProps(clearError, clearErrorPath)}
             onClick={() => {
               setClearError(null);

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import type { MappingNodeData, FormNodeData } from "@/api/schemas";
 import { useApplyMutation } from "@/api/mutations";
+import { useOperationPending } from "@/api/operationCoordinator";
 import { ContainerConstraintChips } from "@/components/form/chrome/ContainerConstraintChips";
 import { Description } from "@/components/form/chrome/Description";
 import {
@@ -64,10 +65,11 @@ export function MappingField({
   path,
 }: { node: MappingNodeData; path: string }) {
   const mutation = useApplyMutation();
+  const operationPending = useOperationPending();
   const flags = useFormFlags();
   const [structureError, setStructureError] = useState<string | null>(null);
   const readonlyStructure = hasReadonlyUnder(flags, path);
-  const structureDisabled = readonlyStructure;
+  const structureDisabled = operationPending || readonlyStructure;
   const structureErrorPath = `${path}.structure`;
   const entryCount = node.entries.length;
   const atMinLength = node.min_length !== null && entryCount <= node.min_length;

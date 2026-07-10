@@ -7,6 +7,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { studioUrl } from "@/api/base";
+import { useOperationCoordinator } from "@/api/operationCoordinator";
 import { FormTreeSchema, type FormTree } from "@/api/schemas";
 
 export const APPLY_MUTATION_KEY = ["applyMutation"] as const;
@@ -104,9 +105,11 @@ async function responseErrorMessage(response: Response): Promise<string> {
 
 export function useApplyMutation() {
   const queryClient = useQueryClient();
+  const { enqueueMutation } = useOperationCoordinator();
   return useMutation({
     mutationKey: APPLY_MUTATION_KEY,
-    mutationFn: applyMutation,
+    mutationFn: (mutation: Mutation) =>
+      enqueueMutation(() => applyMutation(mutation)),
     onSuccess: (response) => {
       // Server-authoritative: replace the cached tree with what the
       // server returned. Every component using useQuery(['tree']) will
