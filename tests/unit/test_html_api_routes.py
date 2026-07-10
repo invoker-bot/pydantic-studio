@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from pydantic_studio import build_form_tree
 from pydantic_studio.renderers.html import StudioServer
@@ -66,6 +66,10 @@ class _WithFragileExcludeIf(BaseModel):
 
 class _WithAnyPayload(BaseModel):
     payload: Any = None
+
+
+class _WithSecret(BaseModel):
+    api_key: SecretStr = SecretStr("default-api-secret")
 
 
 class _WithUnsupportedCallbackList(BaseModel):
@@ -136,6 +140,71 @@ def test_state_changing_routes_require_csrf_token() -> None:
     assert server.tree.to_python()["name"] == "before"
     assert server.session.outcome is None
     assert server.last_heartbeat_ts is None
+
+
+def test_api_tree_and_mutation_responses_never_expose_existing_secrets() -> None:
+    server = StudioServer(
+        tree=build_form_tree(
+            _WithSecret,
+            existing={"api_key": SecretStr("existing-api-secret")},
+        )
+    )
+    client = studio_test_client(server)
+
+    initial = client.get("/api/tree")
+    mutation = client.post(
+        "/api/mutations",
+        json={"op": "set_value", "path": "api_key", "value": "replacement-secret"},
+    )
+
+    assert initial.status_code == 200
+    assert mutation.status_code == 200
+    for response in (initial, mutation):
+        body = response.json()
+        encoded = response.text
+        assert "existing-api-secret" not in encoded
+        assert "default-api-secret" not in encoded
+        assert "replacement-secret" not in encoded
+        tree_payload = body.get("tree", body)
+        field = tree_payload["root"]["fields"][0]
+        assert field["value"] is None
+        assert field["default"] is None
+        assert field["has_value"] is True
+        assert "existing-api-secret" not in tree_payload["preview"]
+        assert "replacement-secret" not in tree_payload["preview"]
+    assert server.tree.root.fields[0].value == "replacement-secret"
+
+
+def test_csrf_and_reveal_switches_are_independent() -> None:
+    for csrf_protection in (False, True):
+        for reveal_secrets in (False, True):
+            server = StudioServer(
+                tree=build_form_tree(
+                    _WithSecret,
+                    existing={"api_key": SecretStr("switch-secret")},
+                ),
+                csrf_protection=csrf_protection,
+                reveal_secrets=reveal_secrets,
+            )
+            raw_client = TestClient(server.app)
+
+            without_token = raw_client.post(
+                "/api/mutations",
+                json={"op": "set_value", "path": "api_key", "value": "updated"},
+            )
+            assert without_token.status_code == (403 if csrf_protection else 200)
+
+            response = studio_test_client(server).get("/api/tree")
+            field = response.json()["root"]["fields"][0]
+            if reveal_secrets:
+                assert field["value"] == (
+                    "switch-secret" if csrf_protection else "updated"
+                )
+                assert "has_value" not in field
+            else:
+                assert field["value"] is None
+                assert field["default"] is None
+                assert field["has_value"] is True
 
 
 def test_async_request_guard_can_reject_before_mutation() -> None:
@@ -1295,6 +1364,7 @@ def test_run_html_app_signature_matches_run_app_contract() -> None:
     signature = inspect.signature(run_html_app)
     assert "readonly_paths" in signature.parameters
     assert signature.parameters["csrf_protection"].default is True
+    assert signature.parameters["reveal_secrets"].default is False
     assert signature.parameters["request_guard"].default is None
 
 

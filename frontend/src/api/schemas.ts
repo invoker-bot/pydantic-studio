@@ -193,10 +193,12 @@ export const UUIDNodeSchema = NodeBase.extend({
 
 export const SecretNodeSchema = NodeBase.extend({
   kind: z.literal("secret"),
-  // SecretStr value is plaintext; SecretBytes value is hex so arbitrary
-  // binary secrets round-trip without depending on UTF-8 decoding.
+  // Hidden wire mode sends null value/default plus has_value. The optional
+  // marker preserves compatibility with explicit legacy reveal mode, where
+  // SecretStr is plaintext and SecretBytes is lossless hex.
   value: z.string().nullable(),
   default: z.string().nullable(),
+  has_value: z.boolean().optional(),
   secret_kind: z.union([z.literal("str"), z.literal("bytes")]),
   target_type_name: z.string().nullable(),
 });

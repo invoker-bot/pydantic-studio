@@ -9,6 +9,33 @@ The CSRF token is not a bearer identity credential. Anyone who can load the
 editor shell can receive its token, so hosted applications must use a request
 guard to decide who may open or call an editor session.
 
+## Secret values on the browser wire
+
+By default, the HTML renderer never sends an existing typed `SecretStr` or
+`SecretBytes` value to the browser. Real `SecretNode` objects are serialized
+with `value: null`, `default: null`, and `has_value: true` or `false`. The YAML
+preview masks them too. Arbitrary data inside an `Any` field is not treated as
+a typed secret merely because it contains keys such as `kind`, `value`, or
+`default`.
+
+The password input is empty when a secret is configured. Leaving that empty
+input does nothing; replacing a value sends the replacement once and returns
+to the empty `configured` state. Clearing is deliberately separate: use the
+field's **clear** button, which sends an empty string. A rejected replacement
+or clear leaves the prior secret configured and reports the error.
+
+This boundary protects responses from `/api/tree` and `/api/mutations`; it
+does not encrypt the request body containing a new replacement. Only expose an
+editor over HTTPS and only after the host request guard has admitted a valid
+editing session.
+
+!!! warning "Secrets remain plaintext in authoritative storage"
+
+    The server-side `FormTree`, its in-memory undo snapshots, and FormTree
+    draft JSON retain plaintext secret values. Browser redaction does not
+    encrypt memory or files. See [Draft storage](drafts.md) and use drafts only
+    on trusted local storage.
+
 ## Host authentication
 
 Pass a synchronous guard when the host already has request-local authentication:
@@ -79,3 +106,14 @@ The repository's loopback-only Vite development helper uses this switch
 because Vite serves its own `index.html` and cannot receive the runtime token
 injected by `StudioServer`. Packaged and mounted applications stay protected
 by default; do not copy that development setting into a hosted deployment.
+
+Secret wire compatibility has a separate switch. Pass
+`reveal_secrets=True` to `StudioServer`, `mount_html_app`, `run_html_app`,
+`StudioEmbedManager`, or `mount_embed_app` to restore the exact legacy shape:
+plaintext `value` and `default`, with no `has_value` field. This opt-in can
+expose secrets to browser code, extensions, logs, and debugging tools; use it
+only for a short migration on trusted clients.
+
+`csrf_protection` and `reveal_secrets` are independent. Disabling CSRF never
+reveals secrets, and enabling legacy secret reveal never disables CSRF or the
+host request guard.

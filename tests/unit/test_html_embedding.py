@@ -102,10 +102,12 @@ def test_mount_html_app_propagates_security_options() -> None:
         "/studio",
         tree=build_form_tree(_Schema),
         csrf_protection=False,
+        reveal_secrets=True,
         request_guard=guard,
     )
 
     assert server.csrf_protection is False
+    assert server.reveal_secrets is True
     assert server.request_guard is guard
     response = TestClient(host).get("/studio/")
     assert response.status_code == 401

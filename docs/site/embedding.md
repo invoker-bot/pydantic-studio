@@ -54,6 +54,26 @@ from that session's injected runtime configuration. Existing direct clients
 can temporarily opt into `csrf_protection=False` while migrating, but the
 request guard remains active even when CSRF protection is disabled.
 
+Existing typed secret values are redacted from browser payloads by default.
+Legacy clients that still require plaintext can opt in independently:
+
+```python
+server = mount_html_app(
+    app,
+    "/studio",
+    tree=build_form_tree(Settings),
+    request_guard=require_operator,
+    csrf_protection=True,
+    reveal_secrets=True,  # temporary legacy migration only
+)
+```
+
+The two flags are independent; `reveal_secrets=True` does not weaken CSRF or
+the request guard. It does expose plaintext to the browser and should be
+removed after migration. Server memory, snapshots, and draft JSON remain
+plaintext even under the default redacted browser mode. See
+[Web security](security.md) and [Draft storage](drafts.md).
+
 ## Textual Embedding
 
 Textual applications can push `StudioScreen` with an `EditSession`:

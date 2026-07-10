@@ -144,6 +144,12 @@ def fastapi_url() -> Iterator[str]:
 
 
 @pytest.fixture
+def legacy_reveal_url() -> Iterator[str]:
+    with _serve_demo(reveal_secrets=True) as url:
+        yield url
+
+
+@pytest.fixture
 def readonly_notifier_address_url() -> Iterator[str]:
     with _serve_demo(readonly_paths={"notifier.address"}) as url:
         yield url
@@ -228,10 +234,17 @@ def _build_demo_tree(existing_overrides: dict[str, object] | None = None):
 def _serve_demo(
     readonly_paths: Iterable[str] = (),
     existing_overrides: dict[str, object] | None = None,
+    *,
+    reveal_secrets: bool = False,
 ) -> Iterator[str]:
     port = _find_free_port()
     tree = _build_demo_tree(existing_overrides)
-    server = StudioServer(tree=tree, save_path=None, readonly_paths=readonly_paths)
+    server = StudioServer(
+        tree=tree,
+        save_path=None,
+        readonly_paths=readonly_paths,
+        reveal_secrets=reveal_secrets,
+    )
     config = uvicorn.Config(
         server.app,
         host="127.0.0.1",

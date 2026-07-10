@@ -25,7 +25,8 @@ def test_spa_sends_one_runtime_csrf_token_for_state_changes(
     name_input = page.get_by_label("name", exact=True)
     expect(name_input).to_be_visible(timeout=5000)
     runtime_token = page.evaluate("window.__PYDANTIC_STUDIO__?.csrfToken")
-    assert isinstance(runtime_token, str) and runtime_token
+    assert isinstance(runtime_token, str)
+    assert runtime_token
 
     name_input.fill("csrf-protected")
     name_input.blur()

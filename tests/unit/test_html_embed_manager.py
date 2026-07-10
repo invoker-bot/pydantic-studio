@@ -228,7 +228,10 @@ def test_embed_sessions_have_distinct_tokens_and_propagate_security_options() ->
         raise HTTPException(status_code=401, detail="host guard")
 
     manager = StudioEmbedManager(
-        "/config-studio", csrf_protection=False, request_guard=guard
+        "/config-studio",
+        csrf_protection=False,
+        reveal_secrets=True,
+        request_guard=guard,
     )
     sid_a = manager.create_session(tree=build_form_tree(_Schema))
     sid_b = manager.create_session(tree=build_form_tree(_Schema))
@@ -237,6 +240,7 @@ def test_embed_sessions_have_distinct_tokens_and_propagate_security_options() ->
 
     assert server_a.csrf_token != server_b.csrf_token
     assert server_a.csrf_protection is False
+    assert server_a.reveal_secrets is True
     assert server_a.request_guard is guard
     assert TestClient(manager.app).get(f"/s/{sid_a}/").status_code == 401
 
@@ -252,8 +256,10 @@ def test_mount_embed_app_propagates_security_options() -> None:
         host,
         "/config-studio",
         csrf_protection=False,
+        reveal_secrets=True,
         request_guard=guard,
     )
 
     assert manager.csrf_protection is False
+    assert manager.reveal_secrets is True
     assert manager.request_guard is guard

@@ -14,6 +14,9 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    SecretBytes,
+    SecretStr,
+    create_model,
     field_validator,
     model_validator,
 )
@@ -54,6 +57,19 @@ class _Outer(BaseModel):
     primary: _Inner
     tags: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
+
+
+class _SecretGroup(BaseModel):
+    token: SecretStr = SecretStr("nested-default")
+
+
+class _SecretWireSchema(BaseModel):
+    direct: SecretStr = SecretStr("direct-default")
+    nested: _SecretGroup = Field(default_factory=_SecretGroup)
+    items: list[SecretStr] = Field(default_factory=list)
+    mapping: dict[SecretStr, SecretBytes] = Field(default_factory=dict)
+    selected: SecretStr | int = 0
+    payload: Any = None
 
 
 class _OptionalOuter(BaseModel):
@@ -403,6 +419,77 @@ def test_tree_to_json_returns_schema_name_and_root() -> None:
     assert field_kinds == {"name": "string", "workers": "int"}
 
 
+def test_tree_to_json_redacts_secret_values_and_defaults_by_default() -> None:
+    any_secret_shape = {
+        "kind": "secret",
+        "value": "any-value-must-survive",
+        "default": "any-default-must-survive",
+    }
+    tree = build_form_tree(
+        _SecretWireSchema,
+        existing={
+            "direct": SecretStr("direct-value"),
+            "nested": {"token": SecretStr("nested-value")},
+            "items": [SecretStr("sequence-value")],
+            "mapping": {
+                SecretStr("mapping-key-value"): SecretBytes(b"mapping-value")
+            },
+            "selected": SecretStr("union-value"),
+            "payload": any_secret_shape,
+        },
+    )
+
+    data = tree_to_json(tree)
+    fields = {field["name"]: field for field in data["root"]["fields"]}
+    secret_nodes = [
+        fields["direct"],
+        fields["nested"]["fields"][0],
+        fields["items"]["items"][0],
+        fields["mapping"]["entries"][0][0],
+        fields["mapping"]["entries"][0][1],
+        fields["selected"]["selected"],
+    ]
+
+    assert all(node["value"] is None for node in secret_nodes)
+    assert all(node["default"] is None for node in secret_nodes)
+    assert all(node["has_value"] is True for node in secret_nodes)
+    assert fields["payload"]["value"] == any_secret_shape
+    for plaintext in (
+        "direct-value",
+        "direct-default",
+        "nested-value",
+        "nested-default",
+        "sequence-value",
+        "mapping-key-value",
+        b"mapping-value".hex(),
+        "union-value",
+    ):
+        assert plaintext not in json.dumps(data)
+
+
+def test_tree_to_json_reveal_secrets_restores_legacy_secret_shape() -> None:
+    tree = build_form_tree(
+        _SecretWireSchema,
+        existing={"direct": SecretStr("direct-value")},
+    )
+
+    data = tree_to_json(tree, reveal_secrets=True)
+    direct = next(field for field in data["root"]["fields"] if field["name"] == "direct")
+
+    assert direct == {
+        "name": "direct",
+        "description": None,
+        "required": False,
+        "error": None,
+        "kind": "secret",
+        "value": "direct-value",
+        "default": "direct-default",
+        "secret_kind": "str",
+        "target_type_name": "pydantic.types.SecretStr",
+    }
+    assert "has_value" not in direct
+
+
 def test_tree_to_json_excludes_internal_formtree_fields_and_keeps_group_state() -> None:
     tree = build_form_tree(_Outer)
     # Seed a snapshot so we can verify it's stripped.
@@ -613,6 +700,51 @@ def test_tree_to_json_includes_non_stateful_mapping_key_descriptor() -> None:
     assert tree.cursor == cursor
     assert tree.model_dump_json(exclude={"schema_class"}) == before
     assert "key_descriptor" not in before
+
+
+@pytest.mark.parametrize(
+    ("secret_type", "secret_default", "wire_value"),
+    [
+        (SecretStr, SecretStr("descriptor-secret"), "descriptor-secret"),
+        (
+            SecretBytes,
+            SecretBytes(b"descriptor-secret-bytes"),
+            b"descriptor-secret-bytes".hex(),
+        ),
+    ],
+    ids=("str", "bytes"),
+)
+def test_tree_to_json_redacts_secret_mapping_key_descriptor_default(
+    secret_type: type,
+    secret_default: SecretStr | SecretBytes,
+    wire_value: str,
+) -> None:
+    from pydantic.warnings import UnsupportedFieldAttributeWarning
+
+    with pytest.warns(UnsupportedFieldAttributeWarning, match="default"):
+        key_type = Annotated[secret_type, Field(default=secret_default)]
+        secret_key_mapping = create_model(
+            "SecretKeyMapping",
+            values=(dict[key_type, str], Field(default_factory=dict)),
+        )
+
+    tree = build_form_tree(secret_key_mapping)
+    data = tree_to_json(tree)
+    values = data["root"]["fields"][0]
+    descriptor = values["key_descriptor"]
+
+    assert descriptor["kind"] == "secret"
+    assert descriptor["value"] is None
+    assert descriptor["default"] is None
+    assert descriptor["has_value"] is True
+    assert wire_value not in json.dumps(data)
+
+    legacy = tree_to_json(tree, reveal_secrets=True)["root"]["fields"][0][
+        "key_descriptor"
+    ]
+    assert legacy["value"] == wire_value
+    assert legacy["default"] == wire_value
+    assert "has_value" not in legacy
 
 
 def test_mapping_key_descriptor_uses_tree_registry() -> None:
@@ -2773,6 +2905,22 @@ def test_dispatch_set_value_secret_bytes_coerces_hex_string() -> None:
     )
     assert result.ok is True
     assert tree.root.find("key").value == b"\xde\xad\xbe\xef"
+
+
+def test_dispatch_set_value_secret_bytes_coerces_explicit_clear_to_empty_bytes() -> None:
+    from pydantic import BaseModel, SecretBytes
+
+    class M(BaseModel):
+        key: SecretBytes = SecretBytes(b"configured")
+
+    tree = build_form_tree(M, existing={"key": SecretBytes(b"configured")})
+    result = dispatch_mutation(
+        tree, {"op": "set_value", "path": "key", "value": ""}
+    )
+
+    assert result.ok is True
+    assert tree.root.find("key").value == b""
+    assert tree_to_json(tree)["root"]["fields"][0]["has_value"] is False
 
 
 def test_dispatch_set_value_secret_str_passes_through_unchanged() -> None:

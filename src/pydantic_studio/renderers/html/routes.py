@@ -32,7 +32,7 @@ _MISSING_READONLY_PATH = object()
 def _tree_payload(server: StudioServer) -> dict[str, object]:
     from pydantic_studio.renderers.html.serialize import tree_to_json
 
-    payload = tree_to_json(server.tree)
+    payload = tree_to_json(server.tree, reveal_secrets=server.reveal_secrets)
     history = payload["history"]
     if isinstance(history, dict):
         history["can_undo"] = bool(history["can_undo"]) and (

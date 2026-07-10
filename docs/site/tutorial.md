@@ -47,6 +47,14 @@ The tree is a Pydantic-validated hierarchy mirroring `AppSettings`'s
 fields. Each leaf is a typed Node (`StringNode`, `IntNode`, `UrlNode`,
 `SecretNode`, etc.).
 
+!!! warning "Choose secret storage deliberately"
+
+    `SecretNode` values are plaintext in the server tree, undo snapshots, and
+    FormTree draft JSON. The browser hides existing typed secrets by default,
+    but that does not encrypt server memory or drafts. Keep drafts on trusted
+    local storage and review [Web security](security.md) and
+    [Draft storage](drafts.md) before editing production credentials.
+
 ## 3. Mutate via path-addressed API
 
 ```python

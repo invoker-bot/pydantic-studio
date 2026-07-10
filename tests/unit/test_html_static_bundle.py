@@ -138,6 +138,33 @@ def test_frontend_node_schema_strictly_covers_backend_node_kinds() -> None:
     assert "[extra: string]" not in schema
 
 
+def test_frontend_secret_redaction_contract_is_in_source_and_bundle() -> None:
+    schema = (ROOT / "frontend" / "src" / "api" / "schemas.ts").read_text(
+        encoding="utf-8"
+    )
+    secret_field = (
+        ROOT
+        / "frontend"
+        / "src"
+        / "components"
+        / "form"
+        / "fields"
+        / "SecretField.tsx"
+    ).read_text(encoding="utf-8")
+    bundled_js = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((HTML_RENDERER_DIR / "static" / "dist" / "assets").glob("*.js"))
+    )
+
+    assert "has_value: z.boolean().optional()," in schema
+    assert "node.has_value !== undefined" in secret_field
+    assert "node.has_value ?? node.value !== null" in secret_field
+    assert 'placeholder={hidden && configured ? "configured"' in secret_field
+    assert "aria-label={`clear ${node.name}`}" in secret_field
+    for marker in ("has_value", "configured", "clear "):
+        assert marker in bundled_js
+
+
 def test_frontend_tree_schema_rejects_extra_top_level_fields() -> None:
     schema = (ROOT / "frontend" / "src" / "api" / "schemas.ts").read_text(
         encoding="utf-8"

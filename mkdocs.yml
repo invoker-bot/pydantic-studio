@@ -29,6 +29,7 @@ nav:
   - Tutorial: tutorial.md
   - Embedding: embedding.md
   - Web security: security.md
+  - Draft storage: drafts.md
   - Release: release.md
   - Architecture: architecture.md
   - CLI: cli.md

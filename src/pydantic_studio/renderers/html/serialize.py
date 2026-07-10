@@ -42,7 +42,7 @@ _ANY_INT_STRING_ENCODING = "int-string"
 _JSON_INTEGER_RE = re.compile(r"^-?(0|[1-9]\d*)$")
 
 
-def tree_to_json(tree: FormTree) -> dict[str, Any]:
+def tree_to_json(tree: FormTree, *, reveal_secrets: bool = False) -> dict[str, Any]:
     """Serialize a FormTree to a JSON-ready dict.
 
     The output shape mirrors §5.1 of the design spec: ``schema_name``,
@@ -51,7 +51,9 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
     ``missing_required_paths`` (the server-authoritative required
     guidance source), and ``preview`` (YAML rendering of the effective
     config values via ``render_yaml_preview``) for the SPA's live-preview
-    pane.
+    pane. By default, real runtime SecretNode values/defaults are replaced
+    with null plus ``has_value`` on this wire copy only. ``reveal_secrets``
+    restores the legacy plaintext shape without mutating the FormTree.
     """
     from pydantic_studio.renderers.html.render import render_yaml_preview
     from pydantic_studio.tree.nodes import ANY_JSON_DISPLAY_CONTEXT_KEY
@@ -61,7 +63,14 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
         exclude=_TREE_EXCLUDE,
         context={ANY_JSON_DISPLAY_CONTEXT_KEY: True},
     )
-    _attach_mapping_key_descriptors(tree.root, data["root"], tree.registry)
+    _attach_mapping_key_descriptors(
+        tree.root,
+        data["root"],
+        tree.registry,
+        reveal_secrets=reveal_secrets,
+    )
+    if not reveal_secrets:
+        _redact_secret_nodes(tree.root, data["root"])
     _strip_node_internal_fields(data["root"])
     _stringify_unsafe_int_node_values(data["root"])
     data["variant"] = (
@@ -77,10 +86,64 @@ def tree_to_json(tree: FormTree) -> dict[str, Any]:
     return _json_safe_non_finite(data)
 
 
+def _redact_secret_nodes(runtime_node: Any, wire_node: dict[str, Any]) -> None:
+    """Redact real runtime SecretNode values from the browser wire tree."""
+    from pydantic_studio.tree.nodes import (
+        GroupNode,
+        MappingNode,
+        SecretNode,
+        SequenceNode,
+        UnionNode,
+    )
+
+    if isinstance(runtime_node, SecretNode):
+        wire_node["value"] = None
+        wire_node["default"] = None
+        wire_node["has_value"] = bool(runtime_node.value)
+        return
+
+    if isinstance(runtime_node, GroupNode):
+        for runtime_child, wire_child in zip(
+            runtime_node.fields,
+            wire_node["fields"],
+            strict=True,
+        ):
+            _redact_secret_nodes(runtime_child, wire_child)
+        return
+
+    if isinstance(runtime_node, SequenceNode):
+        for runtime_child, wire_child in zip(
+            runtime_node.items,
+            wire_node["items"],
+            strict=True,
+        ):
+            _redact_secret_nodes(runtime_child, wire_child)
+        return
+
+    if isinstance(runtime_node, MappingNode):
+        for runtime_entry, wire_entry in zip(
+            runtime_node.entries,
+            wire_node["entries"],
+            strict=True,
+        ):
+            for runtime_child, wire_child in zip(
+                runtime_entry,
+                wire_entry,
+                strict=True,
+            ):
+                _redact_secret_nodes(runtime_child, wire_child)
+        return
+
+    if isinstance(runtime_node, UnionNode) and runtime_node.selected is not None:
+        _redact_secret_nodes(runtime_node.selected, wire_node["selected"])
+
+
 def _attach_mapping_key_descriptors(
     runtime_node: Any,
     wire_node: dict[str, Any],
     registry: Registry,
+    *,
+    reveal_secrets: bool,
 ) -> None:
     """Attach fresh mapping-key editor nodes without changing tree state."""
     from pydantic_studio.exceptions import NoBuilderError
@@ -111,7 +174,14 @@ def _attach_mapping_key_descriptors(
                 mode="json",
                 context={ANY_JSON_DISPLAY_CONTEXT_KEY: True},
             )
-            _attach_mapping_key_descriptors(key_node, key_descriptor, registry)
+            _attach_mapping_key_descriptors(
+                key_node,
+                key_descriptor,
+                registry,
+                reveal_secrets=reveal_secrets,
+            )
+            if not reveal_secrets:
+                _redact_secret_nodes(key_node, key_descriptor)
             wire_node["key_descriptor"] = key_descriptor
             wire_node["key_descriptor_error"] = None
         for runtime_entry, wire_entry in zip(
@@ -124,7 +194,12 @@ def _attach_mapping_key_descriptors(
                 wire_entry,
                 strict=True,
             ):
-                _attach_mapping_key_descriptors(runtime_child, wire_child, registry)
+                _attach_mapping_key_descriptors(
+                    runtime_child,
+                    wire_child,
+                    registry,
+                    reveal_secrets=reveal_secrets,
+                )
         return
 
     if isinstance(runtime_node, GroupNode):
@@ -133,7 +208,12 @@ def _attach_mapping_key_descriptors(
             wire_node["fields"],
             strict=True,
         ):
-            _attach_mapping_key_descriptors(runtime_child, wire_child, registry)
+            _attach_mapping_key_descriptors(
+                runtime_child,
+                wire_child,
+                registry,
+                reveal_secrets=reveal_secrets,
+            )
         return
 
     if isinstance(runtime_node, SequenceNode):
@@ -142,7 +222,12 @@ def _attach_mapping_key_descriptors(
             wire_node["items"],
             strict=True,
         ):
-            _attach_mapping_key_descriptors(runtime_child, wire_child, registry)
+            _attach_mapping_key_descriptors(
+                runtime_child,
+                wire_child,
+                registry,
+                reveal_secrets=reveal_secrets,
+            )
         return
 
     if isinstance(runtime_node, UnionNode) and runtime_node.selected is not None:
@@ -150,6 +235,7 @@ def _attach_mapping_key_descriptors(
             runtime_node.selected,
             wire_node["selected"],
             registry,
+            reveal_secrets=reveal_secrets,
         )
 
 

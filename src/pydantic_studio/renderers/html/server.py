@@ -51,6 +51,8 @@ class StudioServer:
     Args:
         tree: the FormTree to edit.
         save_path: optional path to write to on /submit.
+        reveal_secrets: expose the legacy plaintext SecretNode wire shape.
+            Leave disabled unless a trusted legacy client requires migration.
     """
 
     def __init__(
@@ -64,6 +66,7 @@ class StudioServer:
         session_id: str | None = None,
         *,
         csrf_protection: bool = True,
+        reveal_secrets: bool = False,
         request_guard: RequestGuard | None = None,
     ) -> None:
         _reject_session_parameter_conflicts(
@@ -85,6 +88,7 @@ class StudioServer:
         self.base_path = normalize_base_path(base_path)
         self.session_id = session_id
         self.csrf_protection = csrf_protection
+        self.reveal_secrets = reveal_secrets
         self.request_guard = request_guard
         self._csrf_token = secrets.token_urlsafe(32)
         self.app = FastAPI()
@@ -210,6 +214,7 @@ def mount_html_app(
     readonly_paths: Iterable[str] = (),
     session: EditSession | None = None,
     csrf_protection: bool = True,
+    reveal_secrets: bool = False,
     request_guard: RequestGuard | None = None,
 ) -> StudioServer:
     """Mount pydantic-studio into a Starlette-compatible ASGI host."""
@@ -225,6 +230,7 @@ def mount_html_app(
         session=session,
         base_path=base_path,
         csrf_protection=csrf_protection,
+        reveal_secrets=reveal_secrets,
         request_guard=request_guard,
     )
     mount(base_path or "/", server.app)
@@ -238,6 +244,7 @@ def run_html_app(
     readonly_paths: Iterable[str] = (),
     *,
     csrf_protection: bool = True,
+    reveal_secrets: bool = False,
     request_guard: RequestGuard | None = None,
 ):
     """Launch the HTML renderer. Blocks until /submit, /cancel, or heartbeat timeout.
@@ -267,6 +274,7 @@ def run_html_app(
         heartbeat_timeout_seconds=heartbeat_timeout_seconds,
         readonly_paths=readonly_paths,
         csrf_protection=csrf_protection,
+        reveal_secrets=reveal_secrets,
         request_guard=request_guard,
     )
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

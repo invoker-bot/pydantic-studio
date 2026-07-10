@@ -123,6 +123,13 @@ The `tree.draft` module persists the full tree to
 commands check for a newer draft via `find_draft()` +
 `draft_newer_than()` and prompt to resume.
 
+This canonical-state boundary is also the secret boundary. Typed secret values
+remain plaintext in the live `FormTree`, snapshots, and draft JSON so that
+validation, undo, and resume work. The HTML renderer creates a separate wire
+view that redacts only real runtime `SecretNode` objects and masks preview
+output; it never rewrites the authoritative tree. See
+[Web security](security.md) and [Draft storage](drafts.md).
+
 ## Validation
 
 Field-level validation runs on every mutation via

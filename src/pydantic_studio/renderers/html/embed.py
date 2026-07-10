@@ -78,6 +78,8 @@ class StudioEmbedManager:
             before the first heartbeat, is older than this are eligible for
             :meth:`sweep_idle_sessions` to expire and close.
             ``None`` disables the idle sweep entirely.
+        reveal_secrets: expose the legacy plaintext SecretNode wire shape for
+            every managed session. Disabled by default.
     """
 
     def __init__(
@@ -86,11 +88,13 @@ class StudioEmbedManager:
         *,
         idle_ttl_seconds: float | None = _DEFAULT_IDLE_TTL_SECONDS,
         csrf_protection: bool = True,
+        reveal_secrets: bool = False,
         request_guard: RequestGuard | None = None,
     ) -> None:
         self.host_external_path = normalize_base_path(host_external_path)
         self.idle_ttl_seconds = idle_ttl_seconds
         self.csrf_protection = csrf_protection
+        self.reveal_secrets = reveal_secrets
         self.request_guard = request_guard
         self.app = FastAPI()
         self._sessions: dict[str, tuple[StudioServer, BaseRoute]] = {}
@@ -115,6 +119,7 @@ class StudioEmbedManager:
             base_path=base_path,
             session_id=session_id,
             csrf_protection=self.csrf_protection,
+            reveal_secrets=self.reveal_secrets,
             request_guard=self.request_guard,
         )
         self.app.mount(f"/s/{session_id}", server.app)
@@ -183,6 +188,7 @@ def mount_embed_app(
     *,
     idle_ttl_seconds: float | None = _DEFAULT_IDLE_TTL_SECONDS,
     csrf_protection: bool = True,
+    reveal_secrets: bool = False,
     request_guard: RequestGuard | None = None,
 ) -> StudioEmbedManager:
     """Mount a :class:`StudioEmbedManager` onto a Starlette-compatible ASGI host."""
@@ -194,6 +200,7 @@ def mount_embed_app(
         prefix,
         idle_ttl_seconds=idle_ttl_seconds,
         csrf_protection=csrf_protection,
+        reveal_secrets=reveal_secrets,
         request_guard=request_guard,
     )
     mount(prefix or "/", manager.app)
