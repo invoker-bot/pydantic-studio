@@ -61,6 +61,41 @@ jobs:
       - name: Run default tests
         run: uv run pytest -q
 
+  lowest-direct:
+    name: Python 3.11 lowest direct dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install lowest direct dependencies
+        run: >-
+          uv sync --resolution lowest-direct --all-extras
+          --no-default-groups --group test --python 3.11
+
+      - name: Verify uv environment Python
+        run: |
+          uv run --no-sync python - <<'PY'
+          import sys
+
+          assert sys.version_info[:2] == (3, 11), sys.version
+          PY
+
+      - name: Run default tests
+        run: uv run --no-sync python -m pytest -q
+
   release-gate:
     name: Browser and package gate
     runs-on: ubuntu-latest

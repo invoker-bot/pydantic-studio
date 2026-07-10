@@ -204,6 +204,43 @@ def test_workflows_install_dependencies_from_locked_resolution() -> None:
     assert "uv sync --locked --all-extras --python 3.13" in guide
 
 
+def test_ci_runs_python_311_lowest_direct_dependencies() -> None:
+    workflow = YAML(typ="safe").load(ROOT / ".github" / "workflows" / "ci.yml")
+    job = workflow["jobs"]["lowest-direct"]
+    steps = job["steps"]
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    groups = pyproject["dependency-groups"]
+
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "needs" not in job
+    assert any(
+        str(step.get("uses", "")).startswith("actions/checkout@") for step in steps
+    )
+    assert any(
+        str(step.get("uses", "")).startswith("actions/setup-python@")
+        and step.get("with", {}).get("python-version") == "3.11"
+        for step in steps
+    )
+    assert any(
+        str(step.get("uses", "")).startswith("astral-sh/setup-uv@") for step in steps
+    )
+
+    commands = [step.get("run", "") for step in steps]
+    sync = (
+        "uv sync --resolution lowest-direct --all-extras "
+        "--no-default-groups --group test --python 3.11"
+    )
+    assert sync in commands
+    assert "uv run --no-sync python -m pytest -q" in commands
+    assert any("sys.version_info[:2] == (3, 11)" in command for command in commands)
+    assert all("--locked" not in command for command in commands)
+    assert "pydantic>=2.12" in pyproject["project"]["dependencies"]
+    assert "typer>=0.19" in pyproject["project"]["dependencies"]
+    assert "textual>=7.0" in pyproject["project"]["dependencies"]
+    assert {"include-group": "test"} in groups["dev"]
+    assert {"pytest-cov", "ruff", "pyright"}.isdisjoint(groups["test"])
+
+
 def test_release_guide_uses_publish_python_environment_for_local_preflight() -> None:
     guide = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
     install = "uv sync --locked --all-extras --python 3.13"
