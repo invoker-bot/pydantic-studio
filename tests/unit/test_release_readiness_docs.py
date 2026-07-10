@@ -305,17 +305,41 @@ def test_workflows_define_concurrency_policies() -> None:
     }
 
 
-def test_workflows_do_not_persist_checkout_credentials() -> None:
-    for workflow_name in ("ci.yml", "publish.yml"):
-        workflow = YAML(typ="safe").load(ROOT / ".github" / "workflows" / workflow_name)
-        for job_name, job in workflow["jobs"].items():
-            checkout_steps = [
-                step for step in job.get("steps", []) if step.get("uses") == "actions/checkout@v4"
-            ]
-            for step in checkout_steps:
-                assert step["with"] == {
-                    "persist-credentials": False
-                }, f"{workflow_name}:{job_name} must not persist checkout credentials"
+def test_workflows_persist_checkout_safely_and_pin_external_actions() -> None:
+    expected_checkout_counts = {"ci.yml": 3, "publish.yml": 1}
+    expected_action_counts = {"ci.yml": 11, "publish.yml": 10}
+    pinned_use = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+    pinned_source_line = re.compile(
+        r"^\s*-?\s*uses:\s*[^@\s]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\s*$"
+    )
+
+    for workflow_name, expected_checkout_count in expected_checkout_counts.items():
+        path = ROOT / ".github" / "workflows" / workflow_name
+        workflow = YAML(typ="safe").load(path)
+        action_steps = [
+            (job_name, step)
+            for job_name, job in workflow["jobs"].items()
+            for step in job.get("steps", [])
+            if "uses" in step
+        ]
+        checkout_steps = [
+            (job_name, step)
+            for job_name, step in action_steps
+            if str(step["uses"]).startswith("actions/checkout@")
+        ]
+        source_action_lines = [
+            line for line in path.read_text(encoding="utf-8").splitlines() if "uses:" in line
+        ]
+
+        assert len(action_steps) == expected_action_counts[workflow_name]
+        assert len(source_action_lines) == expected_action_counts[workflow_name]
+        assert all(pinned_use.fullmatch(str(step["uses"])) for _, step in action_steps)
+        assert all(pinned_source_line.fullmatch(line) for line in source_action_lines)
+        assert len(checkout_steps) == expected_checkout_count
+        for job_name, step in checkout_steps:
+            assert step.get("with", {}).get("persist-credentials") is False, (
+                f"{workflow_name}:{job_name} must not persist checkout credentials"
+            )
 
 
 def test_dependabot_includes_required_dependency_ecosystems() -> None:
@@ -363,7 +387,7 @@ def test_publish_workflow_uses_trusted_publishing_without_api_token_secret() -> 
     publish_steps = [
         step
         for step in publish_job["steps"]
-        if step.get("uses") == "pypa/gh-action-pypi-publish@release/v1"
+        if str(step.get("uses", "")).startswith("pypa/gh-action-pypi-publish@")
     ]
     assert len(publish_steps) == 1
     assert "with" not in publish_steps[0]
@@ -414,7 +438,7 @@ def test_publish_workflow_pushes_to_piesource_independently() -> None:
     publish_steps = [
         step
         for step in publish_job["steps"]
-        if step.get("uses") == "pypa/gh-action-pypi-publish@release/v1"
+        if str(step.get("uses", "")).startswith("pypa/gh-action-pypi-publish@")
     ]
     assert len(publish_steps) == 1
     assert "continue-on-error" not in publish_steps[0]
@@ -456,7 +480,9 @@ def test_publish_workflow_uploads_release_artifact_strictly() -> None:
     build_steps = workflow["jobs"]["build"]["steps"]
 
     upload_steps = [
-        step for step in build_steps if step.get("uses") == "actions/upload-artifact@v4"
+        step
+        for step in build_steps
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
     ]
     assert len(upload_steps) == 1
     assert upload_steps[0]["with"] == {
