@@ -445,6 +445,35 @@ def test_add_entry_uses_typed_draft_key_for_int_mapping(page: Page) -> None:
         assert preview_data["ports"].keys() == {"443"}
 
 
+def test_canonical_noop_mapping_key_rename_resyncs_editor(page: Page) -> None:
+    tree = build_form_tree(_IntMappingSchema, existing={"ports": {1: "one"}})
+
+    with _serve_tree(tree) as base_url:
+        page.goto(f"{base_url}/")
+        expect(page.get_by_role("heading", name="_IntMappingSchema")).to_be_visible(
+            timeout=5000
+        )
+
+        key_input = page.get_by_label("entry key")
+        rename = page.get_by_role("button", name="confirm rename entry 1 key")
+        expect(key_input).to_have_value("1")
+        expect(rename).to_be_disabled()
+
+        key_input.fill("01")
+        expect(rename).to_be_enabled()
+        rename.click()
+
+        response = page.context.request.get(f"{base_url}/api/tree")
+        ports = next(
+            field
+            for field in response.json()["root"]["fields"]
+            if field["name"] == "ports"
+        )
+        assert ports["entries"][0][0]["value"] == 1
+        expect(key_input).to_have_value("1")
+        expect(rename).to_be_disabled()
+
+
 def test_unsupported_mapping_key_disables_add_and_announces_error(page: Page) -> None:
     tree = build_form_tree(_UnsupportedKeyMappingSchema)
 

@@ -282,6 +282,7 @@ function MappingEntry({
     descriptor === null ? null : mappingKeyDraftFromNode(keyNode, descriptor);
   const [keyDraft, setKeyDraft] = useState<MappingKeyDraft>(initialDraft);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [keyEditorRevision, setKeyEditorRevision] = useState(0);
   const keyErrorPath = `${valuePath}.key`;
   const keySubmitError = hasErrorAt(flags, keyErrorPath);
   const keyControlError = keyError ?? keyDescriptorError;
@@ -293,6 +294,7 @@ function MappingEntry({
   useEffect(() => {
     setKeyDraft(initialDraft);
     setKeyError(null);
+    setKeyEditorRevision((current) => current + 1);
   }, [keyNode, descriptor]);
 
   const onConfirmRename = () => {
@@ -308,7 +310,11 @@ function MappingEntry({
           : { new_key_choice_index: keyDraft.choiceIndex }),
       },
       {
-        onSuccess: () => setKeyError(null),
+        onSuccess: () => {
+          setKeyDraft(initialDraft);
+          setKeyError(null);
+          setKeyEditorRevision((current) => current + 1);
+        },
         onError: (error) =>
           setKeyError(error instanceof Error ? error.message : String(error)),
       },
@@ -327,7 +333,7 @@ function MappingEntry({
             <span className="text-xs font-mono">{entryKey(keyNode)}</span>
           ) : (
             <MappingKeyDraftEditor
-              key={`${entryIndex}:${entryKey(keyNode)}`}
+              key={`${entryIndex}:${entryKey(keyNode)}:${keyEditorRevision}`}
               descriptor={descriptor}
               existingKeyNodes={existingKeyNodes}
               draft={keyDraft}

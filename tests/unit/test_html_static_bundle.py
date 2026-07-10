@@ -325,6 +325,8 @@ def test_frontend_container_fields_surface_length_constraints_and_disable_bounda
     assert "disabled={removeDisabled}" in mapping_field
     assert "disabled={structureDisabled || atMinLength}" in sequence_field
     assert 'node.origin === "tuple_fixed"' in sequence_field
+    assert "keyEditorRevision" in mapping_field
+    assert "setKeyDraft(initialDraft)" in mapping_field
 
 
 def test_frontend_mutation_response_schema_validates_full_envelope() -> None:
