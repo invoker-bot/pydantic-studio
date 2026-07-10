@@ -1281,7 +1281,6 @@ test = [
     { name = "mkdocstrings", extra = ["python"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
-    { name = "pytest-playwright" },
 ]
 
 [package.metadata]
@@ -1323,7 +1322,6 @@ test = [
     { name = "mkdocstrings", extras = ["python"], specifier = ">=0.27" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "pytest-playwright", specifier = ">=0.5" },
 ]
 
 [[package]]
