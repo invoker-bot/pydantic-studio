@@ -74,6 +74,12 @@ class _WithUnsupportedCallbacks(BaseModel):
     callbacks: dict[str, Callable[[], None]]
 
 
+class _WithUnsupportedCallbackKeys(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    callbacks: dict[Callable[[], None], str]
+
+
 class _WithIntPorts(BaseModel):
     ports: dict[int, int] = Field(default_factory=dict)
 
@@ -134,6 +140,28 @@ def test_api_tree_returns_json_for_non_finite_float_defaults() -> None:
     value = next(f for f in body["root"]["fields"] if f["name"] == "value")
     assert value["value"] == "NaN"
     assert value["default"] == "NaN"
+
+
+def test_api_tree_reports_unsupported_empty_mapping_key_without_mutating_tree() -> None:
+    tree = build_form_tree(_WithUnsupportedCallbackKeys)
+    server = StudioServer(tree=tree, save_path=None)
+    client = TestClient(server.app, raise_server_exceptions=False)
+    before = tree.model_dump_json(exclude={"schema_class"})
+    cursor = tree.cursor
+
+    response = client.get("/api/tree")
+
+    assert response.status_code == 200
+    callbacks = next(
+        field for field in response.json()["root"]["fields"] if field["name"] == "callbacks"
+    )
+    assert callbacks["entries"] == []
+    assert callbacks["key_descriptor"] is None
+    assert "No NodeBuilder registered" in callbacks["key_descriptor_error"]
+    assert "collections.abc.Callable[[], None]" in callbacks["key_descriptor_error"]
+    assert tree.snapshots == []
+    assert tree.cursor == cursor
+    assert tree.model_dump_json(exclude={"schema_class"}) == before
 
 
 def test_api_tree_exception_returns_json_detail(

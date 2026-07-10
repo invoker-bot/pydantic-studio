@@ -593,6 +593,7 @@ def test_tree_to_json_includes_non_stateful_mapping_key_descriptor() -> None:
     labels = next(field for field in data["root"]["fields"] if field["name"] == "labels")
     descriptor = labels["key_descriptor"]
     assert labels["entries"] == []
+    assert labels["key_descriptor_error"] is None
     assert descriptor["kind"] == "uuid"
     assert descriptor["name"] == "key"
     assert "nullable" not in descriptor

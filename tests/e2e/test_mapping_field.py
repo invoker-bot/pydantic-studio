@@ -7,12 +7,13 @@ from __future__ import annotations
 import socket
 import threading
 import time as _time
+from collections.abc import Callable
 from contextlib import closing, contextmanager
 from typing import TYPE_CHECKING, Annotated
 
 import uvicorn
 from playwright.sync_api import Page, expect
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from ruamel.yaml import YAML
 
 from pydantic_studio import StudioServer, build_form_tree
@@ -29,6 +30,12 @@ class _ConstrainedKeyMappingSchema(BaseModel):
     limits: dict[Annotated[str, Field(min_length=2)], int] = Field(
         default_factory=dict
     )
+
+
+class _UnsupportedKeyMappingSchema(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    callbacks: dict[Callable[[], None], str]
 
 
 def _find_free_port() -> int:
@@ -234,6 +241,24 @@ def test_add_entry_uses_typed_default_key_for_int_mapping(page: Page) -> None:
         expect(preview).to_contain_text("443", timeout=5000)
         preview_data = YAML(typ="safe").load(preview.inner_text())
         assert preview_data["ports"].keys() == {"443"}
+
+
+def test_unsupported_mapping_key_disables_add_and_announces_error(page: Page) -> None:
+    tree = build_form_tree(_UnsupportedKeyMappingSchema)
+
+    with _serve_tree(tree) as base_url:
+        page.goto(f"{base_url}/")
+        expect(
+            page.get_by_role("heading", name="_UnsupportedKeyMappingSchema")
+        ).to_be_visible(timeout=5000)
+
+        add_button = page.get_by_role("button", name="add callbacks entry")
+        expect(add_button).to_be_disabled()
+        describedby = add_button.get_attribute("aria-describedby")
+        assert describedby is not None
+        alert = page.locator(f'[id="{describedby}"]')
+        expect(alert).to_have_attribute("role", "alert")
+        expect(alert).to_contain_text("No NodeBuilder registered")
 
 
 def test_readonly_mapping_descendant_disables_structural_controls(

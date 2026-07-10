@@ -22,6 +22,9 @@ Playwright, pytest
 - Cancel waits for earlier operations but remains available after a mutation
   rejection.
 - Mapping-key descriptors never enter `entries`, snapshots, or drafts.
+- Unsupported mapping-key descriptors are represented as
+  `key_descriptor: null` plus a human-readable `key_descriptor_error`; Web
+  tree loading and existing entry traversal must remain available.
 - Mapping descriptor construction must use `FormTree.registry` from core Task 2;
   it must not call `default_registry()`.
 - Session clocks use `time.monotonic()` only; expired outcomes remain
@@ -205,13 +208,22 @@ the tree-local builder through a default-registry lookup.
 
 For each runtime `MappingNode`, resolve `key_annotation`, build one key node via
 `tree.registry.find(key_type)` and `field_info_from_annotation(key_type)`, set
-its name to `key`, and dump it beside `entries` as `key_descriptor`.
+its name to `key`, and dump it beside `entries` as `key_descriptor`. If
+annotation resolution, field-info construction, registry lookup, or builder
+construction raises `NoBuilderError`, `TypeError`, or `ValueError`, emit
+`key_descriptor: null` and the exception text as `key_descriptor_error`
+instead of failing the tree response. Supported mappings emit a descriptor and
+`key_descriptor_error: null`.
 
 Traverse runtime nodes and wire dictionaries in parallel through group fields,
 sequence items, mapping entry pairs, and the selected union child. Sanitize the
 descriptor with the existing internal-field removal, unsafe-integer conversion,
-and non-finite conversion helpers. Add `key_descriptor: FormNodeData` to the
-strict TypeScript mapping schema. Do not mutate the runtime `MappingNode`.
+and non-finite conversion helpers. Add
+`key_descriptor: FormNodeData | null` and
+`key_descriptor_error: string | null` to the strict TypeScript mapping schema.
+Disable key creation and rename controls, and associate the displayed error
+with them, when the descriptor is unavailable. Do not mutate the runtime
+`MappingNode`.
 
 - [ ] **Step 4: Verify and commit**
 
@@ -244,7 +256,7 @@ rtk git commit -m "feat(web): describe mapping key editors"
 **Interfaces:**
 - `MappingKeyDraft` is null or an object with `value: unknown` and optional
   `choiceIndex: number`.
-- `MappingKeyDraftEditor` receives descriptor, existing key nodes, draft,
+- `MappingKeyDraftEditor` receives a nullable descriptor, existing key nodes, draft,
   `onChange`, and disabled state.
 - `add_entry.key` and `rename_key.new_key` become unknown wire values and gain
   optional `key_choice_index` and `new_key_choice_index` respectively.
@@ -283,6 +295,10 @@ for an array. Confirmation has aria-label `confirm add <mapping name> entry`.
 Disable it for incomplete, pending, read-only, or max-length states. Close and
 clear after success; retain draft and error after failure. Remove
 `nextDefaultKey`.
+
+If `key_descriptor` is null, do not open a draft or send add/rename mutations;
+keep the controls disabled and render `key_descriptor_error` as their
+associated explanation.
 
 - [ ] **Step 4: Verify and commit**
 
@@ -418,4 +434,3 @@ rtk git add frontend/src src/pydantic_studio/renderers/html/static/dist \
   tests/e2e/test_heartbeat.py
 rtk git commit -m "fix(web): recover heartbeat after tab visibility changes"
 ```
-

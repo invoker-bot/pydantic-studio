@@ -71,6 +71,8 @@ export function MappingField({
   const readonlyStructure = hasReadonlyUnder(flags, path);
   const structureDisabled = operationPending || readonlyStructure;
   const structureErrorPath = `${path}.structure`;
+  const keyDescriptorErrorPath = `${path}.key_descriptor`;
+  const keyDescriptorUnavailable = node.key_descriptor === null;
   const entryCount = node.entries.length;
   const atMinLength = node.min_length !== null && entryCount <= node.min_length;
   const atMaxLength = node.max_length !== null && entryCount >= node.max_length;
@@ -78,6 +80,10 @@ export function MappingField({
   const structuralErrorProps = fieldErrorControlProps(
     structureError,
     structureErrorPath,
+  );
+  const keyDescriptorErrorProps = fieldErrorControlProps(
+    node.key_descriptor_error,
+    keyDescriptorErrorPath,
   );
   const onStructureError = (e: unknown) =>
     setStructureError(e instanceof Error ? e.message : String(e));
@@ -117,7 +123,9 @@ export function MappingField({
             onRemove={() => onRemove(index)}
             removeDisabled={structureDisabled || atMinLength}
             removeErrorProps={structuralErrorProps}
-            keyDisabled={structureDisabled}
+            keyDisabled={structureDisabled || keyDescriptorUnavailable}
+            keyDescriptorError={node.key_descriptor_error}
+            keyDescriptorErrorPath={keyDescriptorErrorPath}
           />
         ))}
         <Button
@@ -125,15 +133,21 @@ export function MappingField({
           variant="outline"
           size="sm"
           className="w-full border-dashed text-zinc-500"
-          disabled={structureDisabled || atMaxLength}
+          disabled={structureDisabled || atMaxLength || keyDescriptorUnavailable}
           onClick={onAdd}
           aria-label={`add ${node.name} entry`}
-          {...structuralErrorProps}
+          {...(node.key_descriptor_error
+            ? keyDescriptorErrorProps
+            : structuralErrorProps)}
         >
           + Add Entry
         </Button>
       </div>
       <FieldError message={structureError} path={structureErrorPath} />
+      <FieldError
+        message={node.key_descriptor_error}
+        path={keyDescriptorErrorPath}
+      />
       <FieldError message={node.error} />
     </FieldRow>
   );
@@ -149,6 +163,8 @@ function MappingEntry({
   removeDisabled,
   removeErrorProps,
   keyDisabled,
+  keyDescriptorError,
+  keyDescriptorErrorPath,
 }: {
   entryKey: string;
   valueNode: FormNodeData;
@@ -159,6 +175,8 @@ function MappingEntry({
   removeDisabled: boolean;
   removeErrorProps: ReturnType<typeof fieldErrorControlProps>;
   keyDisabled: boolean;
+  keyDescriptorError: string | null;
+  keyDescriptorErrorPath: string;
 }) {
   const mutation = useApplyMutation();
   const flags = useFormFlags();
@@ -166,8 +184,10 @@ function MappingEntry({
   const [keyError, setKeyError] = useState<string | null>(null);
   const keyErrorPath = `${valuePath}.key`;
   const keySubmitError = hasErrorAt(flags, keyErrorPath);
-  const keyErrored = Boolean(keyError) || keySubmitError;
-  const keyErrorProps = fieldErrorControlProps(keyError, keyErrorPath);
+  const keyControlError = keyError ?? keyDescriptorError;
+  const keyControlErrorPath = keyError ? keyErrorPath : keyDescriptorErrorPath;
+  const keyErrored = Boolean(keyControlError) || keySubmitError;
+  const keyErrorProps = fieldErrorControlProps(keyControlError, keyControlErrorPath);
 
   useEffect(() => {
     setKeyLocal(entryKey);

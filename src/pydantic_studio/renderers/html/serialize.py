@@ -83,6 +83,7 @@ def _attach_mapping_key_descriptors(
     registry: Registry,
 ) -> None:
     """Attach fresh mapping-key editor nodes without changing tree state."""
+    from pydantic_studio.exceptions import NoBuilderError
     from pydantic_studio.tree.nodes import (
         ANY_JSON_DISPLAY_CONTEXT_KEY,
         GroupNode,
@@ -94,19 +95,25 @@ def _attach_mapping_key_descriptors(
     from pydantic_studio.types.transforms import field_info_from_annotation
 
     if isinstance(runtime_node, MappingNode):
-        key_type = _mapping_key_annotation(runtime_node)
-        key_node = registry.find(key_type).build(
-            key_type,
-            field_info_from_annotation(key_type),
-            None,
-        )
-        key_node.name = "key"
-        key_descriptor = key_node.model_dump(
-            mode="json",
-            context={ANY_JSON_DISPLAY_CONTEXT_KEY: True},
-        )
-        _attach_mapping_key_descriptors(key_node, key_descriptor, registry)
-        wire_node["key_descriptor"] = key_descriptor
+        try:
+            key_type = _mapping_key_annotation(runtime_node)
+            key_node = registry.find(key_type).build(
+                key_type,
+                field_info_from_annotation(key_type),
+                None,
+            )
+        except (NoBuilderError, TypeError, ValueError) as exc:
+            wire_node["key_descriptor"] = None
+            wire_node["key_descriptor_error"] = str(exc)
+        else:
+            key_node.name = "key"
+            key_descriptor = key_node.model_dump(
+                mode="json",
+                context={ANY_JSON_DISPLAY_CONTEXT_KEY: True},
+            )
+            _attach_mapping_key_descriptors(key_node, key_descriptor, registry)
+            wire_node["key_descriptor"] = key_descriptor
+            wire_node["key_descriptor_error"] = None
         for runtime_entry, wire_entry in zip(
             runtime_node.entries,
             wire_node["entries"],
