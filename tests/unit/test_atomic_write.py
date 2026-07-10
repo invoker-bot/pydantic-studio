@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -137,3 +138,76 @@ def test_atomic_open_closes_fd_and_cleans_temp_when_fdopen_raises(
     assert error.value.errno == errno.EBADF
     assert target.read_text(encoding="utf-8") == "old"
     assert _temporary_files(tmp_path, prefix) == []
+
+
+def test_atomic_open_closes_raw_fd_and_cleans_temp_when_handle_close_persists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class CloseFailure(BaseException):
+        pass
+
+    class PersistentCloseFailureHandle:
+        def __init__(self, fd: int) -> None:
+            self.fd = fd
+            self.close_calls = 0
+
+        @property
+        def closed(self) -> bool:
+            return False
+
+        def write(self, payload: str) -> int:
+            return os.write(self.fd, payload.encode("utf-8"))
+
+        def close(self) -> None:
+            self.close_calls += 1
+            raise primary_failure if self.close_calls == 1 else secondary_failure
+
+    prefix = ".tmp-close-"
+    target = tmp_path / "config.json"
+    target.write_text("old", encoding="utf-8")
+    target.chmod(0o640)
+    primary_failure = CloseFailure("primary close failure")
+    secondary_failure = CloseFailure("secondary close failure")
+    opened_fd: int | None = None
+    failing_handle: PersistentCloseFailureHandle | None = None
+
+    def fail_close_fdopen(fd: int, *_args: object, **_kwargs: object) -> object:
+        nonlocal failing_handle, opened_fd
+        opened_fd = fd
+        failing_handle = PersistentCloseFailureHandle(fd)
+        return failing_handle
+
+    def write() -> None:
+        with atomic_open(target, prefix=prefix, mode="w", encoding="utf-8") as handle:
+            handle.write("new")
+
+    monkeypatch.setattr(atomic_module.os, "fdopen", fail_close_fdopen)
+
+    try:
+        with pytest.raises(CloseFailure) as error:
+            write()
+
+        assert opened_fd is not None
+        assert failing_handle is not None
+        try:
+            os.fstat(opened_fd)
+        except OSError as fd_error:
+            fd_is_closed = fd_error.errno == errno.EBADF
+        else:
+            fd_is_closed = False
+        leftovers = _temporary_files(tmp_path, prefix)
+        assert (
+            error.value is primary_failure,
+            failing_handle.close_calls,
+            fd_is_closed,
+            target.read_text(encoding="utf-8"),
+            stat.S_IMODE(target.stat().st_mode),
+            leftovers,
+        ) == (True, 1, True, "old", 0o640, [])
+    finally:
+        if opened_fd is not None:
+            with suppress(OSError):
+                os.close(opened_fd)
+        for leftover in _temporary_files(tmp_path, prefix):
+            leftover.unlink(missing_ok=True)

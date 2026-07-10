@@ -60,33 +60,43 @@ def atomic_open(
     tmp_path = Path(tmp_name)
     handle: TextIO | BinaryIO | None = None
     try:
-        try:
-            handle = (
-                os.fdopen(fd, mode)
-                if mode == "wb"
-                else os.fdopen(fd, mode, encoding=encoding or "utf-8")
+        handle = (
+            os.fdopen(fd, mode, closefd=False)
+            if mode == "wb"
+            else os.fdopen(
+                fd,
+                mode,
+                encoding=encoding or "utf-8",
+                closefd=False,
             )
-        except BaseException:
-            with suppress(OSError):
-                os.close(fd)
-            fd = -1
-            raise
-        fd = -1
+        )
 
         try:
             yield handle
         finally:
-            handle.close()
+            handle_close_error: BaseException | None = None
+            try:
+                handle.close()
+            except BaseException as error:
+                handle_close_error = error
+            try:
+                os.close(fd)
+            except BaseException:
+                if handle_close_error is None:
+                    raise
+            else:
+                fd = -1
+            if handle_close_error is not None:
+                raise handle_close_error
 
         os.chmod(tmp_path, existing_mode if existing_mode is not None else 0o600)
         os.replace(tmp_path, path)
     except BaseException:
-        if fd >= 0:
-            with suppress(OSError):
-                os.close(fd)
-        elif handle is not None and not handle.closed:
-            with suppress(OSError):
-                handle.close()
-        with suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
+        try:
+            if fd >= 0:
+                with suppress(BaseException):
+                    os.close(fd)
+        finally:
+            with suppress(BaseException):
+                tmp_path.unlink(missing_ok=True)
         raise
