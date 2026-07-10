@@ -349,11 +349,11 @@ def _build_form_tree_for_cli(schema: type[BaseModel], command: str) -> Any:
 
 def _write_fill_output_for_cli(tree: Any, out: Path) -> None:
     """Write ``fill --out`` output, reporting format/I/O errors cleanly."""
-    from pydantic_studio.io._mapping_keys import reject_lossy_mapping_keys
+    from pydantic_studio.io._mapping_keys import reject_lossy_stub_mapping_keys
     from pydantic_studio.io.dispatch import save_config
 
     try:
-        reject_lossy_mapping_keys(tree)
+        reject_lossy_stub_mapping_keys(tree)
         payload = _fill_payload_for_path(tree, out)
         if payload is not None:
             _write_text_atomic(out, payload)

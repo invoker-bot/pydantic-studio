@@ -6,7 +6,7 @@ import stat
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer, field_validator
 
 from pydantic_studio import build_form_tree, load_config, save_config
 
@@ -26,6 +26,26 @@ class ExcludedTupleKeyConfig(BaseModel):
         default_factory=lambda: {(1, 2): "not persisted"},
         exclude=True,
     )
+
+
+class SerializedTupleKeyConfig(BaseModel):
+    routes: dict[tuple[int, int], str] = Field(
+        default_factory=lambda: {(1, 2): "route"},
+    )
+
+    @field_validator("routes", mode="before")
+    @classmethod
+    def restore_routes(cls, value: object) -> object:
+        if isinstance(value, list):
+            return {tuple(key): item for key, item in value}
+        return value
+
+    @field_serializer("routes", when_used="json")
+    def serialize_routes(
+        self,
+        value: dict[tuple[int, int], str],
+    ) -> list[list[object]]:
+        return [[list(key), item] for key, item in value.items()]
 
 
 @pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
@@ -60,3 +80,17 @@ def test_save_ignores_lossy_tuple_keys_in_excluded_fields(
 
     reloaded = load_config(target, ExcludedTupleKeyConfig).to_instance()
     assert reloaded.visible == "ok"
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_honors_reversible_tuple_mapping_serializer(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+
+    save_config(build_form_tree(SerializedTupleKeyConfig), target)
+
+    assert load_config(target, SerializedTupleKeyConfig).to_instance().routes == {
+        (1, 2): "route",
+    }

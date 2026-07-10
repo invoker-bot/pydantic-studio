@@ -27,8 +27,77 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
         _reject_visible_tuple_mapping_keys_for_node(tree.root, "")
         return
 
-    output = _model_dump_python_for_serializer_key_check(instance, by_alias=False)
-    _reject_tuple_mapping_keys(output, "")
+    runtime_output = _model_dump_python_for_serializer_key_check(
+        instance,
+        by_alias=False,
+    )
+    json_output = tree.to_output_python(by_alias=False)
+    _reject_lossy_tuple_mapping_projections(runtime_output, json_output, "")
+
+
+def reject_lossy_stub_mapping_keys(tree: FormTree) -> None:
+    """Validate the schema-aware, potentially incomplete ``fill`` tree."""
+    _reject_visible_tuple_mapping_keys_for_node(tree.root, "")
+
+
+def _reject_lossy_tuple_mapping_projections(
+    runtime_value: Any,
+    json_value: Any,
+    path: str,
+) -> None:
+    from pydantic_studio.tree.nodes import _pydantic_json_mapping_key
+
+    if isinstance(runtime_value, Mapping):
+        if not isinstance(json_value, Mapping):
+            # A serializer changed the container shape, so the default mapping-key
+            # projection is not what reaches disk. Trust that explicit contract.
+            return
+        for key, item in runtime_value.items():
+            projected_key = _pydantic_json_mapping_key(key)
+            if isinstance(key, tuple) and projected_key in json_value:
+                _raise_lossy_tuple_key(path, key)
+            output_key = _matching_output_key(json_value, key, projected_key)
+            if output_key is None:
+                continue
+            _reject_lossy_tuple_mapping_projections(
+                item,
+                json_value[output_key],
+                _mapping_item_path(path, key),
+            )
+        return
+    if isinstance(runtime_value, Sequence) and not isinstance(
+        runtime_value,
+        str | bytes | bytearray,
+    ):
+        if not isinstance(json_value, Sequence) or isinstance(
+            json_value,
+            str | bytes | bytearray,
+        ):
+            return
+        for index, (runtime_item, json_item) in enumerate(
+            zip(runtime_value, json_value, strict=False),
+        ):
+            item_path = f"{path}[{index}]" if path else f"[{index}]"
+            _reject_lossy_tuple_mapping_projections(
+                runtime_item,
+                json_item,
+                item_path,
+            )
+
+
+def _matching_output_key(
+    output: Mapping[Any, Any],
+    runtime_key: Any,
+    projected_key: str,
+) -> Any | None:
+    try:
+        if runtime_key in output:
+            return runtime_key
+    except TypeError:
+        pass
+    if projected_key in output:
+        return projected_key
+    return None
 
 
 def _reject_visible_tuple_mapping_keys_for_node(node: Any, path: str) -> None:
