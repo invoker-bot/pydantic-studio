@@ -400,9 +400,32 @@ def test_frontend_submit_and_cancel_schemas_validate_http_responses() -> None:
 
 def test_frontend_sends_heartbeat_while_web_session_is_open() -> None:
     app = (ROOT / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
+    heartbeat = (ROOT / "frontend" / "src" / "api" / "heartbeat.ts").read_text(
+        encoding="utf-8"
+    )
+    bundled_js = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((HTML_RENDERER_DIR / "static" / "dist" / "assets").glob("*.js"))
+    )
 
-    assert "HEARTBEAT_INTERVAL_MS = 10_000" in app
-    assert 'studioUrl("/api/heartbeat")' in app
-    assert "void sendHeartbeat();" in app
-    assert "window.setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS)" in app
-    assert "window.clearInterval(intervalId)" in app
+    assert 'useHeartbeat(status === "editing")' in app
+    assert 'data-testid="connection-warning"' in app
+    assert 'role="alert"' in app
+    assert 'aria-atomic="true"' in app
+    assert (
+        "Connection lost. Reconnecting… Unsaved changes may not reach the server."
+        in app
+    )
+    assert "HEARTBEAT_INTERVAL_MS = 10_000" in heartbeat
+    assert 'studioUrl("/api/heartbeat")' in heartbeat
+    assert 'method: "GET"' in heartbeat
+    assert 'cache: "no-store"' in heartbeat
+    assert "if (!response.ok)" in heartbeat
+    assert "if (!active || inFlight) return" in heartbeat
+    assert 'document.visibilityState === "visible"' in heartbeat
+    assert 'document.addEventListener("visibilitychange"' in heartbeat
+    assert 'document.removeEventListener("visibilitychange"' in heartbeat
+    assert "window.clearInterval(intervalId)" in heartbeat
+    assert "generationRef.current" in heartbeat
+    assert "consecutiveFailures >= 2" in heartbeat
+    assert "Connection lost. Reconnecting… Unsaved changes may not reach the server." in bundled_js

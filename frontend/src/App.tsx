@@ -9,7 +9,7 @@ import {
 import { useMutationState, useQuery } from "@tanstack/react-query";
 import { Redo2, Undo2 } from "lucide-react";
 
-import { studioUrl } from "@/api/base";
+import { useHeartbeat } from "@/api/heartbeat";
 import { fetchTree } from "@/api/tree";
 import { APPLY_MUTATION_KEY, useApplyMutation } from "@/api/mutations";
 import { useOperationPending } from "@/api/operationCoordinator";
@@ -29,7 +29,6 @@ import { VariantSelector } from "@/components/form/VariantSelector";
 
 type Status = "editing" | "saved" | "cancelled";
 
-const HEARTBEAT_INTERVAL_MS = 10_000;
 const EDITOR_HEADING_ID = "studio-editor-heading";
 const PREVIEW_HEADING_ID = "studio-preview-heading";
 
@@ -82,6 +81,7 @@ export default function App() {
   const [submitErrors, setSubmitErrors] = useState<SubmitError[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [requiredCursor, setRequiredCursor] = useState(0);
+  const { disconnected } = useHeartbeat(status === "editing");
   const mutationTimes = useMutationState({
     filters: { mutationKey: APPLY_MUTATION_KEY },
     select: (mutation) => ({
@@ -107,21 +107,6 @@ export default function App() {
     [submitErrors, data],
   );
   const missingRequired = data?.missing_required_paths ?? [];
-
-  useEffect(() => {
-    const sendHeartbeat = () => {
-      void fetch(studioUrl("/api/heartbeat"), {
-        method: "GET",
-        cache: "no-store",
-      }).catch(() => {
-        // Submit/cancel can shut down the local server before React unmounts.
-      });
-    };
-
-    void sendHeartbeat();
-    const intervalId = window.setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
-    return () => window.clearInterval(intervalId);
-  }, []);
 
   useEffect(() => {
     if (latestSuccessfulMutationAt <= lastSeenSuccessfulMutationAt.current) return;
@@ -328,6 +313,16 @@ export default function App() {
           </div>
         </header>
         <FormFlagsContext.Provider value={flags}>
+          {disconnected && (
+            <div
+              data-testid="connection-warning"
+              role="alert"
+              aria-atomic="true"
+              className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+            >
+              Connection lost. Reconnecting… Unsaved changes may not reach the server.
+            </div>
+          )}
           {data.variant && <VariantSelector variant={data.variant} />}
           {actionError && (
             <div
