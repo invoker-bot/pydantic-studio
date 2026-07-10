@@ -48,7 +48,6 @@ class _DelayedMutationState:
     server: StudioServer
     mutation_started: threading.Event
     release_mutation: threading.Event
-    submit_seen: threading.Event
     submit_requests: list[None]
 
 
@@ -58,13 +57,11 @@ class _MutationGateMiddleware(BaseHTTPMiddleware):
         app: ASGIApp,
         mutation_started: threading.Event,
         release_mutation: threading.Event,
-        submit_seen: threading.Event,
         submit_requests: list[None],
     ) -> None:
         super().__init__(app)
         self._mutation_started = mutation_started
         self._release_mutation = release_mutation
-        self._submit_seen = submit_seen
         self._submit_requests = submit_requests
 
     async def dispatch(
@@ -76,9 +73,29 @@ class _MutationGateMiddleware(BaseHTTPMiddleware):
             self._mutation_started.set()
             await asyncio.to_thread(self._release_mutation.wait)
         elif request.url.path == "/api/submit":
-            self._submit_seen.set()
             self._submit_requests.append(None)
         return await call_next(request)
+
+
+_FETCH_START_PROBE = """
+(() => {
+  const paths = [];
+  Object.defineProperty(window, "__pydanticStudioFetchStartPaths", {
+    value: paths,
+  });
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = (...args) => {
+    const input = args[0];
+    const url = input instanceof Request ? input.url : String(input);
+    paths.push(new URL(url, window.location.href).pathname);
+    return originalFetch(...args);
+  };
+})();
+"""
+
+
+def _fetch_start_paths(page: Page) -> list[str]:
+    return page.evaluate("window.__pydanticStudioFetchStartPaths.slice()")
 
 
 def _find_free_port() -> int:
@@ -177,13 +194,11 @@ def _serve_delayed_mutation_tree() -> Iterator[_DelayedMutationState]:
     server = StudioServer(tree=tree, save_path=None)
     mutation_started = threading.Event()
     release_mutation = threading.Event()
-    submit_seen = threading.Event()
     submit_requests: list[None] = []
     app = _MutationGateMiddleware(
         server.app,
         mutation_started,
         release_mutation,
-        submit_seen,
         submit_requests,
     )
     config = uvicorn.Config(
@@ -214,7 +229,6 @@ def _serve_delayed_mutation_tree() -> Iterator[_DelayedMutationState]:
             server=server,
             mutation_started=mutation_started,
             release_mutation=release_mutation,
-            submit_seen=submit_seen,
             submit_requests=submit_requests,
         )
     finally:
@@ -247,6 +261,7 @@ def test_save_click_marks_submitted_and_shows_success(
 
 def test_save_waits_for_delayed_focused_field_mutation(page: Page) -> None:
     with _serve_delayed_mutation_tree() as state:
+        page.add_init_script(_FETCH_START_PROBE)
         page.goto(f"{state.base_url}/")
         name_input = page.get_by_label("name", exact=True)
         expect(name_input).to_be_visible(timeout=5000)
@@ -256,10 +271,13 @@ def test_save_waits_for_delayed_focused_field_mutation(page: Page) -> None:
         page.get_by_role("button", name="Save").click()
 
         assert state.mutation_started.wait(timeout=5.0)
-        assert not state.submit_seen.wait(timeout=0.1)
+        fetch_starts = _fetch_start_paths(page)
+        assert "/api/mutations" in fetch_starts
+        assert "/api/submit" not in fetch_starts
         state.release_mutation.set()
 
         expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=5000)
+        assert _fetch_start_paths(page).count("/api/submit") == 1
         assert state.server.session.submitted is True
         assert state.server.tree.to_python()["name"] == "saved-after-delay"
         assert len(state.submit_requests) == 1
@@ -267,6 +285,7 @@ def test_save_waits_for_delayed_focused_field_mutation(page: Page) -> None:
 
 def test_rejected_delayed_mutation_blocks_queued_save(page: Page) -> None:
     with _serve_delayed_mutation_tree() as state:
+        page.add_init_script(_FETCH_START_PROBE)
         page.goto(f"{state.base_url}/")
         name_input = page.get_by_label("name", exact=True)
         expect(name_input).to_be_visible(timeout=5000)
@@ -276,7 +295,9 @@ def test_rejected_delayed_mutation_blocks_queued_save(page: Page) -> None:
         page.get_by_role("button", name="Save").click()
 
         assert state.mutation_started.wait(timeout=5.0)
-        assert not state.submit_seen.wait(timeout=0.1)
+        fetch_starts = _fetch_start_paths(page)
+        assert "/api/mutations" in fetch_starts
+        assert "/api/submit" not in fetch_starts
         state.release_mutation.set()
 
         expect(page.locator("#field-name-error")).to_contain_text(
@@ -285,6 +306,7 @@ def test_rejected_delayed_mutation_blocks_queued_save(page: Page) -> None:
         expect(page.get_by_test_id("action-error")).to_contain_text(
             "Save failed", timeout=5000
         )
+        assert _fetch_start_paths(page).count("/api/submit") == 0
         expect(page.get_by_text("Saved", exact=True)).to_have_count(0)
         assert state.server.session.submitted is False
         assert state.server.tree.to_python()["name"] == "demo-service"
