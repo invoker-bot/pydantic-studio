@@ -9,15 +9,18 @@ shape and the success-state UX so the gap can't silently reopen.
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import threading
 import time as _time
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import uvicorn
 from playwright.sync_api import Page, expect
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from pydantic_studio import StudioServer, build_form_tree
 from pydantic_studio.session import SubmitResult
@@ -25,9 +28,57 @@ from pydantic_studio.session import SubmitResult
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from starlette.middleware.base import RequestResponseEndpoint
+    from starlette.requests import Request
+    from starlette.responses import Response
+    from starlette.types import ASGIApp
+
 
 class _BrokenSubmitSchema(BaseModel):
     name: str = "demo-service"
+
+
+class _DelayedMutationSchema(BaseModel):
+    name: str = Field(default="demo-service", min_length=2)
+
+
+@dataclass(frozen=True)
+class _DelayedMutationState:
+    base_url: str
+    server: StudioServer
+    mutation_started: threading.Event
+    release_mutation: threading.Event
+    submit_seen: threading.Event
+    submit_requests: list[None]
+
+
+class _MutationGateMiddleware(BaseHTTPMiddleware):
+    def __init__(
+        self,
+        app: ASGIApp,
+        mutation_started: threading.Event,
+        release_mutation: threading.Event,
+        submit_seen: threading.Event,
+        submit_requests: list[None],
+    ) -> None:
+        super().__init__(app)
+        self._mutation_started = mutation_started
+        self._release_mutation = release_mutation
+        self._submit_seen = submit_seen
+        self._submit_requests = submit_requests
+
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: RequestResponseEndpoint,
+    ) -> Response:
+        if request.url.path == "/api/mutations":
+            self._mutation_started.set()
+            await asyncio.to_thread(self._release_mutation.wait)
+        elif request.url.path == "/api/submit":
+            self._submit_seen.set()
+            self._submit_requests.append(None)
+        return await call_next(request)
 
 
 def _find_free_port() -> int:
@@ -119,6 +170,59 @@ def _serve_save_failure_tree() -> Iterator[str]:
         thread.join(timeout=2.0)
 
 
+@contextmanager
+def _serve_delayed_mutation_tree() -> Iterator[_DelayedMutationState]:
+    port = _find_free_port()
+    tree = build_form_tree(_DelayedMutationSchema)
+    server = StudioServer(tree=tree, save_path=None)
+    mutation_started = threading.Event()
+    release_mutation = threading.Event()
+    submit_seen = threading.Event()
+    submit_requests: list[None] = []
+    app = _MutationGateMiddleware(
+        server.app,
+        mutation_started,
+        release_mutation,
+        submit_seen,
+        submit_requests,
+    )
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        ws="none",
+    )
+    uvi = uvicorn.Server(config)
+    thread = threading.Thread(target=uvi.run, daemon=True)
+    thread.start()
+
+    deadline = _time.time() + 5.0
+    while _time.time() < deadline:
+        try:
+            with closing(socket.create_connection(("127.0.0.1", port), timeout=0.2)):
+                break
+        except OSError:
+            _time.sleep(0.05)
+    else:
+        release_mutation.set()
+        raise RuntimeError(f"uvicorn never bound to :{port}")
+
+    try:
+        yield _DelayedMutationState(
+            base_url=f"http://127.0.0.1:{port}",
+            server=server,
+            mutation_started=mutation_started,
+            release_mutation=release_mutation,
+            submit_seen=submit_seen,
+            submit_requests=submit_requests,
+        )
+    finally:
+        release_mutation.set()
+        uvi.should_exit = True
+        thread.join(timeout=2.0)
+
+
 def test_save_and_cancel_buttons_visible(page: Page, fastapi_url: str) -> None:
     page.goto(f"{fastapi_url}/")
     expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
@@ -139,6 +243,52 @@ def test_save_click_marks_submitted_and_shows_success(
     expect(status).to_contain_text("Saved")
     expect(status).to_have_attribute("aria-atomic", "true")
     expect(page.get_by_role("button", name="Save")).to_have_count(0)
+
+
+def test_save_waits_for_delayed_focused_field_mutation(page: Page) -> None:
+    with _serve_delayed_mutation_tree() as state:
+        page.goto(f"{state.base_url}/")
+        name_input = page.get_by_label("name", exact=True)
+        expect(name_input).to_be_visible(timeout=5000)
+
+        name_input.fill("saved-after-delay")
+        expect(name_input).to_be_focused()
+        page.get_by_role("button", name="Save").click()
+
+        assert state.mutation_started.wait(timeout=5.0)
+        assert not state.submit_seen.wait(timeout=0.1)
+        state.release_mutation.set()
+
+        expect(page.get_by_text("Saved", exact=True)).to_be_visible(timeout=5000)
+        assert state.server.session.submitted is True
+        assert state.server.tree.to_python()["name"] == "saved-after-delay"
+        assert len(state.submit_requests) == 1
+
+
+def test_rejected_delayed_mutation_blocks_queued_save(page: Page) -> None:
+    with _serve_delayed_mutation_tree() as state:
+        page.goto(f"{state.base_url}/")
+        name_input = page.get_by_label("name", exact=True)
+        expect(name_input).to_be_visible(timeout=5000)
+
+        name_input.fill("x")
+        expect(name_input).to_be_focused()
+        page.get_by_role("button", name="Save").click()
+
+        assert state.mutation_started.wait(timeout=5.0)
+        assert not state.submit_seen.wait(timeout=0.1)
+        state.release_mutation.set()
+
+        expect(page.locator("#field-name-error")).to_contain_text(
+            "length must be >= 2", timeout=5000
+        )
+        expect(page.get_by_test_id("action-error")).to_contain_text(
+            "Save failed", timeout=5000
+        )
+        expect(page.get_by_text("Saved", exact=True)).to_have_count(0)
+        assert state.server.session.submitted is False
+        assert state.server.tree.to_python()["name"] == "demo-service"
+        assert state.submit_requests == []
 
 
 def test_cancel_click_shows_cancelled_state(page: Page, fastapi_url: str) -> None:

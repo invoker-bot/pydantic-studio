@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import { useMutationState, useQuery } from "@tanstack/react-query";
 import { Redo2, Undo2 } from "lucide-react";
 
@@ -25,6 +32,24 @@ type Status = "editing" | "saved" | "cancelled";
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const EDITOR_HEADING_ID = "studio-editor-heading";
 const PREVIEW_HEADING_ID = "studio-preview-heading";
+
+function flushFocusedEditor(): void {
+  const activeElement = document.activeElement;
+  if (activeElement instanceof HTMLElement) activeElement.blur();
+}
+
+function actionActivationProps(action: () => void) {
+  return {
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      action();
+    },
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      if (event.detail === 0) action();
+    },
+  };
+}
 
 function submitErrorHeading(errors: SubmitError[]): string {
   const allSaveErrors = errors.every((err) =>
@@ -180,6 +205,7 @@ export default function App() {
     : data.schema_name;
 
   const handleSave = () => {
+    flushFocusedEditor();
     setSubmitErrors([]);
     setActionError(null);
     submit.mutate(undefined, {
@@ -259,34 +285,42 @@ export default function App() {
               </button>
             )}
             <Button
+              type="button"
+              {...actionActivationProps(() =>
+                handleHistoryAction("Undo", "undo"),
+              )}
               variant="outline"
               size="icon"
               aria-label="Undo"
               title="Undo"
-              onClick={() => handleHistoryAction("Undo", "undo")}
               disabled={operationPending || !data.history.can_undo}
             >
               <Undo2 aria-hidden="true" />
             </Button>
             <Button
+              type="button"
+              {...actionActivationProps(() =>
+                handleHistoryAction("Redo", "redo"),
+              )}
               variant="outline"
               size="icon"
               aria-label="Redo"
               title="Redo"
-              onClick={() => handleHistoryAction("Redo", "redo")}
               disabled={operationPending || !data.history.can_redo}
             >
               <Redo2 aria-hidden="true" />
             </Button>
             <Button
+              type="button"
+              {...actionActivationProps(handleCancel)}
               variant="outline"
-              onClick={handleCancel}
               disabled={operationPending}
             >
               Cancel
             </Button>
             <Button
-              onClick={handleSave}
+              type="button"
+              {...actionActivationProps(handleSave)}
               disabled={operationPending}
             >
               {submit.isPending ? "Saving..." : "Save"}
