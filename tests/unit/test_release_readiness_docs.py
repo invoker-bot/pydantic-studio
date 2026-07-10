@@ -9,9 +9,48 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[2]
+
+VERIFIED_ACTION_PINS = {
+    "actions/checkout": ("9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0", "v7.0.0"),
+    "actions/setup-python": ("ece7cb06caefa5fff74198d8649806c4678c61a1", "v6.3.0"),
+    "astral-sh/setup-uv": ("37802adc94f370d6bfd71619e3f0bf239e1f3b78", "v7.6.0"),
+    "pnpm/action-setup": ("b906affcce14559ad1aafd4ab0e942779e9f58b1", "v4.3.0"),
+    "actions/setup-node": ("48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e", "v6.4.0"),
+    "actions/upload-artifact": ("ea165f8d65b6e75b540449e92b4886f43607fa02", "v4.6.2"),
+    "actions/download-artifact": ("d3f86a106a0bac45b974a628896c90dbdf5c8093", "v4.3.0"),
+    "pypa/gh-action-pypi-publish": ("cef221092ed1bacb1cc03d23a2d87d1d172e277b", "v1.14.0"),
+}
+_EXTERNAL_ACTION_USE = re.compile(
+    r"^(?P<repository>[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)@(?P<ref>[^@\s]+)$"
+)
+_EXTERNAL_ACTION_SOURCE_LINE = re.compile(
+    r"^\s*-?\s*uses:\s*"
+    r"(?P<repository>[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)@(?P<ref>[^@\s]+)"
+    r"\s+#\s+(?P<version>v\d+\.\d+\.\d+)\s*$"
+)
+
+
+def _parse_external_action_use(uses: str) -> tuple[str, str] | None:
+    match = _EXTERNAL_ACTION_USE.fullmatch(uses)
+    if match is None:
+        return None
+    return match["repository"], match["ref"]
+
+
+def _assert_verified_action_pin(uses: str, source_line: str) -> None:
+    parsed_use = _parse_external_action_use(uses)
+    source_match = _EXTERNAL_ACTION_SOURCE_LINE.fullmatch(source_line)
+
+    assert parsed_use is not None
+    assert source_match is not None
+    repository, ref = parsed_use
+    assert (source_match["repository"], source_match["ref"]) == parsed_use
+    assert repository in VERIFIED_ACTION_PINS
+    assert (ref, source_match["version"]) == VERIFIED_ACTION_PINS[repository]
 
 
 def _collect_pytest_count(args: list[str]) -> int:
@@ -308,10 +347,18 @@ def test_workflows_define_concurrency_policies() -> None:
 def test_workflows_persist_checkout_safely_and_pin_external_actions() -> None:
     expected_checkout_counts = {"ci.yml": 3, "publish.yml": 1}
     expected_action_counts = {"ci.yml": 11, "publish.yml": 10}
-    pinned_use = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
-    pinned_source_line = re.compile(
-        r"^\s*-?\s*uses:\s*[^@\s]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\s*$"
-    )
+    for wrong_ref in ("0" * 40, "a" * 40):
+        wrong_uses = f"actions/checkout@{wrong_ref}"
+        with pytest.raises(AssertionError):
+            _assert_verified_action_pin(wrong_uses, f"      - uses: {wrong_uses} # v7.0.0")
+    checkout_sha, _ = VERIFIED_ACTION_PINS["actions/checkout"]
+    checkout_uses = f"actions/checkout@{checkout_sha}"
+    with pytest.raises(AssertionError):
+        _assert_verified_action_pin(
+            checkout_uses, f"      - uses: {checkout_uses} # v99.99.99"
+        )
+    assert _parse_external_action_use(f"./local-action@{'a' * 40}") is None
+    assert _parse_external_action_use(f"docker://example.invalid/action@{'a' * 40}") is None
 
     for workflow_name, expected_checkout_count in expected_checkout_counts.items():
         path = ROOT / ".github" / "workflows" / workflow_name
@@ -320,7 +367,7 @@ def test_workflows_persist_checkout_safely_and_pin_external_actions() -> None:
             (job_name, step)
             for job_name, job in workflow["jobs"].items()
             for step in job.get("steps", [])
-            if "uses" in step
+            if _parse_external_action_use(str(step.get("uses", ""))) is not None
         ]
         checkout_steps = [
             (job_name, step)
@@ -328,13 +375,15 @@ def test_workflows_persist_checkout_safely_and_pin_external_actions() -> None:
             if str(step["uses"]).startswith("actions/checkout@")
         ]
         source_action_lines = [
-            line for line in path.read_text(encoding="utf-8").splitlines() if "uses:" in line
+            line
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if _EXTERNAL_ACTION_SOURCE_LINE.fullmatch(line)
         ]
 
         assert len(action_steps) == expected_action_counts[workflow_name]
         assert len(source_action_lines) == expected_action_counts[workflow_name]
-        assert all(pinned_use.fullmatch(str(step["uses"])) for _, step in action_steps)
-        assert all(pinned_source_line.fullmatch(line) for line in source_action_lines)
+        for (_, step), source_line in zip(action_steps, source_action_lines, strict=True):
+            _assert_verified_action_pin(str(step["uses"]), source_line)
         assert len(checkout_steps) == expected_checkout_count
         for job_name, step in checkout_steps:
             assert step.get("with", {}).get("persist-credentials") is False, (
