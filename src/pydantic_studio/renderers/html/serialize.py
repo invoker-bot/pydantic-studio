@@ -732,11 +732,20 @@ def _maybe_decode_literal_choice_index(
     mutation: Mapping[str, Any],
 ) -> Any:
     choice_index = mutation.get("choice_index")
-    if type(choice_index) is not int:
-        return value
     try:
         node = _resolve(tree, path)
     except Exception:
+        return value
+    return _maybe_decode_literal_choice_index_for_node(node, value, choice_index)
+
+
+def _maybe_decode_literal_choice_index_for_node(
+    node: Any,
+    value: Any,
+    choice_index: Any,
+) -> Any:
+    """Restore an indexed Literal choice before normal wire coercion."""
+    if type(choice_index) is not int:
         return value
 
     from pydantic_studio.tree.nodes import LiteralNode
@@ -1205,6 +1214,11 @@ def _mapping_key_arg(tree: FormTree, mutation: dict[str, Any], key: str) -> Any:
         key_node = _mapping_key_template(tree, path)
     except PydanticStudioError:
         return value
+    value = _maybe_decode_literal_choice_index_for_node(
+        key_node,
+        value,
+        mutation.get(f"{key}_choice_index"),
+    )
     if key_node.kind == "string" and not isinstance(value, str):
         msg = f"{key} must be a string"
         raise TypeError(msg)

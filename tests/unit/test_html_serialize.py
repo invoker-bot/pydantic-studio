@@ -6,6 +6,7 @@ import json
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+import pytest
 from pydantic import (
     AliasChoices,
     AliasPath,
@@ -137,6 +138,15 @@ class _WithDict(BaseModel):
 
 class _WithIntDict(BaseModel):
     ports: dict[int, str] = Field(default_factory=dict)
+
+
+_UNSAFE_LITERAL_KEY = 9_007_199_254_740_993
+
+
+class _WithUnsafeLiteralKeyDict(BaseModel):
+    values: dict[Literal[_UNSAFE_LITERAL_KEY, "9007199254740993"], str] = Field(
+        default_factory=dict
+    )
 
 
 class _WithUuidDict(BaseModel):
@@ -1671,6 +1681,65 @@ def test_dispatch_add_entry_coerces_typed_mapping_key() -> None:
     assert pairs == [(8080, None)]
 
 
+def test_dispatch_add_entry_decodes_literal_key_choice_index() -> None:
+    tree = build_form_tree(_WithUnsafeLiteralKeyDict)
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "add_entry",
+            "path": "values",
+            "key": "9007199254740993",
+            "key_choice_index": 0,
+        },
+    )
+
+    assert result.ok is True
+    key, _value = tree.root.find("values").entries[0]
+    assert key.value == _UNSAFE_LITERAL_KEY
+    assert type(key.value) is int
+
+
+@pytest.mark.parametrize("choice_index", [True, -1, 2])
+def test_dispatch_add_entry_ignores_invalid_literal_key_choice_index(
+    choice_index: bool | int,
+) -> None:
+    tree = build_form_tree(_WithUnsafeLiteralKeyDict)
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "add_entry",
+            "path": "values",
+            "key": "9007199254740993",
+            "key_choice_index": choice_index,
+        },
+    )
+
+    assert result.ok is True
+    key, _value = tree.root.find("values").entries[0]
+    assert key.value == "9007199254740993"
+    assert type(key.value) is str
+
+
+def test_dispatch_add_entry_ignores_choice_index_for_non_literal_key_node() -> None:
+    tree = build_form_tree(_WithDict)
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "add_entry",
+            "path": "env",
+            "key": "LOG",
+            "key_choice_index": 0,
+        },
+    )
+
+    assert result.ok is True
+    key, _value = tree.root.find("env").entries[0]
+    assert key.value == "LOG"
+
+
 def test_dispatch_add_entry_coerces_structured_mapping_key() -> None:
     tree = build_form_tree(_WithTupleKeyDict)
 
@@ -1738,6 +1807,30 @@ def test_dispatch_rename_key_coerces_typed_mapping_key() -> None:
     assert result.ok is True
     pairs = [(k.value, v.value) for k, v in tree.root.find("ports").entries]
     assert pairs == [(443, "http")]
+
+
+def test_dispatch_rename_key_decodes_literal_key_choice_index() -> None:
+    tree = build_form_tree(
+        _WithUnsafeLiteralKeyDict,
+        existing={"values": {"9007199254740993": "value"}},
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "rename_key",
+            "path": "values",
+            "index": 0,
+            "new_key": "9007199254740993",
+            "new_key_choice_index": 0,
+        },
+    )
+
+    assert result.ok is True
+    key, value = tree.root.find("values").entries[0]
+    assert key.value == _UNSAFE_LITERAL_KEY
+    assert type(key.value) is int
+    assert value.value == "value"
 
 
 def test_dispatch_rename_key_coerces_structured_mapping_key() -> None:

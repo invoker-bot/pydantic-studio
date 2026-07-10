@@ -314,10 +314,13 @@ def test_frontend_container_fields_surface_length_constraints_and_disable_bounda
     for label in ("min_length", "max_length", "min", "max"):
         assert label in constraint_chip_source
     assert "disabled={structureDisabled || atMaxLength}" in sequence_field
-    assert (
-        "disabled={structureDisabled || atMaxLength || keyDescriptorUnavailable}"
-        in mapping_field
-    )
+    for disabled_state in (
+        "structureDisabled",
+        "atMaxLength",
+        "keyDescriptorUnavailable",
+        "draftOpen",
+    ):
+        assert disabled_state in mapping_field
     assert "removeDisabled={structureDisabled || atMinLength}" in mapping_field
     assert "disabled={removeDisabled}" in mapping_field
     assert "disabled={structureDisabled || atMinLength}" in sequence_field

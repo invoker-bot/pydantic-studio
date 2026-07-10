@@ -8,6 +8,12 @@ from playwright.sync_api import Page, expect
 _UNSAFE_INT = 9_007_199_254_740_993
 
 
+def _add_metadata_entry(page: Page) -> None:
+    page.get_by_role("button", name="add metadata entry").click()
+    page.get_by_label("new metadata key").fill("key0")
+    page.get_by_role("button", name="confirm add metadata entry").click()
+
+
 def test_any_field_parses_json_value(
     page: Page, fastapi_url: str
 ) -> None:
@@ -15,7 +21,7 @@ def test_any_field_parses_json_value(
     expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
 
     # metadata starts empty. Add an entry via the field-specific +Add button.
-    page.get_by_role("button", name="add metadata entry").click()
+    _add_metadata_entry(page)
 
     # The new entry's value field is an AnyField - takes raw text or JSON.
     # Locate the "any value (JSON or raw string)" placeholder input.
@@ -93,7 +99,7 @@ def test_any_field_edits_unsafe_int_without_precision_loss(
     page.goto(f"{fastapi_url}/")
     expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
 
-    page.get_by_role("button", name="add metadata entry").click()
+    _add_metadata_entry(page)
     any_input = page.get_by_placeholder("any value (JSON or raw string)").first
     expect(any_input).to_be_visible(timeout=5000)
 
