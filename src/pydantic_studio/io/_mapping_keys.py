@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from pydantic_studio.tree.nodes import FormTree
 
 
@@ -17,7 +20,6 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
     projection through the schema and confirm whether the same tuple key/value returns.
     """
     from pydantic_studio.exceptions import ValidationFailedError
-    from pydantic_studio.tree.nodes import _model_dump_python_for_serializer_key_check
 
     try:
         instance = tree.to_instance()
@@ -27,11 +29,11 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
         _reject_visible_tuple_mapping_keys_for_node(tree.root, "")
         return
 
-    runtime_output = _model_dump_python_for_serializer_key_check(
+    runtime_output = _model_dump_runtime_python(
         instance,
-        by_alias=False,
+        by_alias=True,
     )
-    json_output = tree.to_output_python(by_alias=False)
+    json_output = tree.to_output_python(by_alias=True)
     schema = tree.schema_class
     if schema is None:
         msg = "FormTree.schema_class is not set"
@@ -41,9 +43,9 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
             json_output,
             by_name=True,
         )
-        restored_output = _model_dump_python_for_serializer_key_check(
+        restored_output = _model_dump_runtime_python(
             restored_instance,
-            by_alias=False,
+            by_alias=True,
         )
     except Exception:
         restored_output = _UNRESTORED
@@ -56,6 +58,23 @@ def reject_lossy_stub_mapping_keys(tree: FormTree) -> None:
 
 
 _UNRESTORED = object()
+
+
+def _model_dump_runtime_python(instance: BaseModel, *, by_alias: bool) -> Any:
+    from pydantic_studio.tree.nodes import _MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS
+
+    if _MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS:
+        return instance.model_dump(
+            mode="python",
+            by_alias=by_alias,
+            exclude_computed_fields=True,
+            warnings=False,
+        )
+    return instance.model_dump(
+        mode="python",
+        by_alias=by_alias,
+        warnings=False,
+    )
 
 
 def _reject_unrestored_tuple_mapping_keys(
@@ -97,25 +116,14 @@ def _reject_unrestored_tuple_mapping_keys(
                 _mapping_item_path(path, key),
             )
         return
-    if isinstance(runtime_value, Sequence) and not isinstance(
-        runtime_value,
-        str | bytes | bytearray,
-    ):
-        if not isinstance(restored_value, Sequence) or isinstance(
-            restored_value,
-            str | bytes | bytearray,
-        ):
-            for index, runtime_item in enumerate(runtime_value):
-                item_path = f"{path}[{index}]" if path else f"[{index}]"
-                _reject_unrestored_tuple_mapping_keys(
-                    runtime_item,
-                    _UNRESTORED,
-                    item_path,
-                )
-            return
-        for index, (runtime_item, restored_item) in enumerate(
-            zip(runtime_value, restored_value, strict=False),
-        ):
+    if _is_supported_sequence(runtime_value):
+        restored_items = list(restored_value) if _is_supported_sequence(restored_value) else []
+        for index, runtime_item in enumerate(runtime_value):
+            restored_item = (
+                restored_items[index]
+                if index < len(restored_items)
+                else _UNRESTORED
+            )
             item_path = f"{path}[{index}]" if path else f"[{index}]"
             _reject_unrestored_tuple_mapping_keys(
                 runtime_item,
@@ -148,6 +156,13 @@ def _values_equal(left: Any, right: Any) -> bool:
         return bool(left == right)
     except Exception:
         return False
+
+
+def _is_supported_sequence(value: Any) -> bool:
+    return isinstance(value, Sequence | deque | set | frozenset) and not isinstance(
+        value,
+        str | bytes | bytearray,
+    )
 
 
 def _reject_visible_tuple_mapping_keys_for_node(node: Any, path: str) -> None:
@@ -209,7 +224,7 @@ def _reject_tuple_mapping_keys(value: Any, path: str) -> None:
                 _raise_lossy_tuple_key(path, key)
             _reject_tuple_mapping_keys(item, _mapping_item_path(path, key))
         return
-    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+    if _is_supported_sequence(value):
         for index, item in enumerate(value):
             _reject_tuple_mapping_keys(item, f"{path}[{index}]" if path else f"[{index}]")
 

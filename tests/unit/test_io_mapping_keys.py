@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import stat
+from collections import deque
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import BaseModel, Field, field_serializer, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializationInfo,
+    field_serializer,
+    field_validator,
+)
 
 from pydantic_studio import build_form_tree, load_config, save_config
 
@@ -69,6 +76,48 @@ class ValidatorRestoredTupleKeyConfig(BaseModel):
 class AmbiguousTupleKeyConfig(BaseModel):
     routes: dict[tuple[int, int] | str, str] = Field(
         default_factory=lambda: {(1, 2): "route"},
+    )
+
+
+class AliasSensitiveTupleKeyConfig(BaseModel):
+    routes: dict[tuple[int, int], str] = Field(
+        default_factory=lambda: {(1, 2): "route"},
+    )
+
+    @field_validator("routes", mode="before")
+    @classmethod
+    def restore_routes(cls, value: object) -> object:
+        if isinstance(value, list):
+            return {tuple(key): item for key, item in value}
+        return value
+
+    @field_serializer("routes", when_used="json")
+    def serialize_routes(
+        self,
+        value: dict[tuple[int, int], str],
+        info: SerializationInfo,
+    ) -> object:
+        if info.by_alias:
+            return {}
+        return [[list(key), item] for key, item in value.items()]
+
+
+class TruncatedTupleKeyListConfig(BaseModel):
+    routes: list[dict[tuple[int, int], str]] = Field(
+        default_factory=lambda: [{}, {(1, 2): "tail"}],
+    )
+
+    @field_serializer("routes", when_used="json")
+    def serialize_routes(
+        self,
+        value: list[dict[tuple[int, int], str]],
+    ) -> list[object]:
+        return []
+
+
+class DequeTupleKeyConfig(BaseModel):
+    routes: deque[dict[tuple[int, int], str]] = Field(
+        default_factory=lambda: deque([{(1, 2): "route"}]),
     )
 
 
@@ -147,5 +196,50 @@ def test_save_rejects_tuple_key_when_union_reloads_projection_as_string(
         match=r"routes.*mapping key \(1, 2\).*cannot round-trip",
     ):
         save_config(build_form_tree(AmbiguousTupleKeyConfig), target)
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_checks_alias_mode_used_by_writers(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+
+    with pytest.raises(ValueError, match=r"routes.*mapping key \(1, 2\)"):
+        save_config(build_form_tree(AliasSensitiveTupleKeyConfig), target)
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_rejects_tuple_mapping_in_truncated_sequence_tail(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+
+    with pytest.raises(
+        ValueError,
+        match=r"routes\[1\].*mapping key \(1, 2\)",
+    ):
+        save_config(build_form_tree(TruncatedTupleKeyListConfig), target)
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_rejects_tuple_mapping_inside_deque(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+
+    with pytest.raises(
+        ValueError,
+        match=r"routes\[0\].*mapping key \(1, 2\)",
+    ):
+        save_config(build_form_tree(DequeTupleKeyConfig), target)
 
     assert not target.exists()
