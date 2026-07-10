@@ -367,7 +367,12 @@ def test_publish_workflow_uses_trusted_publishing_without_api_token_secret() -> 
     ]
     assert len(publish_steps) == 1
     assert "with" not in publish_steps[0]
-    assert publish_steps[0]["continue-on-error"] is True
+    assert "continue-on-error" not in publish_steps[0]
+    assert "id" not in publish_steps[0]
+    assert "outputs" not in publish_job
+    assert not any(
+        step.get("name") == "Warn if PyPI publish failed" for step in publish_job["steps"]
+    )
 
 
 def test_publish_workflow_refuses_release_tags_not_on_main() -> None:
@@ -412,28 +417,38 @@ def test_publish_workflow_pushes_to_piesource_independently() -> None:
         if step.get("uses") == "pypa/gh-action-pypi-publish@release/v1"
     ]
     assert len(publish_steps) == 1
-    assert publish_steps[0]["continue-on-error"] is True
+    assert "continue-on-error" not in publish_steps[0]
+    assert "id" not in publish_steps[0]
+    assert "outputs" not in publish_job
     assert publish_steps[0]["with"] == {
         "repository-url": "${{ secrets.PIESOURCE_REPOSITORY_URL }}",
         "user": "${{ secrets.PIESOURCE_USERNAME }}",
         "password": "${{ secrets.PIESOURCE_PASSWORD }}",
     }
+    assert not any(
+        step.get("name") == "Warn if piesource publish failed"
+        for step in publish_job["steps"]
+    )
 
 
 def test_publish_workflow_reports_registry_publish_failures_after_both_attempts() -> None:
     workflow = YAML(typ="safe").load(ROOT / ".github" / "workflows" / "publish.yml")
 
-    assert workflow["jobs"]["publish-pypi"]["outputs"] == {
-        "publish-outcome": "${{ steps.publish-pypi.outcome }}"
-    }
-    assert workflow["jobs"]["publish-piesource"]["outputs"] == {
-        "publish-outcome": "${{ steps.publish-piesource.outcome }}"
-    }
+    assert "outputs" not in workflow["jobs"]["publish-pypi"]
+    assert "outputs" not in workflow["jobs"]["publish-piesource"]
 
     result_job = workflow["jobs"]["publish-result"]
     assert result_job["needs"] == ["publish-pypi", "publish-piesource"]
     assert result_job["if"] == "${{ always() }}"
-    assert "One or more registry publishes failed" in result_job["steps"][0]["run"]
+    result_step = result_job["steps"][0]
+    assert result_step["env"] == {
+        "PYPI_RESULT": "${{ needs.publish-pypi.result }}",
+        "PIESOURCE_RESULT": "${{ needs.publish-piesource.result }}",
+    }
+    assert "One or more registry publishes failed" in result_step["run"]
+
+    guide = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
+    assert "Re-run failed jobs" in guide
 
 
 def test_publish_workflow_uploads_release_artifact_strictly() -> None:

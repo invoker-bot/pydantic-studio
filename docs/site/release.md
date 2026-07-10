@@ -63,11 +63,16 @@ secrets before tagging:
 | `PIESOURCE_PASSWORD` | piesource upload password or token |
 
 The `publish-pypi` and `publish-piesource` jobs are independent consumers of
-the `build` artifact. If PyPI publish failed, the workflow emits a warning and
-still lets piesource continue. If piesource publish failed, the workflow emits
-a warning and still lets PyPI continue. After both registry jobs attempt to
-publish, `publish-result` reads their outcomes and fails the workflow with
-`One or more registry publishes failed` if either registry publish failed.
+the `build` artifact, so a failure in one publisher does not prevent the other
+publisher from attempting its upload. Each publisher fails normally when its
+registry rejects the upload: if the PyPI publish failed, piesource still runs,
+and if the piesource publish failed, PyPI still runs. After both registry jobs
+finish, `publish-result` runs unconditionally, reads their job results, and fails
+the workflow with
+`One or more registry publishes failed` unless both publishers succeeded. Use
+GitHub's **Re-run failed jobs** action to retry the failed publisher and its
+dependent `publish-result` job without rebuilding or re-running the successful
+publisher.
 
 ## Local preflight
 

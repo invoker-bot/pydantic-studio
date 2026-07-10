@@ -206,8 +206,6 @@ jobs:
       url: https://pypi.org/p/pydantic-studio
     permissions:
       id-token: write
-    outputs:
-      publish-outcome: ${{ steps.publish-pypi.outcome }}
     steps:
       - name: Download distributions
         uses: actions/download-artifact@v4
@@ -216,21 +214,12 @@ jobs:
           path: dist/
 
       - name: Publish to PyPI
-        id: publish-pypi
         uses: pypa/gh-action-pypi-publish@release/v1
-        continue-on-error: true
-
-      - name: Warn if PyPI publish failed
-        if: ${{ steps.publish-pypi.outcome == 'failure' }}
-        run: |
-          echo "::warning::PyPI publish failed; piesource publish is independent and may still succeed."
 
   publish-piesource:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: build
-    outputs:
-      publish-outcome: ${{ steps.publish-piesource.outcome }}
     steps:
       - name: Download distributions
         uses: actions/download-artifact@v4
@@ -239,18 +228,11 @@ jobs:
           path: dist/
 
       - name: Publish to piesource
-        id: publish-piesource
         uses: pypa/gh-action-pypi-publish@release/v1
-        continue-on-error: true
         with:
           repository-url: ${{ secrets.PIESOURCE_REPOSITORY_URL }}
           user: ${{ secrets.PIESOURCE_USERNAME }}
           password: ${{ secrets.PIESOURCE_PASSWORD }}
-
-      - name: Warn if piesource publish failed
-        if: ${{ steps.publish-piesource.outcome == 'failure' }}
-        run: |
-          echo "::warning::piesource publish failed; PyPI publish is independent and may still succeed."
 
   publish-result:
     runs-on: ubuntu-latest
@@ -262,12 +244,12 @@ jobs:
     steps:
       - name: Fail if any registry publish failed
         env:
-          PYPI_OUTCOME: ${{ needs.publish-pypi.outputs.publish-outcome }}
-          PIESOURCE_OUTCOME: ${{ needs.publish-piesource.outputs.publish-outcome }}
+          PYPI_RESULT: ${{ needs.publish-pypi.result }}
+          PIESOURCE_RESULT: ${{ needs.publish-piesource.result }}
         run: |
-          echo "PyPI publish outcome: ${PYPI_OUTCOME}"
-          echo "piesource publish outcome: ${PIESOURCE_OUTCOME}"
-          if [ "${PYPI_OUTCOME}" != "success" ] || [ "${PIESOURCE_OUTCOME}" != "success" ]; then
+          echo "PyPI publish result: ${PYPI_RESULT}"
+          echo "piesource publish result: ${PIESOURCE_RESULT}"
+          if [ "${PYPI_RESULT}" != "success" ] || [ "${PIESOURCE_RESULT}" != "success" ]; then
             echo "::error::One or more registry publishes failed."
             exit 1
           fi
