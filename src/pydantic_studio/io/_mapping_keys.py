@@ -72,6 +72,7 @@ def _reject_unrestored_tuple_mapping_keys(
                 restored_mapping,
                 key,
                 _pydantic_json_mapping_key(key),
+                allow_projected=not isinstance(key, tuple),
             )
             if restored_key is _UNRESTORED:
                 restored_item = _UNRESTORED
@@ -127,6 +128,8 @@ def _matching_restored_key(
     restored: Mapping[Any, Any] | None,
     runtime_key: Any,
     projected_key: str,
+    *,
+    allow_projected: bool,
 ) -> Any:
     if restored is None:
         return _UNRESTORED
@@ -135,7 +138,7 @@ def _matching_restored_key(
             return runtime_key
     except TypeError:
         pass
-    if projected_key in restored:
+    if allow_projected and projected_key in restored:
         return projected_key
     return _UNRESTORED
 

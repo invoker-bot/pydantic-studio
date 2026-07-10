@@ -66,6 +66,12 @@ class ValidatorRestoredTupleKeyConfig(BaseModel):
         }
 
 
+class AmbiguousTupleKeyConfig(BaseModel):
+    routes: dict[tuple[int, int] | str, str] = Field(
+        default_factory=lambda: {(1, 2): "route"},
+    )
+
+
 @pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
 def test_save_rejects_lossy_tuple_mapping_keys_before_replacing_target(
     tmp_path: Path,
@@ -127,3 +133,19 @@ def test_save_honors_validator_that_restores_projected_tuple_keys(
         target,
         ValidatorRestoredTupleKeyConfig,
     ).to_instance().routes == {(1, 2): "route"}
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_rejects_tuple_key_when_union_reloads_projection_as_string(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+
+    with pytest.raises(
+        ValueError,
+        match=r"routes.*mapping key \(1, 2\).*cannot round-trip",
+    ):
+        save_config(build_form_tree(AmbiguousTupleKeyConfig), target)
+
+    assert not target.exists()
