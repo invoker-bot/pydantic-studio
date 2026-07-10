@@ -33,5 +33,7 @@ async def authorize_request(
     if not csrf_protection or not require_csrf:
         return
     supplied_token = request.headers.get(CSRF_HEADER_NAME)
-    if supplied_token is None or not secrets.compare_digest(supplied_token, csrf_token):
+    if supplied_token is None or not secrets.compare_digest(
+        supplied_token.encode(), csrf_token.encode()
+    ):
         raise HTTPException(status_code=403, detail=CSRF_REJECTION_DETAIL)

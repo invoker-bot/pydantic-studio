@@ -192,9 +192,9 @@ def test_invalid_csrf_is_rejected_before_state_or_body_inspection() -> None:
 def test_csrf_token_uses_constant_time_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
     from pydantic_studio.renderers.html import security
 
-    compared: list[tuple[str, str]] = []
+    compared: list[tuple[bytes, bytes]] = []
 
-    def compare_digest(supplied: str, expected: str) -> bool:
+    def compare_digest(supplied: bytes, expected: bytes) -> bool:
         compared.append((supplied, expected))
         return True
 
@@ -205,7 +205,47 @@ def test_csrf_token_uses_constant_time_comparison(monkeypatch: pytest.MonkeyPatc
     )
 
     assert response.status_code == 200
-    assert compared == [("candidate", server.csrf_token)]
+    assert compared == [(b"candidate", server.csrf_token.encode())]
+
+
+def test_non_ascii_raw_csrf_header_is_rejected_without_heartbeat_state_change() -> None:
+    server = StudioServer(tree=build_form_tree(_Demo, existing={"name": "before"}))
+    before = server.tree.model_dump_json(exclude={"schema_class"})
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    response = client.get(
+        "/api/heartbeat",
+        headers=[(b"x-pydantic-studio-csrf", b"\xff")],
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "missing or invalid CSRF token"}
+    assert server.tree.model_dump_json(exclude={"schema_class"}) == before
+    assert server.tree.snapshots == []
+    assert server.session.outcome is None
+    assert server.last_heartbeat_ts is None
+
+
+def test_empty_and_valid_csrf_headers_keep_exact_rejection_and_success_contracts() -> None:
+    server = StudioServer(tree=build_form_tree(_Demo))
+    client = TestClient(server.app)
+
+    empty = client.get(
+        "/api/heartbeat",
+        headers=[(b"x-pydantic-studio-csrf", b"")],
+    )
+    valid = client.get(
+        "/api/heartbeat",
+        headers=[
+            (b"x-pydantic-studio-csrf", server.csrf_token.encode("ascii"))
+        ],
+    )
+
+    assert empty.status_code == 403
+    assert empty.json() == {"detail": "missing or invalid CSRF token"}
+    assert valid.status_code == 200
+    assert valid.json() == {"ok": True}
+    assert server.last_heartbeat_ts is not None
 
 
 def test_disabling_csrf_preserves_legacy_api_but_not_request_guard() -> None:
