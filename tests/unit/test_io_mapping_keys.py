@@ -13,6 +13,7 @@ from pydantic import (
     SerializationInfo,
     field_serializer,
     field_validator,
+    model_serializer,
 )
 
 from pydantic_studio import build_form_tree, load_config, save_config
@@ -119,6 +120,25 @@ class DequeTupleKeyConfig(BaseModel):
     routes: deque[dict[tuple[int, int], str]] = Field(
         default_factory=lambda: deque([{(1, 2): "route"}]),
     )
+
+
+class DroppingFieldSerializerConfig(BaseModel):
+    routes: dict[tuple[int, int], str] = Field(default_factory=dict)
+
+    @field_serializer("routes")
+    def serialize_routes(
+        self,
+        value: dict[tuple[int, int], str],
+    ) -> dict[str, str]:
+        return {}
+
+
+class DroppingModelSerializerConfig(BaseModel):
+    routes: dict[tuple[int, int], str] = Field(default_factory=dict)
+
+    @model_serializer
+    def serialize_model(self) -> dict[str, object]:
+        return {"routes": {}}
 
 
 @pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
@@ -241,5 +261,39 @@ def test_save_rejects_tuple_mapping_inside_deque(
         match=r"routes\[0\].*mapping key \(1, 2\)",
     ):
         save_config(build_form_tree(DequeTupleKeyConfig), target)
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_rejects_field_serializer_that_drops_tuple_mapping(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+    tree = build_form_tree(
+        DroppingFieldSerializerConfig,
+        existing={"routes": {(1, 2): "route"}},
+    )
+
+    with pytest.raises(ValueError, match=r"routes.*mapping key \(1, 2\)"):
+        save_config(tree, target)
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_rejects_model_serializer_that_drops_tuple_mapping(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+    tree = build_form_tree(
+        DroppingModelSerializerConfig,
+        existing={"routes": {(1, 2): "route"}},
+    )
+
+    with pytest.raises(ValueError, match=r"routes.*mapping key \(1, 2\)"):
+        save_config(tree, target)
 
     assert not target.exists()

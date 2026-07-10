@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel
-
     from pydantic_studio.tree.nodes import FormTree
 
 
@@ -29,10 +27,7 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
         _reject_visible_tuple_mapping_keys_for_node(tree.root, "")
         return
 
-    runtime_output = _model_dump_runtime_python(
-        instance,
-        by_alias=True,
-    )
+    runtime_output = _raw_python_state(instance, by_alias=True)
     json_output = tree.to_output_python(by_alias=True)
     schema = tree.schema_class
     if schema is None:
@@ -43,10 +38,7 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
             json_output,
             by_name=True,
         )
-        restored_output = _model_dump_runtime_python(
-            restored_instance,
-            by_alias=True,
-        )
+        restored_output = _raw_python_state(restored_instance, by_alias=True)
     except Exception:
         restored_output = _UNRESTORED
     _reject_unrestored_tuple_mapping_keys(runtime_output, restored_output, "")
@@ -60,21 +52,55 @@ def reject_lossy_stub_mapping_keys(tree: FormTree) -> None:
 _UNRESTORED = object()
 
 
-def _model_dump_runtime_python(instance: BaseModel, *, by_alias: bool) -> Any:
-    from pydantic_studio.tree.nodes import _MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS
+def _raw_python_state(value: Any, *, by_alias: bool) -> Any:
+    from pydantic import BaseModel
 
-    if _MODEL_DUMP_SUPPORTS_EXCLUDE_COMPUTED_FIELDS:
-        return instance.model_dump(
-            mode="python",
-            by_alias=by_alias,
-            exclude_computed_fields=True,
-            warnings=False,
-        )
-    return instance.model_dump(
-        mode="python",
-        by_alias=by_alias,
-        warnings=False,
+    from pydantic_studio.tree.nodes import (
+        _field_excluded_for_value,
+        _field_output_key,
     )
+
+    if isinstance(value, BaseModel):
+        if getattr(value.__class__, "__pydantic_root_model__", False):
+            root_value = cast("Any", value).root
+            root_info = value.__class__.model_fields["root"]
+            if _field_excluded_for_value(root_info, root_value):
+                return None
+            return _raw_python_state(root_value, by_alias=by_alias)
+
+        output: dict[Any, Any] = {}
+        for field_name, field_info in value.__class__.model_fields.items():
+            field_value = getattr(value, field_name)
+            if _field_excluded_for_value(field_info, field_value):
+                continue
+            output_key = _field_output_key(
+                field_name,
+                field_info,
+                by_alias=by_alias,
+            )
+            output[output_key] = _raw_python_state(
+                field_value,
+                by_alias=by_alias,
+            )
+        for key, item in (value.model_extra or {}).items():
+            output[key] = _raw_python_state(item, by_alias=by_alias)
+        return output
+    if isinstance(value, Mapping):
+        return {
+            key: _raw_python_state(item, by_alias=by_alias)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_raw_python_state(item, by_alias=by_alias) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_raw_python_state(item, by_alias=by_alias) for item in value)
+    if isinstance(value, deque):
+        return deque(_raw_python_state(item, by_alias=by_alias) for item in value)
+    if isinstance(value, set):
+        return {_raw_python_state(item, by_alias=by_alias) for item in value}
+    if isinstance(value, frozenset):
+        return frozenset(_raw_python_state(item, by_alias=by_alias) for item in value)
+    return value
 
 
 def _reject_unrestored_tuple_mapping_keys(
