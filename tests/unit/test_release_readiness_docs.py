@@ -83,6 +83,13 @@ def _count_e2e_tests() -> int:
     return _collect_pytest_count(["tests/e2e", "-p", "playwright", "-o", "addopts=-ra"])
 
 
+def _project_version() -> str:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = pyproject["project"]["version"]
+    assert isinstance(version, str)
+    return version
+
+
 def test_release_gate_counts_default_tests_with_pytest_collection(monkeypatch) -> None:
     calls: list[tuple[list[str], dict[str, object]]] = []
 
@@ -155,6 +162,22 @@ def test_release_gate_docs_use_current_test_counts() -> None:
         normalized_text = " ".join(text.split())
         for snippet in snippets:
             assert snippet in normalized_text, f"{doc} should mention {snippet!r}"
+
+
+@pytest.mark.parametrize(
+    ("document", "expected_template"),
+    [
+        ("README.md", "**v{version} — Alpha.**"),
+        ("CLAUDE.md", "**Status**: v{version} alpha"),
+        ("CHANGELOG.md", "## {version} - Alpha"),
+    ],
+)
+def test_status_documents_name_current_project_version(
+    document: str, expected_template: str
+) -> None:
+    text = (ROOT / document).read_text(encoding="utf-8")
+
+    assert expected_template.format(version=_project_version()) in text
 
 
 def test_agent_guide_uses_format_dispatch_save_guidance() -> None:
@@ -844,7 +867,7 @@ def test_release_guide_documents_external_trusted_publisher_setup() -> None:
         "uv run python -m pytest tests/e2e -p playwright -o \"addopts=-ra\"",
         "uv build",
         "uv run twine check dist/*",
-        "v0.4.0",
+        "$RELEASE_TAG",
     ]
     for snippet in required_snippets:
         assert snippet in text
@@ -856,7 +879,10 @@ def test_release_guide_documents_external_trusted_publisher_setup() -> None:
 def test_release_guide_checks_tag_matches_package_version_before_tagging() -> None:
     text = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
     required_snippets = [
-        'RELEASE_TAG="v0.4.0"',
+        "project_version=",
+        'Path("pyproject.toml").read_text(encoding="utf-8")',
+        'pyproject["project"]["version"]',
+        'RELEASE_TAG="v${project_version}"',
         'tag_version="${RELEASE_TAG#v}"',
         "pkg_version=$(uv run python -c 'import pydantic_studio as ps; print(ps.__version__)')",
         'if [ "$tag_version" != "$pkg_version" ]; then',
@@ -865,6 +891,8 @@ def test_release_guide_checks_tag_matches_package_version_before_tagging() -> No
     for snippet in required_snippets:
         assert snippet in text
 
+    assert 'RELEASE_TAG="v0.4.0"' not in text
+    assert text.index("project_version=") < text.index('RELEASE_TAG="v${project_version}"')
     assert text.index('if [ "$tag_version" != "$pkg_version" ]; then') < text.index(
         'git tag "$RELEASE_TAG"'
     )
@@ -914,7 +942,7 @@ def test_release_guide_pushes_verified_release_tag_after_tagging() -> None:
     text = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
     tag = 'git tag "$RELEASE_TAG"'
     push = 'git push origin "$RELEASE_TAG"'
-    workflow = "Pushing `v0.4.0` starts `.github/workflows/publish.yml`"
+    workflow = "Pushing `$RELEASE_TAG` starts `.github/workflows/publish.yml`"
 
     assert push in text
     assert text.index(tag) < text.index(push) < text.index(workflow)

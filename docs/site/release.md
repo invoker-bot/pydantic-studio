@@ -193,7 +193,16 @@ if [ "$ci_status" != "completed success" ]; then
   echo "CI is not green for $(git rev-parse --short HEAD): ${ci_status:-no run found}"
   exit 1
 fi
-RELEASE_TAG="v0.4.0"
+project_version=$(
+  uv run python - <<'PY'
+from pathlib import Path
+import tomllib
+
+pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+print(pyproject["project"]["version"])
+PY
+)
+RELEASE_TAG="v${project_version}"
 tag_version="${RELEASE_TAG#v}"
 pkg_version=$(uv run python -c 'import pydantic_studio as ps; print(ps.__version__)')
 if [ "$tag_version" != "$pkg_version" ]; then
@@ -204,7 +213,7 @@ git tag "$RELEASE_TAG"
 git push origin "$RELEASE_TAG"
 ```
 
-Pushing `v0.4.0` starts `.github/workflows/publish.yml`. The `build` job
+Pushing `$RELEASE_TAG` starts `.github/workflows/publish.yml`. The `build` job
 first refuses to publish any tag whose commit is not an ancestor of
 `origin/main` (`git merge-base --is-ancestor`), so only tags on the main
 branch can release. It then aborts before publishing if the tag version
