@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import re
 import subprocess
 import sys
@@ -40,14 +39,7 @@ def _count_default_tests() -> int:
 
 
 def _count_e2e_tests() -> int:
-    e2e_root = ROOT / "tests" / "e2e"
-    return sum(
-        1
-        for path in e2e_root.glob("test_*.py")
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
-        and node.name.startswith("test_")
-    )
+    return _collect_pytest_count(["tests/e2e", "-p", "playwright", "-o", "addopts=-ra"])
 
 
 def test_release_gate_counts_default_tests_with_pytest_collection(monkeypatch) -> None:
@@ -66,22 +58,31 @@ def test_release_gate_counts_default_tests_with_pytest_collection(monkeypatch) -
     assert kwargs["timeout"] == 30
 
 
-def test_release_gate_counts_e2e_tests_without_browser_dependencies(
-    monkeypatch, tmp_path: Path
-) -> None:
-    e2e_root = tmp_path / "tests" / "e2e"
-    e2e_root.mkdir(parents=True)
-    e2e_root.joinpath("test_example.py").write_text(
-        "def test_one(): pass\nasync def test_two(): pass\n",
-        encoding="utf-8",
-    )
-    e2e_root.joinpath("helpers.py").write_text(
-        "def test_not_collected(): pass\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
+def test_release_gate_counts_e2e_tests_with_pytest_collection(monkeypatch) -> None:
+    calls: list[tuple[list[str], dict[str, object]]] = []
 
-    assert _count_e2e_tests() == 2
+    def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append((command, kwargs))
+        return SimpleNamespace(returncode=0, stdout="52 tests collected in 0.03s", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert _count_e2e_tests() == 52
+    command, kwargs = calls[0]
+    assert command == [
+        sys.executable,
+        "-m",
+        "pytest",
+        "tests/e2e",
+        "-p",
+        "playwright",
+        "-o",
+        "addopts=-ra",
+        "--collect-only",
+        "-q",
+    ]
+    assert kwargs["cwd"] == ROOT
+    assert kwargs["timeout"] == 30
 
 
 def test_release_gate_docs_name_wheel_and_sdist_install_smokes() -> None:
