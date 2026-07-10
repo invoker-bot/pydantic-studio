@@ -171,6 +171,7 @@ this repository. The tag must match the package version exactly; for the
 current package this is:
 
 ```bash
+set -euo pipefail
 git fetch origin main:refs/remotes/origin/main
 if [ -n "$(git status --short)" ]; then
   echo "Worktree has uncommitted changes"

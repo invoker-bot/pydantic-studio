@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -88,6 +89,13 @@ def _project_version() -> str:
     version = pyproject["project"]["version"]
     assert isinstance(version, str)
     return version
+
+
+def _release_tagging_shell() -> str:
+    guide = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
+    match = re.search(r"## Tagging.*?```bash\n(?P<shell>.*?)\n```", guide, re.DOTALL)
+    assert match is not None
+    return match["shell"]
 
 
 def test_release_gate_counts_default_tests_with_pytest_collection(monkeypatch) -> None:
@@ -896,6 +904,55 @@ def test_release_guide_checks_tag_matches_package_version_before_tagging() -> No
     assert text.index('if [ "$tag_version" != "$pkg_version" ]; then') < text.index(
         'git tag "$RELEASE_TAG"'
     )
+
+
+def test_release_tagging_fails_on_version_read_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    git_calls = tmp_path / "git-calls"
+    stubs = {
+        "git": """#!/bin/sh
+printf '%s\\n' "$*" >> "$GIT_CALLS"
+case "$*" in
+  "status --short") exit 0 ;;
+  "rev-parse HEAD"|"rev-parse origin/main") echo deadbeef ;;
+  "rev-parse --short HEAD") echo deadbee ;;
+esac
+exit 0
+""",
+        "gh": """#!/bin/sh
+echo 'completed success'
+""",
+        "uv": """#!/bin/sh
+exit 42
+""",
+    }
+    for name, source in stubs.items():
+        executable = bin_dir / name
+        executable.write_text(source, encoding="utf-8")
+        executable.chmod(0o755)
+
+    monkeypatch.setenv("GIT_CALLS", str(git_calls))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    shell = _release_tagging_shell()
+    result = subprocess.run(
+        ["bash", "-c", shell],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=10,
+    )
+    calls = git_calls.read_text(encoding="utf-8").splitlines()
+
+    assert result.returncode != 0, (
+        f"tagging unexpectedly succeeded; stdout={result.stdout!r}, "
+        f"stderr={result.stderr!r}, git_calls={calls!r}"
+    )
+    assert not any(call.startswith(("tag ", "push ")) for call in calls)
+    assert shell.splitlines()[0] == "set -euo pipefail"
 
 
 def test_release_guide_requires_clean_origin_main_before_tagging() -> None:
