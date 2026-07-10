@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -54,7 +55,7 @@ class StudioServer:
         self,
         tree: FormTree | None = None,
         save_path: str | Path | None = None,
-        heartbeat_timeout_seconds: float = 30.0,
+        heartbeat_timeout_seconds: float = 300.0,
         readonly_paths: Iterable[str] = (),
         session: EditSession | None = None,
         base_path: str = "",
@@ -79,7 +80,9 @@ class StudioServer:
         self.base_path = normalize_base_path(base_path)
         self.session_id = session_id
         self.app = FastAPI()
-        self.last_heartbeat_ts: float = 0.0
+        self.created_at_ts: float = time.monotonic()
+        self.last_heartbeat_ts: float | None = None
+        self.expired: bool = False
         self.heartbeat_timeout_seconds = heartbeat_timeout_seconds
         self._mount_static()
         self._register_routes()
@@ -105,18 +108,22 @@ class StudioServer:
         return self.session.cancelled
 
     def _check_heartbeat_timeout(self) -> None:
-        """Mark cancelled if heartbeat is older than the timeout.
-
-        last_heartbeat_ts == 0.0 means no heartbeat received yet — don't
-        auto-cancel (user may still be loading the page).
-        """
-        import time
-
-        if self.last_heartbeat_ts == 0.0:
-            return
-        elapsed = time.time() - self.last_heartbeat_ts
+        """Expire when creation or latest heartbeat exceeds the timeout."""
+        activity_ts = self.last_heartbeat_ts
+        if activity_ts is None:
+            activity_ts = self.created_at_ts
+        elapsed = time.monotonic() - activity_ts
         if elapsed > self.heartbeat_timeout_seconds:
-            self.session.cancel()
+            self.expire()
+
+    def record_heartbeat(self) -> None:
+        """Record browser activity on the monotonic process clock."""
+        self.last_heartbeat_ts = time.monotonic()
+
+    def expire(self) -> None:
+        """Mark the server expired before resolving its session as cancelled."""
+        self.expired = True
+        self.session.cancel()
 
     def _mount_static(self) -> None:
         if _STATIC_DIR.exists():
@@ -183,7 +190,7 @@ def mount_html_app(
     *,
     tree: FormTree | None = None,
     save_path: str | Path | None = None,
-    heartbeat_timeout_seconds: float = 30.0,
+    heartbeat_timeout_seconds: float = 300.0,
     readonly_paths: Iterable[str] = (),
     session: EditSession | None = None,
 ) -> StudioServer:
@@ -207,7 +214,7 @@ def mount_html_app(
 def run_html_app(
     tree: FormTree,
     save_path: str | Path | None = None,
-    heartbeat_timeout_seconds: float = 30.0,
+    heartbeat_timeout_seconds: float = 300.0,
     readonly_paths: Iterable[str] = (),
 ):
     """Launch the HTML renderer. Blocks until /submit, /cancel, or heartbeat timeout.

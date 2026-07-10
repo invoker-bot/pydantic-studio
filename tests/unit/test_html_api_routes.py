@@ -752,12 +752,35 @@ def test_api_cancel_exception_returns_json_detail() -> None:
 
 def test_api_heartbeat_returns_ok_and_records_timestamp() -> None:
     server, client = _server_and_client({"name": "x"})
-    before = _time.time()
+    before = _time.monotonic()
     response = client.get("/api/heartbeat")
-    after = _time.time()
+    after = _time.monotonic()
     assert response.status_code == 200
     assert response.json() == {"ok": True}
     assert before <= server.last_heartbeat_ts <= after
+
+
+def test_expired_server_state_changing_routes_report_expiration() -> None:
+    server, client = _server_and_client({"name": "alpha", "workers": 4})
+    server.expire()
+
+    responses = (
+        client.post(
+            "/api/mutations",
+            json={"op": "set_value", "path": "name", "value": "beta"},
+        ),
+        client.post("/api/submit"),
+        client.post("/api/cancel"),
+        client.get("/api/heartbeat"),
+    )
+
+    for response in responses:
+        assert response.status_code == 409
+        assert response.json() == {"detail": "session expired"}
+    assert client.get("/api/tree").status_code == 200
+    assert server.tree.root.find("name").value == "alpha"
+    assert server.session.cancelled
+    assert server.last_heartbeat_ts is None
 
 
 def test_studio_server_exposes_session_and_compat_flags() -> None:

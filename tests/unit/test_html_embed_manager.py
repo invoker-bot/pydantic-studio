@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -133,6 +135,32 @@ def test_idle_ttl_sweep_closes_abandoned_sessions() -> None:
     server.last_heartbeat_ts -= 10.0
     manager.sweep_idle_sessions()
     assert client.get(f"/s/{sid}/api/tree").status_code == 404
+
+
+def test_idle_ttl_sweep_expires_never_opened_session_from_creation_time() -> None:
+    manager = StudioEmbedManager("/config-studio", idle_ttl_seconds=1.0)
+    sid = manager.create_session(tree=build_form_tree(_Schema))
+    client = TestClient(manager.app)
+    server, _route = manager._sessions[sid]
+    server.created_at_ts = time.monotonic() - 10.0
+
+    manager.sweep_idle_sessions()
+
+    assert sid not in manager._sessions
+    assert client.get(f"/s/{sid}/api/tree").status_code == 404
+
+
+def test_idle_ttl_sweep_marks_reclaimed_session_cancelled() -> None:
+    manager = StudioEmbedManager("/config-studio", idle_ttl_seconds=1.0)
+    sid = manager.create_session(tree=build_form_tree(_Schema))
+    session = manager.get_session(sid)
+    server, _route = manager._sessions[sid]
+    server.created_at_ts = time.monotonic() - 10.0
+
+    manager.sweep_idle_sessions()
+
+    assert session.outcome is not None
+    assert session.outcome.cancelled
 
 
 def test_idle_ttl_sweep_disabled_when_none() -> None:

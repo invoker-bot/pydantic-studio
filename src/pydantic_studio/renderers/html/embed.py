@@ -25,8 +25,8 @@ full design rationale):
   watcher loop lives there, not on ``StudioServer`` itself). Embedded
   sessions never get that watcher, so they never auto-cancel on their own;
   the manager instead runs an idle-TTL sweep that reads
-  ``server.last_heartbeat_ts`` (kept fresh by ``/api/heartbeat``) and closes
-  sessions that have gone quiet for longer than ``idle_ttl_seconds``.
+  latest heartbeat, falling back to server creation time, and expires sessions
+  that have gone quiet for longer than ``idle_ttl_seconds``.
 - ``get_session(sid)`` returns the live :class:`EditSession` (usable at any
   time, including while the session is still active and ``outcome is
   None``) — this is deliberately distinct from ``get_outcome``, since
@@ -73,8 +73,9 @@ class StudioEmbedManager:
             base paths are derived from this, not from wherever
             ``self.app`` happens to be mounted, so the frontend always sees
             the true externally-visible prefix.
-        idle_ttl_seconds: sessions whose ``last_heartbeat_ts`` is older than
-            this are eligible for :meth:`sweep_idle_sessions` to close.
+        idle_ttl_seconds: sessions whose latest heartbeat, or creation time
+            before the first heartbeat, is older than this are eligible for
+            :meth:`sweep_idle_sessions` to expire and close.
             ``None`` disables the idle sweep entirely.
     """
 
@@ -143,21 +144,27 @@ class StudioEmbedManager:
     def sweep_idle_sessions(self) -> None:
         """Close sessions whose heartbeat has gone stale past the idle TTL.
 
-        No-op when ``idle_ttl_seconds`` is `None`. Sessions that have never
-        received a heartbeat (``last_heartbeat_ts == 0.0``) are left alone —
-        mirrors :meth:`StudioServer._check_heartbeat_timeout`'s "still
-        loading" grace behavior.
+        No-op when ``idle_ttl_seconds`` is `None`. Before the first heartbeat,
+        the server's monotonic creation timestamp is the activity baseline.
         """
         if self.idle_ttl_seconds is None:
             return
-        now = time.time()
+        now = time.monotonic()
         stale = [
             session_id
             for session_id, (server, _route) in self._sessions.items()
-            if server.last_heartbeat_ts != 0.0
-            and (now - server.last_heartbeat_ts) > self.idle_ttl_seconds
+            if (
+                now
+                - (
+                    server.last_heartbeat_ts
+                    if server.last_heartbeat_ts is not None
+                    else server.created_at_ts
+                )
+            )
+            > self.idle_ttl_seconds
         ]
         for session_id in stale:
+            self._sessions[session_id][0].expire()
             self.close_session(session_id)
 
 

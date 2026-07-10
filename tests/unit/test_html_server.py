@@ -141,8 +141,8 @@ def test_base_path_normalization() -> None:
     assert normalize_base_path("/studio/") == "/studio"
 
 
-def test_heartbeat_timeout_marks_cancelled() -> None:
-    """If too much time passes since the last heartbeat, server marks cancelled."""
+def test_heartbeat_timeout_marks_cancelled_before_first_heartbeat() -> None:
+    """Creation time is the activity baseline before the first heartbeat."""
     import time
 
     from pydantic_studio.renderers.html import StudioServer
@@ -153,10 +153,10 @@ def test_heartbeat_timeout_marks_cancelled() -> None:
         save_path=None,
         heartbeat_timeout_seconds=0.1,
     )
-    studio_server.last_heartbeat_ts = time.time()
-    time.sleep(0.15)
+    studio_server.created_at_ts = time.monotonic() - 1.0
     studio_server._check_heartbeat_timeout()
     assert studio_server.cancelled is True
+    assert studio_server.expired is True
 
 
 def test_heartbeat_timeout_cancels_session() -> None:
@@ -170,8 +170,7 @@ def test_heartbeat_timeout_cancels_session() -> None:
         save_path=None,
         heartbeat_timeout_seconds=0.1,
     )
-    studio_server.last_heartbeat_ts = time.time()
-    time.sleep(0.15)
+    studio_server.last_heartbeat_ts = time.monotonic() - 1.0
     studio_server._check_heartbeat_timeout()
     assert studio_server.session.cancelled is True
     assert studio_server.cancelled is True
@@ -188,6 +187,36 @@ def test_heartbeat_recent_does_not_cancel() -> None:
         save_path=None,
         heartbeat_timeout_seconds=10.0,
     )
-    studio_server.last_heartbeat_ts = time.time()
+    studio_server.last_heartbeat_ts = time.monotonic()
     studio_server._check_heartbeat_timeout()
     assert studio_server.cancelled is False
+
+
+def test_heartbeat_records_monotonic_activity_timestamp() -> None:
+    import time
+
+    from pydantic_studio.renderers.html import StudioServer
+
+    server = StudioServer(tree=build_form_tree(Server), save_path=None)
+    before = time.monotonic()
+    server.record_heartbeat()
+    after = time.monotonic()
+
+    assert server.last_heartbeat_ts is not None
+    assert before <= server.last_heartbeat_ts <= after
+
+
+def test_default_heartbeat_timeout_is_five_minutes() -> None:
+    import inspect
+
+    from pydantic_studio.renderers.html.server import (
+        StudioServer,
+        mount_html_app,
+        run_html_app,
+    )
+
+    for callable_ in (StudioServer, mount_html_app, run_html_app):
+        parameter = inspect.signature(callable_).parameters[
+            "heartbeat_timeout_seconds"
+        ]
+        assert parameter.default == 300.0

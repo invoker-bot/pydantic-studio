@@ -121,6 +121,8 @@ def _mutation_error_path(mutation: dict[str, Any]) -> str:
 
 
 def _terminal_session_detail(server: StudioServer) -> str | None:
+    if server.expired:
+        return "session expired"
     outcome = server.session.outcome
     if outcome is None:
         return None
@@ -153,6 +155,11 @@ def register(app: FastAPI, server: StudioServer) -> None:
 
     @app.post("/api/mutations", response_class=JSONResponse)
     async def api_mutations(request: Request) -> JSONResponse:
+        if server.expired:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "session expired"},
+            )
         try:
             raw_mutation = await request.json()
         except ValueError as exc:
@@ -217,6 +224,11 @@ def register(app: FastAPI, server: StudioServer) -> None:
 
     @app.post("/api/submit", response_class=JSONResponse)
     async def api_submit() -> JSONResponse:
+        if server.expired:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "session expired"},
+            )
         if server.session.cancelled:
             return JSONResponse(
                 status_code=409,
@@ -254,6 +266,11 @@ def register(app: FastAPI, server: StudioServer) -> None:
 
     @app.post("/api/cancel", response_class=JSONResponse)
     async def api_cancel() -> JSONResponse:
+        if server.expired:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "session expired"},
+            )
         if server.session.submitted:
             return JSONResponse(
                 status_code=409,
@@ -270,7 +287,10 @@ def register(app: FastAPI, server: StudioServer) -> None:
 
     @app.get("/api/heartbeat", response_class=JSONResponse)
     async def api_heartbeat() -> JSONResponse:
-        import time as _t
-
-        server.last_heartbeat_ts = _t.time()
+        if server.expired:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "session expired"},
+            )
+        server.record_heartbeat()
         return JSONResponse(content={"ok": True})
