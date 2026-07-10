@@ -55,6 +55,122 @@ def test_visible_tab_recovers_immediately_after_two_heartbeat_failures(
     assert len(heartbeat_requests) == 3
 
 
+def test_hung_heartbeats_time_out_without_overlap_and_later_recover(
+    page: Page, fastapi_url: str
+) -> None:
+    pending_routes: list[Route] = []
+
+    page.add_init_script(
+        """
+        window.__heartbeatProbe = {
+          started: 0,
+          settled: 0,
+          active: 0,
+          maxActive: 0,
+          aborted: 0,
+        };
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (...args) => {
+          const input = args[0];
+          const url = input instanceof Request ? input.url : String(input);
+          const isHeartbeat = new URL(url, window.location.href).pathname.endsWith(
+            "/api/heartbeat",
+          );
+          let fetchPromise = originalFetch(...args);
+          if (isHeartbeat) {
+            window.__heartbeatProbe.started += 1;
+            window.__heartbeatProbe.active += 1;
+            window.__heartbeatProbe.maxActive = Math.max(
+              window.__heartbeatProbe.maxActive,
+              window.__heartbeatProbe.active,
+            );
+            const signal = args[1]?.signal;
+            if (signal) {
+              const abortPromise = new Promise((_, reject) => {
+                signal.addEventListener(
+                  "abort",
+                  () => {
+                    window.__heartbeatProbe.aborted += 1;
+                    reject(new DOMException("heartbeat timed out", "AbortError"));
+                  },
+                  { once: true },
+                );
+              });
+              fetchPromise = Promise.race([fetchPromise, abortPromise]);
+            }
+          }
+          return fetchPromise.finally(() => {
+            if (isHeartbeat) {
+              window.__heartbeatProbe.settled += 1;
+              window.__heartbeatProbe.active -= 1;
+            }
+          });
+        };
+        """
+    )
+    page.clock.install()
+    page.route("**/api/heartbeat", lambda route: pending_routes.append(route))
+    page.goto(f"{fastapi_url}/")
+    expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
+    assert page.evaluate("window.__heartbeatProbe") == {
+        "started": 1,
+        "settled": 0,
+        "active": 1,
+        "maxActive": 1,
+        "aborted": 0,
+    }
+
+    page.clock.fast_forward(10_000)
+    assert page.evaluate("window.__heartbeatProbe.aborted") == 1
+    page.evaluate("async () => { await Promise.resolve(); await Promise.resolve(); }")
+    assert page.evaluate("window.__heartbeatProbe") == {
+        "started": 2,
+        "settled": 1,
+        "active": 1,
+        "maxActive": 1,
+        "aborted": 1,
+    }
+    pending_routes.pop(0).abort()
+    page.clock.fast_forward(10_000)
+    assert page.evaluate("window.__heartbeatProbe.aborted") == 2
+    page.evaluate("async () => { await Promise.resolve(); await Promise.resolve(); }")
+    pending_routes.pop(0).abort()
+
+    warning = page.get_by_test_id("connection-warning")
+    expect(warning).to_have_text(WARNING_TEXT)
+    probe = page.evaluate("window.__heartbeatProbe")
+    assert probe == {
+        "started": 2,
+        "settled": 2,
+        "active": 0,
+        "maxActive": 1,
+        "aborted": 2,
+    }
+
+    page.evaluate(
+        """
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          get: () => "visible",
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+        """
+    )
+    assert page.evaluate("window.__heartbeatProbe.started") == 3
+    assert page.evaluate("window.__heartbeatProbe.active") == 1
+    pending_routes.pop().fulfill(status=200, content_type="application/json", body="{}")
+
+    expect(warning).to_have_count(0)
+    probe = page.evaluate("window.__heartbeatProbe")
+    assert probe == {
+        "started": 3,
+        "settled": 3,
+        "active": 0,
+        "maxActive": 1,
+        "aborted": 2,
+    }
+
+
 def test_interval_and_visibility_never_overlap_an_in_flight_heartbeat(
     page: Page, fastapi_url: str
 ) -> None:
@@ -92,7 +208,10 @@ def test_interval_and_visibility_never_overlap_an_in_flight_heartbeat(
     expect(page.get_by_label("name", exact=True)).to_be_visible(timeout=5000)
     assert len(pending_routes) == 1
 
-    page.clock.fast_forward(30_000)
+    active_requests -= 1
+    pending_routes.pop().fulfill(status=200, content_type="application/json", body="{}")
+    page.wait_for_function("window.__heartbeatSettled === 1")
+    page.clock.fast_forward(9_999)
     page.evaluate(
         """
         Object.defineProperty(document, "visibilityState", {
@@ -102,21 +221,27 @@ def test_interval_and_visibility_never_overlap_an_in_flight_heartbeat(
         document.dispatchEvent(new Event("visibilitychange"));
         """
     )
-
-    assert len(pending_routes) == 1
-    assert max_active_requests == 1
-
-    active_requests -= 1
-    pending_routes.pop().fulfill(status=200, content_type="application/json", body="{}")
-    page.wait_for_function("window.__heartbeatSettled === 1")
-    page.clock.fast_forward(10_000)
     page.wait_for_function("window.__heartbeatStarted === 2")
     assert len(pending_routes) == 1
+
+    page.clock.fast_forward(1)
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+    assert len(pending_routes) == 1
+    assert page.evaluate("window.__heartbeatStarted") == 2
     assert max_active_requests == 1
 
     active_requests -= 1
     pending_routes.pop().fulfill(status=200, content_type="application/json", body="{}")
     page.wait_for_function("window.__heartbeatSettled === 2")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function("window.__heartbeatStarted === 3")
+    assert len(pending_routes) == 1
+    assert max_active_requests == 1
+
+    active_requests -= 1
+    pending_routes.pop().fulfill(status=200, content_type="application/json", body="{}")
+    page.wait_for_function("window.__heartbeatSettled === 3")
 
 
 def test_terminal_state_removes_heartbeat_timer_and_visibility_listener(

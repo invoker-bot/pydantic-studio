@@ -3,14 +3,25 @@ import { useEffect, useRef, useState } from "react";
 import { studioUrl } from "@/api/base";
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
+const HEARTBEAT_REQUEST_TIMEOUT_MS = 10_000;
 
 export async function sendHeartbeat(): Promise<void> {
-  const response = await fetch(studioUrl("/api/heartbeat"), {
-    method: "GET",
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    throw new Error(`GET /api/heartbeat failed: HTTP ${response.status}`);
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(
+    () => controller.abort(),
+    HEARTBEAT_REQUEST_TIMEOUT_MS,
+  );
+  try {
+    const response = await fetch(studioUrl("/api/heartbeat"), {
+      method: "GET",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`GET /api/heartbeat failed: HTTP ${response.status}`);
+    }
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }
 
@@ -20,6 +31,7 @@ export function useHeartbeat(enabled: boolean): {
 } {
   const [consecutiveFailures, setConsecutiveFailures] = useState(0);
   const generationRef = useRef(0);
+  const inFlightRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     if (!enabled) {
@@ -31,21 +43,24 @@ export function useHeartbeat(enabled: boolean): {
     const generation = generationRef.current + 1;
     generationRef.current = generation;
     let active = true;
-    let inFlight = false;
 
     const heartbeat = () => {
-      if (!active || inFlight) return;
-      inFlight = true;
-      void sendHeartbeat().then(
+      if (!active || inFlightRef.current !== null) return;
+      const request = sendHeartbeat();
+      inFlightRef.current = request;
+      const releaseRequest = () => {
+        if (inFlightRef.current === request) inFlightRef.current = null;
+      };
+      void request.then(
         () => {
+          releaseRequest();
           if (active && generationRef.current === generation) {
-            inFlight = false;
             setConsecutiveFailures(0);
           }
         },
         () => {
+          releaseRequest();
           if (active && generationRef.current === generation) {
-            inFlight = false;
             setConsecutiveFailures((failures) => failures + 1);
           }
         },

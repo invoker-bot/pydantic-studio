@@ -417,11 +417,16 @@ def test_frontend_sends_heartbeat_while_web_session_is_open() -> None:
         in app
     )
     assert "HEARTBEAT_INTERVAL_MS = 10_000" in heartbeat
+    assert "HEARTBEAT_REQUEST_TIMEOUT_MS = 10_000" in heartbeat
     assert 'studioUrl("/api/heartbeat")' in heartbeat
     assert 'method: "GET"' in heartbeat
     assert 'cache: "no-store"' in heartbeat
+    assert "new AbortController()" in heartbeat
+    assert "controller.abort()" in heartbeat
+    assert "window.clearTimeout(timeoutId)" in heartbeat
     assert "if (!response.ok)" in heartbeat
-    assert "if (!active || inFlight) return" in heartbeat
+    assert "useRef<Promise<void> | null>(null)" in heartbeat
+    assert "if (!active || inFlightRef.current !== null) return" in heartbeat
     assert 'document.visibilityState === "visible"' in heartbeat
     assert 'document.addEventListener("visibilitychange"' in heartbeat
     assert 'document.removeEventListener("visibilitychange"' in heartbeat
