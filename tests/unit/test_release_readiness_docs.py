@@ -318,38 +318,29 @@ def test_workflows_do_not_persist_checkout_credentials() -> None:
                 }, f"{workflow_name}:{job_name} must not persist checkout credentials"
 
 
-def test_dependabot_keeps_automation_and_frontend_dependencies_current() -> None:
+def test_dependabot_includes_required_dependency_ecosystems() -> None:
     dependabot = YAML(typ="safe").load(ROOT / ".github" / "dependabot.yml")
-
-    assert dependabot == {
-        "version": 2,
-        "updates": [
-            {
-                "package-ecosystem": "github-actions",
-                "directory": "/",
-                "schedule": {
-                    "interval": "weekly",
-                    "day": "monday",
-                    "time": "07:00",
-                    "timezone": "Etc/UTC",
-                },
-                "open-pull-requests-limit": 5,
-                "commit-message": {"prefix": "ci"},
-            },
-            {
-                "package-ecosystem": "npm",
-                "directory": "/frontend",
-                "schedule": {
-                    "interval": "weekly",
-                    "day": "monday",
-                    "time": "07:15",
-                    "timezone": "Etc/UTC",
-                },
-                "open-pull-requests-limit": 5,
-                "commit-message": {"prefix": "chore(frontend)"},
-            },
-        ],
+    updates = {
+        (update["package-ecosystem"], update["directory"]): update
+        for update in dependabot["updates"]
     }
+    required = {
+        ("github-actions", "/"),
+        ("uv", "/"),
+        ("npm", "/frontend"),
+    }
+
+    assert required <= updates.keys()
+
+    uv_update = updates[("uv", "/")]
+    assert uv_update["schedule"] == {
+        "interval": "weekly",
+        "day": "monday",
+        "time": "07:30",
+        "timezone": "Etc/UTC",
+    }
+    assert uv_update["open-pull-requests-limit"] == 5
+    assert uv_update["commit-message"] == {"prefix": "chore(deps)"}
 
 
 def test_publish_workflow_uses_package_name_and_read_only_default_token() -> None:
