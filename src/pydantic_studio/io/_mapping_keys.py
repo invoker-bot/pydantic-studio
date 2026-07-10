@@ -27,7 +27,11 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
         _reject_visible_tuple_mapping_keys_for_node(tree.root, "")
         return
 
-    runtime_output = _raw_python_state(instance, by_alias=True)
+    runtime_output = _raw_python_state(
+        instance,
+        by_alias=True,
+        node=tree.root,
+    )
     json_output = tree.to_output_python(by_alias=True)
     schema = tree.schema_class
     if schema is None:
@@ -38,7 +42,11 @@ def reject_lossy_mapping_keys(tree: FormTree) -> None:
             json_output,
             by_name=True,
         )
-        restored_output = _raw_python_state(restored_instance, by_alias=True)
+        restored_output = _raw_python_state(
+            restored_instance,
+            by_alias=True,
+            node=tree.root,
+        )
     except Exception:
         restored_output = _UNRESTORED
     _reject_unrestored_tuple_mapping_keys(runtime_output, restored_output, "")
@@ -52,21 +60,39 @@ def reject_lossy_stub_mapping_keys(tree: FormTree) -> None:
 _UNRESTORED = object()
 
 
-def _raw_python_state(value: Any, *, by_alias: bool) -> Any:
+def _raw_python_state(
+    value: Any,
+    *,
+    by_alias: bool,
+    node: Any | None = None,
+    annotation: Any | None = None,
+) -> Any:
     from pydantic import BaseModel
 
     from pydantic_studio.tree.nodes import (
+        GroupNode,
+        MappingNode,
+        SequenceNode,
+        UnionNode,
         _field_excluded_for_value,
         _field_output_key,
     )
+    from pydantic_studio.types.core_schema_fallback import _strip_or_unwrap_existing
 
     if isinstance(value, BaseModel):
+        group_node = node if isinstance(node, GroupNode) else None
         if getattr(value.__class__, "__pydantic_root_model__", False):
             root_value = cast("Any", value).root
             root_info = value.__class__.model_fields["root"]
             if _field_excluded_for_value(root_info, root_value):
                 return None
-            return _raw_python_state(root_value, by_alias=by_alias)
+            root_node = group_node.find("root") if group_node is not None else None
+            return _raw_python_state(
+                root_value,
+                by_alias=by_alias,
+                node=root_node,
+                annotation=root_info.annotation,
+            )
 
         output: dict[Any, Any] = {}
         for field_name, field_info in value.__class__.model_fields.items():
@@ -78,28 +104,83 @@ def _raw_python_state(value: Any, *, by_alias: bool) -> Any:
                 field_info,
                 by_alias=by_alias,
             )
+            child_node = group_node.find(field_name) if group_node is not None else None
             output[output_key] = _raw_python_state(
                 field_value,
                 by_alias=by_alias,
+                node=child_node,
+                annotation=field_info.annotation,
             )
         for key, item in (value.model_extra or {}).items():
             output[key] = _raw_python_state(item, by_alias=by_alias)
         return output
+
+    if isinstance(node, UnionNode) and node.selected is not None:
+        selected_annotation = None
+        if (
+            node.variant_annotations is not None
+            and node.selected_index is not None
+            and node.selected_index < len(node.variant_annotations)
+        ):
+            selected_annotation = node.variant_annotations[node.selected_index]
+        return _raw_python_state(
+            value,
+            by_alias=by_alias,
+            node=node.selected,
+            annotation=selected_annotation,
+        )
+    if (
+        (isinstance(node, MappingNode) and not isinstance(value, Mapping))
+        or (isinstance(node, SequenceNode) and not _is_supported_sequence(value))
+    ) and isinstance(annotation, type):
+        value = _strip_or_unwrap_existing(value, annotation)
+
     if isinstance(value, Mapping):
-        return {
-            key: _raw_python_state(item, by_alias=by_alias)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_raw_python_state(item, by_alias=by_alias) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_raw_python_state(item, by_alias=by_alias) for item in value)
-    if isinstance(value, deque):
-        return deque(_raw_python_state(item, by_alias=by_alias) for item in value)
-    if isinstance(value, set):
-        return {_raw_python_state(item, by_alias=by_alias) for item in value}
-    if isinstance(value, frozenset):
-        return frozenset(_raw_python_state(item, by_alias=by_alias) for item in value)
+        mapping_node = node if isinstance(node, MappingNode) else None
+        output_mapping: dict[Any, Any] = {}
+        for index, (key, item) in enumerate(value.items()):
+            value_node = None
+            if mapping_node is not None and index < len(mapping_node.entries):
+                value_node = mapping_node.entries[index][1]
+            output_mapping[key] = _raw_python_state(
+                item,
+                by_alias=by_alias,
+                node=value_node,
+                annotation=(
+                    mapping_node.value_annotation
+                    if mapping_node is not None
+                    else None
+                ),
+            )
+        return output_mapping
+    if _is_supported_sequence(value):
+        sequence_node = node if isinstance(node, SequenceNode) else None
+        items = [
+            _raw_python_state(
+                item,
+                by_alias=by_alias,
+                node=(
+                    sequence_node.items[index]
+                    if sequence_node is not None and index < len(sequence_node.items)
+                    else None
+                ),
+                annotation=(
+                    sequence_node.item_annotation
+                    if sequence_node is not None
+                    else None
+                ),
+            )
+            for index, item in enumerate(value)
+        ]
+        if isinstance(value, tuple):
+            return tuple(items)
+        if isinstance(value, deque):
+            return deque(items)
+        if isinstance(value, set):
+            return set(items)
+        if isinstance(value, frozenset):
+            return frozenset(items)
+        return items
     return value
 
 

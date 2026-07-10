@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import stat
 from collections import deque
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import (
     BaseModel,
     Field,
+    GetCoreSchemaHandler,
     SerializationInfo,
     field_serializer,
     field_validator,
     model_serializer,
 )
+from pydantic_core import core_schema
 
 from pydantic_studio import build_form_tree, load_config, save_config
 
@@ -139,6 +141,75 @@ class DroppingModelSerializerConfig(BaseModel):
     @model_serializer
     def serialize_model(self) -> dict[str, object]:
         return {"routes": {}}
+
+
+class TupleMappingWrapper:
+    def __init__(self, mapping: dict[tuple[int, int], str]) -> None:
+        self.mapping = dict(mapping)
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls,
+        _source: object,
+        _handler: GetCoreSchemaHandler,
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_wrap_validator_function(
+            cls._validate,
+            core_schema.dict_schema(
+                core_schema.tuple_schema(
+                    [core_schema.int_schema(), core_schema.int_schema()],
+                ),
+                core_schema.str_schema(),
+            ),
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                lambda value: value.mapping,
+            ),
+        )
+
+    @classmethod
+    def _validate(cls, value: object, handler: Any) -> TupleMappingWrapper:
+        if isinstance(value, cls):
+            return value
+        return cls(handler(value))
+
+
+class TupleMappingListWrapper:
+    def __init__(self, items: list[dict[tuple[int, int], str]]) -> None:
+        self.items = list(items)
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls,
+        _source: object,
+        _handler: GetCoreSchemaHandler,
+    ) -> core_schema.CoreSchema:
+        mapping_schema = core_schema.dict_schema(
+            core_schema.tuple_schema(
+                [core_schema.int_schema(), core_schema.int_schema()],
+            ),
+            core_schema.str_schema(),
+        )
+        return core_schema.no_info_wrap_validator_function(
+            cls._validate,
+            core_schema.list_schema(mapping_schema),
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                lambda value: value.items,
+            ),
+        )
+
+    @classmethod
+    def _validate(cls, value: object, handler: Any) -> TupleMappingListWrapper:
+        if isinstance(value, cls):
+            return value
+        return cls(handler(value))
+
+
+class WrappedTupleMappingConfig(BaseModel):
+    routes: TupleMappingWrapper
+
+
+class WrappedTupleMappingListConfig(BaseModel):
+    routes: TupleMappingListWrapper
 
 
 @pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
@@ -294,6 +365,43 @@ def test_save_rejects_model_serializer_that_drops_tuple_mapping(
     )
 
     with pytest.raises(ValueError, match=r"routes.*mapping key \(1, 2\)"):
+        save_config(tree, target)
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_rejects_tuple_mapping_in_core_schema_dict_wrapper(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+    tree = build_form_tree(
+        WrappedTupleMappingConfig,
+        existing={"routes": {(1, 2): "route"}},
+    )
+
+    with pytest.raises(ValueError, match=r"routes.*mapping key \(1, 2\)"):
+        save_config(tree, target)
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_rejects_tuple_mapping_in_core_schema_list_wrapper(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+    tree = build_form_tree(
+        WrappedTupleMappingListConfig,
+        existing={"routes": [{(1, 2): "route"}]},
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"routes\[0\].*mapping key \(1, 2\)",
+    ):
         save_config(tree, target)
 
     assert not target.exists()
