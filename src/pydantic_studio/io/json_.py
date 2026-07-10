@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from pydantic_studio._atomic import atomic_open
 from pydantic_studio.io._json_strict import load_strict_json
+from pydantic_studio.io._mapping_keys import reject_lossy_mapping_keys
 from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 
@@ -52,6 +53,7 @@ def save_json(tree: FormTree, path: str | Path) -> None:
     """
     path = Path(path)
 
+    reject_lossy_mapping_keys(tree)
     data = tree.to_output_python(by_alias=True)
     if not is_root_model_schema(tree.schema_class):
         data = require_mapping_output(data, kind="JSON object")

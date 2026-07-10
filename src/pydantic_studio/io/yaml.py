@@ -22,6 +22,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
 from pydantic_studio._atomic import atomic_open
+from pydantic_studio.io._mapping_keys import reject_lossy_mapping_keys
 from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.types.aliases import (
@@ -164,6 +165,8 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
     if schema is None:
         msg = "tree.schema_class is None; cannot derive description comments"
         raise ValueError(msg)
+
+    reject_lossy_mapping_keys(tree)
 
     # Resolve the source data (priority: tree.yaml_source > on-disk). Regular
     # models only preserve comments from mappings; RootModel can still inspect
