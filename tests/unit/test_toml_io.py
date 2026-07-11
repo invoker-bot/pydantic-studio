@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 import tomllib
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -17,7 +18,7 @@ from pydantic import (
 )
 
 from pydantic_studio import build_form_tree
-from tests.fixtures.schemas import Server, WithOptional
+from tests.fixtures.schemas import Server
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -251,21 +252,82 @@ class TestSaveToml:
         assert "Service identifier" in content
         assert "Listening port" in content
 
-    def test_save_omits_none_values_that_toml_cannot_represent(
+    def test_save_omits_none_with_required_serialization_alias_sibling(
         self, tmp_path: Path
     ) -> None:
         from pydantic_studio.io.toml import load_toml, save_toml
 
-        out = tmp_path / "optional.toml"
-        tree = build_form_tree(WithOptional)
+        class AliasConfig(BaseModel):
+            required_value: int = Field(serialization_alias="wire")
+            optional: int | None = None
+
+        out = tmp_path / "serialization-alias.toml"
+        tree = build_form_tree(AliasConfig, existing={"required_value": 7})
+
         save_toml(tree, out)
 
-        content = out.read_text(encoding="utf-8")
-        assert "nickname" not in content
-        assert "age" not in content
-        reloaded = load_toml(out, WithOptional).to_instance()
-        assert reloaded.nickname is None
-        assert reloaded.age is None
+        assert tomllib.loads(out.read_text(encoding="utf-8")) == {"wire": 7}
+        assert load_toml(out, AliasConfig).to_instance() == AliasConfig(required_value=7)
+
+    def test_save_rejects_none_sequence_item_without_touching_target(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class Config(BaseModel):
+            values: list[int | None]
+
+        out = tmp_path / "values.toml"
+        out.write_text("original = true\n", encoding="utf-8")
+        out.chmod(0o640)
+        tree = build_form_tree(Config, existing={"values": [1, None, 2]})
+
+        with pytest.raises(ValueError, match=r"explicit null at values\.1"):
+            save_toml(tree, out)
+
+        assert out.read_text(encoding="utf-8") == "original = true\n"
+        assert stat.S_IMODE(out.stat().st_mode) == 0o640
+
+    def test_save_rejects_explicit_none_even_when_schema_default_is_none(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic_studio.io.toml import save_toml
+
+        class OptionalNone(BaseModel):
+            value: int | None = None
+
+        out = tmp_path / "explicit-none.toml"
+        tree = build_form_tree(OptionalNone, existing={"value": None})
+
+        with pytest.raises(ValueError, match="explicit null at value"):
+            save_toml(tree, out)
+
+        assert not out.exists()
+
+    def test_save_rejects_explicit_none_when_omission_changes_model_validator_output(
+        self, tmp_path: Path
+    ) -> None:
+        from pydantic import model_validator
+
+        from pydantic_studio.io.toml import save_toml
+
+        class PresenceSensitive(BaseModel):
+            value: int | None = None
+
+            @model_validator(mode="before")
+            @classmethod
+            def distinguish_missing(cls, data):
+                if isinstance(data, dict) and "value" not in data:
+                    return {**data, "value": 1}
+                return data
+
+        out = tmp_path / "presence.toml"
+        tree = build_form_tree(PresenceSensitive, existing={"value": None})
+
+        with pytest.raises(ValueError, match="explicit null at value"):
+            save_toml(tree, out)
+
+        assert not out.exists()
 
     def test_save_rejects_explicit_none_that_would_reload_as_non_none_default(
         self, tmp_path: Path
@@ -363,21 +425,67 @@ class TestSaveToml:
 
         assert not out.exists()
 
-    def test_save_rejects_mapping_none_values_that_would_drop_keys(
-        self, tmp_path: Path
+    def test_save_rejects_none_mapping_keys_and_values_before_creating_temp_file(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from pydantic_studio.io.toml import save_toml
+        import pydantic_studio.io.toml as toml_io
 
         class MappingHost(BaseModel):
-            values: dict[str, str | None] = {"one": None, "two": "kept"}
+            values: dict[str | None, int | None]
 
-        out = tmp_path / "mapping-null-value.toml"
-        tree = build_form_tree(MappingHost)
+        class AnyHost(BaseModel):
+            payload: Any
 
-        with pytest.raises(ValueError, match=r"cannot represent explicit null at values\.one"):
-            save_toml(tree, out)
+        class ExtraHost(BaseModel):
+            model_config = ConfigDict(extra="allow")
 
-        assert not out.exists()
+            value: int
+
+        original = b"original = true\n"
+        monkeypatch.setattr(
+            toml_io,
+            "atomic_open",
+            lambda *_args, **_kwargs: pytest.fail("temporary file was created"),
+        )
+
+        for filename, schema, existing, path in (
+            (
+                "mapping-null-key.toml",
+                MappingHost,
+                {"values": {None: 1}},
+                "values.None",
+            ),
+            (
+                "mapping-null-value.toml",
+                MappingHost,
+                {"values": {"one": None}},
+                "values.one",
+            ),
+            (
+                "any-mapping-null-key.toml",
+                AnyHost,
+                {"payload": {None: 1}},
+                "payload.None",
+            ),
+            (
+                "extra-mapping-null-key.toml",
+                ExtraHost,
+                {"value": 1, "extra_payload": {None: 1}},
+                "extra_payload.None",
+            ),
+        ):
+            out = tmp_path / filename
+            out.write_bytes(original)
+            out.chmod(0o640)
+            tree = build_form_tree(schema, existing=existing)
+
+            with pytest.raises(ValueError, match=rf"explicit null at {path}"):
+                toml_io.save_toml(tree, out)
+
+            assert out.read_bytes() == original
+            assert stat.S_IMODE(out.stat().st_mode) == 0o640
 
     def test_save_rejects_root_model_mapping_explicit_none_that_reloads_as_default(
         self, tmp_path: Path
@@ -558,36 +666,37 @@ class TestSaveToml:
         assert "note" not in content
         assert load_toml(out, UnionMappingHost).to_instance().payload == {"one": Item()}
 
-    def test_save_omits_none_values_inside_optional_scalar_lists(
+    def test_save_rejects_none_values_inside_optional_scalar_lists_without_touching_target(
         self, tmp_path: Path
     ) -> None:
-        from pydantic_studio.io.toml import load_toml, save_toml
+        from pydantic_studio.io.toml import save_toml
 
         class OptionalListHost(BaseModel):
             values: list[int | None] = [1, None, 2]
 
         out = tmp_path / "optional-list.toml"
+        out.write_text("original = true\n", encoding="utf-8")
 
-        save_toml(build_form_tree(OptionalListHost), out)
+        with pytest.raises(ValueError, match=r"explicit null at values\.1"):
+            save_toml(build_form_tree(OptionalListHost), out)
 
-        assert tomllib.loads(out.read_text(encoding="utf-8")) == {
-            "values": [1, 2]
-        }
-        assert load_toml(out, OptionalListHost).to_instance().values == [1, 2]
+        assert out.read_text(encoding="utf-8") == "original = true\n"
 
-    def test_save_omits_none_values_inside_any_lists(self, tmp_path: Path) -> None:
+    def test_save_rejects_none_values_inside_any_lists_without_touching_target(
+        self, tmp_path: Path
+    ) -> None:
         from pydantic_studio.io.toml import save_toml
 
         class AnyListHost(BaseModel):
             payload: Any = [1, None, 2]
 
         out = tmp_path / "any-list.toml"
+        out.write_text("original = true\n", encoding="utf-8")
 
-        save_toml(build_form_tree(AnyListHost), out)
+        with pytest.raises(ValueError, match=r"explicit null at payload\.1"):
+            save_toml(build_form_tree(AnyListHost), out)
 
-        assert tomllib.loads(out.read_text(encoding="utf-8")) == {
-            "payload": [1, 2]
-        }
+        assert out.read_text(encoding="utf-8") == "original = true\n"
 
     def test_save_rejects_any_list_mapping_none_values_that_would_drop_keys(
         self, tmp_path: Path

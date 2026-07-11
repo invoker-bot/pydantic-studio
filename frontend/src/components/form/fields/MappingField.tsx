@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
-import type { MappingNodeData, FormNodeData } from "@/api/schemas";
+import type { FormNodeData, MappingNodeData } from "@/api/schemas";
 import { useApplyMutation } from "@/api/mutations";
+import { useOperationPending } from "@/api/operationCoordinator";
 import { ContainerConstraintChips } from "@/components/form/chrome/ContainerConstraintChips";
 import { Description } from "@/components/form/chrome/Description";
 import {
@@ -20,43 +21,60 @@ import {
   useFormFlags,
 } from "@/components/form/errors";
 import { FormField } from "@/components/form/FormField";
+import {
+  MappingKeyDraftEditor,
+  initialMappingKeyDraft,
+  mappingKeyDescriptorError,
+  mappingKeyDraftFromNode,
+  type MappingKeyDraft,
+} from "@/components/form/fields/MappingKeyDraftEditor";
 import { childPath } from "@/components/form/path";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-// MappingNode.entries are [k_node, v_node] tuples; for dict[str, V] the
-// k_node is a StringNode whose .value is the key string. Generic
-// extraction so dict[int, ...] keys would also work (their k_node.value
-// is the int).
-function entryKey(k: FormNodeData): string {
-  if ("value" in k && k.value !== null && k.value !== undefined) {
-    return String(k.value);
-  }
-  return "";
+function nodeWireValue(node: FormNodeData): unknown {
+  if (node.kind === "sequence") return node.items.map(nodeWireValue);
+  if ("value" in node) return node.value;
+  return undefined;
 }
 
-function typeTail(typeName: string): string {
-  const parts = typeName.split(".");
-  return parts[parts.length - 1] ?? typeName;
+function entryKey(node: FormNodeData): string {
+  if (node.kind === "secret") return "••••••••";
+  if (
+    node.kind === "group" ||
+    node.kind === "mapping" ||
+    node.kind === "union"
+  ) {
+    return "[structured key]";
+  }
+  const value = nodeWireValue(node);
+  if (value === "") return '""';
+  if (value === null) return "null";
+  if (value === undefined) return "[unset key]";
+  if (typeof value === "string") return value;
+  const encoded = JSON.stringify(value);
+  return encoded === undefined ? String(value) : encoded;
 }
 
-function nextDefaultKey(node: MappingNodeData): string {
-  const existing = new Set(node.entries.map(([k]) => entryKey(k)));
-  const keyType = typeTail(node.key_type_name);
-  if (keyType === "int" || keyType === "float") {
-    let i = 0;
-    while (existing.has(String(i))) i += 1;
-    return String(i);
+function removeEntryLabel(node: FormNodeData, index: number): string {
+  if (
+    node.kind === "secret" ||
+    node.kind === "sequence" ||
+    node.kind === "group" ||
+    node.kind === "mapping" ||
+    node.kind === "union"
+  ) {
+    return `remove entry ${index + 1}`;
   }
-  if (keyType === "bool") {
-    for (const candidate of ["false", "true"]) {
-      if (!existing.has(candidate)) return candidate;
-    }
-  }
-  let i = 0;
-  while (existing.has(`key${i}`)) i += 1;
-  return `key${i}`;
+  return `remove entry ${entryKey(node)}`;
+}
+
+function sameDraft(left: MappingKeyDraft, right: MappingKeyDraft): boolean {
+  if (left === null || right === null) return left === right;
+  return (
+    left.choiceIndex === right.choiceIndex &&
+    JSON.stringify(left.value) === JSON.stringify(right.value)
+  );
 }
 
 export function MappingField({
@@ -64,11 +82,18 @@ export function MappingField({
   path,
 }: { node: MappingNodeData; path: string }) {
   const mutation = useApplyMutation();
+  const operationPending = useOperationPending();
   const flags = useFormFlags();
   const [structureError, setStructureError] = useState<string | null>(null);
+  const [draftOpen, setDraftOpen] = useState(false);
+  const [draft, setDraft] = useState<MappingKeyDraft>(null);
   const readonlyStructure = hasReadonlyUnder(flags, path);
-  const structureDisabled = readonlyStructure;
+  const structureDisabled = operationPending || readonlyStructure;
   const structureErrorPath = `${path}.structure`;
+  const keyDescriptorErrorPath = `${path}.key_descriptor`;
+  const localDescriptorError = mappingKeyDescriptorError(node.key_descriptor);
+  const descriptorError = node.key_descriptor_error ?? localDescriptorError;
+  const keyDescriptorUnavailable = descriptorError !== null;
   const entryCount = node.entries.length;
   const atMinLength = node.min_length !== null && entryCount <= node.min_length;
   const atMaxLength = node.max_length !== null && entryCount >= node.max_length;
@@ -77,13 +102,43 @@ export function MappingField({
     structureError,
     structureErrorPath,
   );
-  const onStructureError = (e: unknown) =>
-    setStructureError(e instanceof Error ? e.message : String(e));
-  const onAdd = () => {
+  const keyDescriptorErrorProps = fieldErrorControlProps(
+    descriptorError,
+    keyDescriptorErrorPath,
+  );
+  const onStructureError = (error: unknown) =>
+    setStructureError(error instanceof Error ? error.message : String(error));
+  const onOpenAdd = () => {
+    if (keyDescriptorUnavailable || node.key_descriptor === null) return;
+    setDraft(initialMappingKeyDraft(node.key_descriptor));
+    setStructureError(null);
+    setDraftOpen(true);
+  };
+  const onConfirmAdd = () => {
+    if (draft === null || node.key_descriptor === null) return;
     mutation.mutate(
-      { op: "add_entry", path, key: nextDefaultKey(node) },
-      { onSuccess: () => setStructureError(null), onError: onStructureError },
+      {
+        op: "add_entry",
+        path,
+        key: draft.value,
+        ...(draft.choiceIndex === undefined
+          ? {}
+          : { key_choice_index: draft.choiceIndex }),
+      },
+      {
+        onSuccess: () => {
+          setStructureError(null);
+          setDraft(null);
+          setDraftOpen(false);
+        },
+        onError: onStructureError,
+      },
     );
+  };
+  const onCancelAdd = () => {
+    setDraft(null);
+    setDraftOpen(false);
+    setStructureError(null);
   };
   const onRemove = (index: number) =>
     mutation.mutate(
@@ -104,42 +159,99 @@ export function MappingField({
       </FieldHeader>
       {node.description && <Description>{node.description}</Description>}
       <div className="space-y-2">
-        {node.entries.map(([k_node, v_node], index) => (
+        {node.entries.map(([keyNode, valueNode], index) => (
           <MappingEntry
             key={index}
-            entryKey={entryKey(k_node)}
-            valueNode={v_node}
+            keyNode={keyNode}
+            valueNode={valueNode}
+            descriptor={node.key_descriptor}
+            existingKeyNodes={node.entries
+              .filter((_, candidateIndex) => candidateIndex !== index)
+              .map(([candidate]) => candidate)}
             mappingPath={path}
             entryIndex={index}
             valuePath={childPath(path, index)}
             onRemove={() => onRemove(index)}
             removeDisabled={structureDisabled || atMinLength}
             removeErrorProps={structuralErrorProps}
-            keyDisabled={structureDisabled}
+            keyDisabled={structureDisabled || keyDescriptorUnavailable}
+            keyDescriptorError={descriptorError}
+            keyDescriptorErrorPath={keyDescriptorErrorPath}
           />
         ))}
+        {draftOpen && node.key_descriptor !== null && (
+          <div className="space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3">
+            <Label className="text-xs font-medium">New key</Label>
+            <MappingKeyDraftEditor
+              key={`${node.name}:new-key`}
+              descriptor={node.key_descriptor}
+              existingKeyNodes={node.entries.map(([keyNode]) => keyNode)}
+              draft={draft}
+              onChange={(next) => {
+                setDraft(next);
+                clearFieldError(structureError, setStructureError);
+              }}
+              disabled={structureDisabled || atMaxLength}
+              ariaLabel={`new ${node.name} key`}
+              describedBy={structuralErrorProps["aria-describedby"]}
+              invalid={Boolean(structureError)}
+            />
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onCancelAdd}
+                disabled={operationPending}
+                aria-label={`cancel add ${node.name} entry`}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={onConfirmAdd}
+                disabled={
+                  draft === null || structureDisabled || atMaxLength
+                }
+                aria-label={`confirm add ${node.name} entry`}
+                {...structuralErrorProps}
+              >
+                Add
+              </Button>
+            </div>
+          </div>
+        )}
         <Button
           type="button"
           variant="outline"
           size="sm"
           className="w-full border-dashed text-zinc-500"
-          disabled={structureDisabled || atMaxLength}
-          onClick={onAdd}
+          disabled={
+            structureDisabled ||
+            atMaxLength ||
+            keyDescriptorUnavailable ||
+            draftOpen
+          }
+          onClick={onOpenAdd}
           aria-label={`add ${node.name} entry`}
-          {...structuralErrorProps}
+          {...(descriptorError ? keyDescriptorErrorProps : structuralErrorProps)}
         >
           + Add Entry
         </Button>
       </div>
       <FieldError message={structureError} path={structureErrorPath} />
+      <FieldError message={descriptorError} path={keyDescriptorErrorPath} />
       <FieldError message={node.error} />
     </FieldRow>
   );
 }
 
 function MappingEntry({
-  entryKey,
+  keyNode,
   valueNode,
+  descriptor,
+  existingKeyNodes,
   mappingPath,
   entryIndex,
   valuePath,
@@ -147,9 +259,13 @@ function MappingEntry({
   removeDisabled,
   removeErrorProps,
   keyDisabled,
+  keyDescriptorError,
+  keyDescriptorErrorPath,
 }: {
-  entryKey: string;
+  keyNode: FormNodeData;
   valueNode: FormNodeData;
+  descriptor: FormNodeData | null;
+  existingKeyNodes: FormNodeData[];
   mappingPath: string;
   entryIndex: number;
   valuePath: string;
@@ -157,68 +273,99 @@ function MappingEntry({
   removeDisabled: boolean;
   removeErrorProps: ReturnType<typeof fieldErrorControlProps>;
   keyDisabled: boolean;
+  keyDescriptorError: string | null;
+  keyDescriptorErrorPath: string;
 }) {
   const mutation = useApplyMutation();
   const flags = useFormFlags();
-  const [keyLocal, setKeyLocal] = useState(entryKey);
+  const initialDraft =
+    descriptor === null ? null : mappingKeyDraftFromNode(keyNode, descriptor);
+  const [keyDraft, setKeyDraft] = useState<MappingKeyDraft>(initialDraft);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [keyEditorRevision, setKeyEditorRevision] = useState(0);
   const keyErrorPath = `${valuePath}.key`;
   const keySubmitError = hasErrorAt(flags, keyErrorPath);
-  const keyErrored = Boolean(keyError) || keySubmitError;
-  const keyErrorProps = fieldErrorControlProps(keyError, keyErrorPath);
+  const keyControlError = keyError ?? keyDescriptorError;
+  const keyControlErrorPath = keyError ? keyErrorPath : keyDescriptorErrorPath;
+  const keyErrored = Boolean(keyControlError) || keySubmitError;
+  const keyErrorProps = fieldErrorControlProps(keyControlError, keyControlErrorPath);
+  const keyDirty = !sameDraft(keyDraft, initialDraft);
 
   useEffect(() => {
-    setKeyLocal(entryKey);
+    setKeyDraft(initialDraft);
     setKeyError(null);
-  }, [entryKey]);
+    setKeyEditorRevision((current) => current + 1);
+  }, [keyNode, descriptor]);
+
+  const onConfirmRename = () => {
+    if (keyDraft === null) return;
+    mutation.mutate(
+      {
+        op: "rename_key",
+        path: mappingPath,
+        index: entryIndex,
+        new_key: keyDraft.value,
+        ...(keyDraft.choiceIndex === undefined
+          ? {}
+          : { new_key_choice_index: keyDraft.choiceIndex }),
+      },
+      {
+        onSuccess: () => {
+          setKeyDraft(initialDraft);
+          setKeyError(null);
+          setKeyEditorRevision((current) => current + 1);
+        },
+        onError: (error) =>
+          setKeyError(error instanceof Error ? error.message : String(error)),
+      },
+    );
+  };
 
   return (
     <div className="rounded-md border border-zinc-200 bg-zinc-50/50">
       <div className="flex items-center gap-2 px-3 py-1.5">
-        <Input
+        <div
           id={fieldAnchorId(keyErrorPath)}
           data-field-path={keyErrorPath}
-          value={keyLocal}
-          onChange={(e) => {
-            setKeyLocal(e.target.value);
-            clearFieldError(keyError, setKeyError);
-          }}
-          onBlur={() => {
-            if (keyLocal !== entryKey) {
-              mutation.mutate(
-                {
-                  op: "rename_key",
-                  path: mappingPath,
-                  index: entryIndex,
-                  new_key: keyLocal,
-                },
-                {
-                  onSuccess: () => setKeyError(null),
-                  onError: (e) => {
-                    setKeyLocal(entryKey);
-                    setKeyError(e instanceof Error ? e.message : String(e));
-                  },
-                },
-              );
-            }
-          }}
-          className={
-            keyErrored
-              ? "h-7 text-xs font-mono border-red-300 ring-2 ring-red-400 ring-offset-2 ring-offset-white"
-              : "h-7 text-xs font-mono"
-          }
-          aria-label="entry key"
-          aria-describedby={keyErrorProps["aria-describedby"]}
-          aria-invalid={keyErrored ? true : undefined}
-          disabled={keyDisabled}
-        />
+          className="min-w-0 flex-1"
+        >
+          {descriptor === null || mappingKeyDescriptorError(descriptor) !== null ? (
+            <span className="text-xs font-mono">{entryKey(keyNode)}</span>
+          ) : (
+            <MappingKeyDraftEditor
+              key={`${entryIndex}:${entryKey(keyNode)}:${keyEditorRevision}`}
+              descriptor={descriptor}
+              existingKeyNodes={existingKeyNodes}
+              draft={keyDraft}
+              onChange={(next) => {
+                setKeyDraft(next);
+                clearFieldError(keyError, setKeyError);
+              }}
+              disabled={keyDisabled}
+              ariaLabel="entry key"
+              describedBy={keyErrorProps["aria-describedby"]}
+              invalid={keyErrored}
+            />
+          )}
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={keyDisabled || keyDraft === null || !keyDirty}
+          onClick={onConfirmRename}
+          aria-label={`confirm rename entry ${entryIndex + 1} key`}
+          {...keyErrorProps}
+        >
+          Rename
+        </Button>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           disabled={removeDisabled}
           onClick={onRemove}
-          aria-label={`remove entry ${entryKey}`}
+          aria-label={removeEntryLabel(keyNode, entryIndex)}
           {...removeErrorProps}
         >
           x

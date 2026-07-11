@@ -12,9 +12,7 @@ from the stashed source (preserving user comments) or from
 
 from __future__ import annotations
 
-import os
 import sys
-import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard, get_args, get_origin
@@ -23,6 +21,8 @@ from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
+from pydantic_studio._atomic import atomic_open
+from pydantic_studio.io._mapping_keys import reject_lossy_mapping_keys
 from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.builder import build_form_tree
 from pydantic_studio.types.aliases import (
@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.tree.nodes import FormTree
+    from pydantic_studio.types.registry import Registry
 
 
 _VALIDATION_FAILED = object()
@@ -61,7 +62,12 @@ def _yaml() -> YAML:
     return y
 
 
-def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
+def load_yaml(
+    path: str | Path,
+    schema: type[BaseModel],
+    *,
+    registry: Registry | None = None,
+) -> FormTree:
     """Load a YAML file into a FormTree bound to ``schema``.
 
     Args:
@@ -86,7 +92,7 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
         text = path.read_text(encoding="utf-8")
         cm: Any = yaml.load(text)
         if cm is None and not text.strip():
-            tree = build_form_tree(schema)
+            tree = build_form_tree(schema, registry=registry)
             tree.yaml_source = cm
             return tree
         root_field_info = _root_model_field_info(schema)
@@ -101,7 +107,11 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
                     )
                 ]
             )
-        tree = build_form_tree(schema, existing=dict(cm) if isinstance(cm, Mapping) else cm)
+        tree = build_form_tree(
+            schema,
+            existing=dict(cm) if isinstance(cm, Mapping) else cm,
+            registry=registry,
+        )
         tree.yaml_source = cm
         return tree
     with path.open("r", encoding="utf-8") as f:
@@ -115,7 +125,7 @@ def load_yaml(path: str | Path, schema: type[BaseModel]) -> FormTree:
     # CommentedMap is a dict subclass — pass directly to build_form_tree.
     # Unknown keys are filtered automatically because GroupBuilder iterates
     # only over schema fields.
-    tree = build_form_tree(schema, existing=dict(cm))
+    tree = build_form_tree(schema, existing=dict(cm), registry=registry)
     tree.yaml_source = cm
     return tree
 
@@ -139,7 +149,7 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
     defaults still produces a populated YAML rather than ``{}``).
 
     The write is atomic: writes to a temp file in the same directory,
-    then ``os.replace``s into place. Parent directories are created as
+    then atomically replaces the destination. Parent directories are created as
     needed (mirroring ``draft_save``).
 
     Raises:
@@ -150,12 +160,13 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
         ValueError: If ``tree.schema_class`` is None.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
 
     schema = tree.schema_class
     if schema is None:
         msg = "tree.schema_class is None; cannot derive description comments"
         raise ValueError(msg)
+
+    reject_lossy_mapping_keys(tree)
 
     # Resolve the source data (priority: tree.yaml_source > on-disk). Regular
     # models only preserve comments from mappings; RootModel can still inspect
@@ -198,14 +209,8 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
             )
 
     if is_root_model_schema(schema) and not isinstance(data, Mapping):
-        fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                yaml.dump(data, f)
-            os.replace(tmp, path)
-        except Exception:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        with atomic_open(path, prefix=".tmp-yaml-", mode="w", encoding="utf-8") as handle:
+            yaml.dump(data, handle)
         return
 
     data = require_mapping_output(data, kind="YAML mapping")
@@ -213,14 +218,8 @@ def save_yaml(tree: FormTree, path: str | Path) -> None:
         _warn_unknown_yaml_fields(_dropped_source_key_paths(source, data, schema))
     cm = _build_commented_map(data, schema, source)
 
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-yaml-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            yaml.dump(cm, f)
-        os.replace(tmp, path)
-    except Exception:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_open(path, prefix=".tmp-yaml-", mode="w", encoding="utf-8") as handle:
+        yaml.dump(cm, handle)
 
 
 def _build_commented_map(

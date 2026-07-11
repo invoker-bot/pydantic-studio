@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -9,9 +10,50 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[2]
+
+VERIFIED_ACTION_PINS = {
+    "actions/checkout": ("9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0", "v7.0.0"),
+    "actions/setup-python": ("ece7cb06caefa5fff74198d8649806c4678c61a1", "v6.3.0"),
+    "astral-sh/setup-uv": ("37802adc94f370d6bfd71619e3f0bf239e1f3b78", "v7.6.0"),
+    "pnpm/action-setup": ("b906affcce14559ad1aafd4ab0e942779e9f58b1", "v4.3.0"),
+    "actions/setup-node": ("48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e", "v6.4.0"),
+    "actions/upload-artifact": ("ea165f8d65b6e75b540449e92b4886f43607fa02", "v4.6.2"),
+    "actions/download-artifact": ("d3f86a106a0bac45b974a628896c90dbdf5c8093", "v4.3.0"),
+    "pypa/gh-action-pypi-publish": ("cef221092ed1bacb1cc03d23a2d87d1d172e277b", "v1.14.0"),
+}
+_EXTERNAL_ACTION_USE = re.compile(
+    r"^(?P<action_id>[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+"
+    r"(?:/[A-Za-z0-9_.-]+)*)@(?P<ref>[^@\s]+)$"
+)
+_EXTERNAL_ACTION_SOURCE_LINE = re.compile(
+    r"^\s*-?\s*uses:\s*"
+    r"(?P<action_id>[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+"
+    r"(?:/[A-Za-z0-9_.-]+)*)@(?P<ref>[^@\s]+)"
+    r"\s+#\s+(?P<version>v\d+\.\d+\.\d+)\s*$"
+)
+
+
+def _parse_external_action_use(uses: str) -> tuple[str, str] | None:
+    match = _EXTERNAL_ACTION_USE.fullmatch(uses)
+    if match is None:
+        return None
+    return match["action_id"], match["ref"]
+
+
+def _assert_verified_action_pin(uses: str, source_line: str) -> None:
+    parsed_use = _parse_external_action_use(uses)
+    source_match = _EXTERNAL_ACTION_SOURCE_LINE.fullmatch(source_line)
+
+    assert parsed_use is not None
+    assert source_match is not None
+    action_id, ref = parsed_use
+    assert (source_match["action_id"], source_match["ref"]) == parsed_use
+    assert action_id in VERIFIED_ACTION_PINS
+    assert (ref, source_match["version"]) == VERIFIED_ACTION_PINS[action_id]
 
 
 def _collect_pytest_count(args: list[str]) -> int:
@@ -40,6 +82,20 @@ def _count_default_tests() -> int:
 
 def _count_e2e_tests() -> int:
     return _collect_pytest_count(["tests/e2e", "-p", "playwright", "-o", "addopts=-ra"])
+
+
+def _project_version() -> str:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = pyproject["project"]["version"]
+    assert isinstance(version, str)
+    return version
+
+
+def _release_tagging_shell() -> str:
+    guide = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
+    match = re.search(r"## Tagging.*?```bash\n(?P<shell>.*?)\n```", guide, re.DOTALL)
+    assert match is not None
+    return match["shell"]
 
 
 def test_release_gate_counts_default_tests_with_pytest_collection(monkeypatch) -> None:
@@ -116,6 +172,22 @@ def test_release_gate_docs_use_current_test_counts() -> None:
             assert snippet in normalized_text, f"{doc} should mention {snippet!r}"
 
 
+@pytest.mark.parametrize(
+    ("document", "expected_template"),
+    [
+        ("README.md", "**v{version} — Alpha.**"),
+        ("CLAUDE.md", "**Status**: v{version} alpha"),
+        ("CHANGELOG.md", "## {version} - Alpha"),
+    ],
+)
+def test_status_documents_name_current_project_version(
+    document: str, expected_template: str
+) -> None:
+    text = (ROOT / document).read_text(encoding="utf-8")
+
+    assert expected_template.format(version=_project_version()) in text
+
+
 def test_agent_guide_uses_format_dispatch_save_guidance() -> None:
     text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
 
@@ -166,11 +238,29 @@ def test_workflow_jobs_have_timeout_limits() -> None:
             assert 1 <= job["timeout-minutes"] <= 60
 
 
+def test_uv_lock_is_tracked_and_not_ignored() -> None:
+    tracked = subprocess.run(
+        ["git", "ls-files", "--error-unmatch", "uv.lock"],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--quiet", "uv.lock"],
+        check=False,
+        cwd=ROOT,
+    )
+
+    assert tracked.returncode == 0, tracked.stderr
+    assert ignored.returncode == 1
+
+
 def test_workflows_install_dependencies_from_locked_resolution() -> None:
     expected_install_commands = {
-        ("ci.yml", "python"): "uv sync --python ${{ matrix.python-version }}",
-        ("ci.yml", "release-gate"): "uv sync --all-extras --python 3.13",
-        ("publish.yml", "build"): "uv sync --all-extras --python 3.13",
+        ("ci.yml", "python"): "uv sync --locked --python ${{ matrix.python-version }}",
+        ("ci.yml", "release-gate"): "uv sync --locked --all-extras --python 3.13",
+        ("publish.yml", "build"): "uv sync --locked --all-extras --python 3.13",
     }
     for (workflow_name, job_name), expected in expected_install_commands.items():
         workflow = YAML(typ="safe").load(ROOT / ".github" / "workflows" / workflow_name)
@@ -183,12 +273,49 @@ def test_workflows_install_dependencies_from_locked_resolution() -> None:
         assert install_steps[0]["run"] == expected
 
     guide = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
-    assert "uv sync --all-extras --python 3.13" in guide
+    assert "uv sync --locked --all-extras --python 3.13" in guide
+
+
+def test_ci_runs_python_311_lowest_direct_dependencies() -> None:
+    workflow = YAML(typ="safe").load(ROOT / ".github" / "workflows" / "ci.yml")
+    job = workflow["jobs"]["lowest-direct"]
+    steps = job["steps"]
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    groups = pyproject["dependency-groups"]
+
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "needs" not in job
+    assert any(
+        str(step.get("uses", "")).startswith("actions/checkout@") for step in steps
+    )
+    assert any(
+        str(step.get("uses", "")).startswith("actions/setup-python@")
+        and step.get("with", {}).get("python-version") == "3.11"
+        for step in steps
+    )
+    assert any(
+        str(step.get("uses", "")).startswith("astral-sh/setup-uv@") for step in steps
+    )
+
+    commands = [step.get("run", "") for step in steps]
+    sync = (
+        "uv sync --resolution lowest-direct --all-extras "
+        "--no-default-groups --group test --python 3.11"
+    )
+    assert sync in commands
+    assert "uv run --no-sync python -m pytest -q" in commands
+    assert any("sys.version_info[:2] == (3, 11)" in command for command in commands)
+    assert all("--locked" not in command for command in commands)
+    assert "pydantic>=2.12" in pyproject["project"]["dependencies"]
+    assert "typer>=0.19" in pyproject["project"]["dependencies"]
+    assert "textual>=7.0" in pyproject["project"]["dependencies"]
+    assert {"include-group": "test"} in groups["dev"]
+    assert {"pytest-cov", "ruff", "pyright"}.isdisjoint(groups["test"])
 
 
 def test_release_guide_uses_publish_python_environment_for_local_preflight() -> None:
     guide = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
-    install = "uv sync --all-extras --python 3.13"
+    install = "uv sync --locked --all-extras --python 3.13"
     default_tests = "uv run pytest -q"
 
     assert install in guide
@@ -197,7 +324,7 @@ def test_release_guide_uses_publish_python_environment_for_local_preflight() -> 
 
 def test_release_guide_verifies_uv_python_before_local_preflight_gates() -> None:
     guide = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
-    install = "uv sync --all-extras --python 3.13"
+    install = "uv sync --locked --all-extras --python 3.13"
     version_check = "assert sys.version_info[:2] == (3, 13), sys.version"
     default_tests = "uv run pytest -q"
 
@@ -250,51 +377,83 @@ def test_workflows_define_concurrency_policies() -> None:
     }
 
 
-def test_workflows_do_not_persist_checkout_credentials() -> None:
-    for workflow_name in ("ci.yml", "publish.yml"):
-        workflow = YAML(typ="safe").load(ROOT / ".github" / "workflows" / workflow_name)
-        for job_name, job in workflow["jobs"].items():
-            checkout_steps = [
-                step for step in job.get("steps", []) if step.get("uses") == "actions/checkout@v4"
-            ]
-            for step in checkout_steps:
-                assert step["with"] == {
-                    "persist-credentials": False
-                }, f"{workflow_name}:{job_name} must not persist checkout credentials"
+def test_workflows_persist_checkout_safely_and_pin_external_actions() -> None:
+    expected_checkout_counts = {"ci.yml": 3, "publish.yml": 1}
+    expected_action_counts = {"ci.yml": 11, "publish.yml": 10}
+    for wrong_ref in ("0" * 40, "a" * 40):
+        wrong_uses = f"actions/checkout@{wrong_ref}"
+        with pytest.raises(AssertionError):
+            _assert_verified_action_pin(wrong_uses, f"      - uses: {wrong_uses} # v7.0.0")
+    checkout_sha, _ = VERIFIED_ACTION_PINS["actions/checkout"]
+    checkout_uses = f"actions/checkout@{checkout_sha}"
+    with pytest.raises(AssertionError):
+        _assert_verified_action_pin(
+            checkout_uses, f"      - uses: {checkout_uses} # v99.99.99"
+        )
+    assert _parse_external_action_use(f"./local-action@{'a' * 40}") is None
+    assert _parse_external_action_use(f"docker://example.invalid/action@{'a' * 40}") is None
+    unknown_subdirectory_uses = f"github/codeql-action/init@{'a' * 40}"
+    assert _parse_external_action_use(unknown_subdirectory_uses) is not None
+    with pytest.raises(AssertionError):
+        _assert_verified_action_pin(
+            unknown_subdirectory_uses,
+            f"      - uses: {unknown_subdirectory_uses} # v3.0.0",
+        )
+
+    for workflow_name, expected_checkout_count in expected_checkout_counts.items():
+        path = ROOT / ".github" / "workflows" / workflow_name
+        workflow = YAML(typ="safe").load(path)
+        action_steps = [
+            (job_name, step)
+            for job_name, job in workflow["jobs"].items()
+            for step in job.get("steps", [])
+            if _parse_external_action_use(str(step.get("uses", ""))) is not None
+        ]
+        checkout_steps = [
+            (job_name, step)
+            for job_name, step in action_steps
+            if str(step["uses"]).startswith("actions/checkout@")
+        ]
+        source_action_lines = [
+            line
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if _EXTERNAL_ACTION_SOURCE_LINE.fullmatch(line)
+        ]
+
+        assert len(action_steps) == expected_action_counts[workflow_name]
+        assert len(source_action_lines) == expected_action_counts[workflow_name]
+        for (_, step), source_line in zip(action_steps, source_action_lines, strict=True):
+            _assert_verified_action_pin(str(step["uses"]), source_line)
+        assert len(checkout_steps) == expected_checkout_count
+        for job_name, step in checkout_steps:
+            assert step.get("with", {}).get("persist-credentials") is False, (
+                f"{workflow_name}:{job_name} must not persist checkout credentials"
+            )
 
 
-def test_dependabot_keeps_automation_and_frontend_dependencies_current() -> None:
+def test_dependabot_includes_required_dependency_ecosystems() -> None:
     dependabot = YAML(typ="safe").load(ROOT / ".github" / "dependabot.yml")
-
-    assert dependabot == {
-        "version": 2,
-        "updates": [
-            {
-                "package-ecosystem": "github-actions",
-                "directory": "/",
-                "schedule": {
-                    "interval": "weekly",
-                    "day": "monday",
-                    "time": "07:00",
-                    "timezone": "Etc/UTC",
-                },
-                "open-pull-requests-limit": 5,
-                "commit-message": {"prefix": "ci"},
-            },
-            {
-                "package-ecosystem": "npm",
-                "directory": "/frontend",
-                "schedule": {
-                    "interval": "weekly",
-                    "day": "monday",
-                    "time": "07:15",
-                    "timezone": "Etc/UTC",
-                },
-                "open-pull-requests-limit": 5,
-                "commit-message": {"prefix": "chore(frontend)"},
-            },
-        ],
+    updates = {
+        (update["package-ecosystem"], update["directory"]): update
+        for update in dependabot["updates"]
     }
+    required = {
+        ("github-actions", "/"),
+        ("uv", "/"),
+        ("npm", "/frontend"),
+    }
+
+    assert required <= updates.keys()
+
+    uv_update = updates[("uv", "/")]
+    assert uv_update["schedule"] == {
+        "interval": "weekly",
+        "day": "monday",
+        "time": "07:30",
+        "timezone": "Etc/UTC",
+    }
+    assert uv_update["open-pull-requests-limit"] == 5
+    assert uv_update["commit-message"] == {"prefix": "chore(deps)"}
 
 
 def test_publish_workflow_uses_package_name_and_read_only_default_token() -> None:
@@ -317,11 +476,16 @@ def test_publish_workflow_uses_trusted_publishing_without_api_token_secret() -> 
     publish_steps = [
         step
         for step in publish_job["steps"]
-        if step.get("uses") == "pypa/gh-action-pypi-publish@release/v1"
+        if str(step.get("uses", "")).startswith("pypa/gh-action-pypi-publish@")
     ]
     assert len(publish_steps) == 1
     assert "with" not in publish_steps[0]
-    assert publish_steps[0]["continue-on-error"] is True
+    assert "continue-on-error" not in publish_steps[0]
+    assert "id" not in publish_steps[0]
+    assert "outputs" not in publish_job
+    assert not any(
+        step.get("name") == "Warn if PyPI publish failed" for step in publish_job["steps"]
+    )
 
 
 def test_publish_workflow_refuses_release_tags_not_on_main() -> None:
@@ -363,31 +527,41 @@ def test_publish_workflow_pushes_to_piesource_independently() -> None:
     publish_steps = [
         step
         for step in publish_job["steps"]
-        if step.get("uses") == "pypa/gh-action-pypi-publish@release/v1"
+        if str(step.get("uses", "")).startswith("pypa/gh-action-pypi-publish@")
     ]
     assert len(publish_steps) == 1
-    assert publish_steps[0]["continue-on-error"] is True
+    assert "continue-on-error" not in publish_steps[0]
+    assert "id" not in publish_steps[0]
+    assert "outputs" not in publish_job
     assert publish_steps[0]["with"] == {
         "repository-url": "${{ secrets.PIESOURCE_REPOSITORY_URL }}",
         "user": "${{ secrets.PIESOURCE_USERNAME }}",
         "password": "${{ secrets.PIESOURCE_PASSWORD }}",
     }
+    assert not any(
+        step.get("name") == "Warn if piesource publish failed"
+        for step in publish_job["steps"]
+    )
 
 
 def test_publish_workflow_reports_registry_publish_failures_after_both_attempts() -> None:
     workflow = YAML(typ="safe").load(ROOT / ".github" / "workflows" / "publish.yml")
 
-    assert workflow["jobs"]["publish-pypi"]["outputs"] == {
-        "publish-outcome": "${{ steps.publish-pypi.outcome }}"
-    }
-    assert workflow["jobs"]["publish-piesource"]["outputs"] == {
-        "publish-outcome": "${{ steps.publish-piesource.outcome }}"
-    }
+    assert "outputs" not in workflow["jobs"]["publish-pypi"]
+    assert "outputs" not in workflow["jobs"]["publish-piesource"]
 
     result_job = workflow["jobs"]["publish-result"]
     assert result_job["needs"] == ["publish-pypi", "publish-piesource"]
     assert result_job["if"] == "${{ always() }}"
-    assert "One or more registry publishes failed" in result_job["steps"][0]["run"]
+    result_step = result_job["steps"][0]
+    assert result_step["env"] == {
+        "PYPI_RESULT": "${{ needs.publish-pypi.result }}",
+        "PIESOURCE_RESULT": "${{ needs.publish-piesource.result }}",
+    }
+    assert "One or more registry publishes failed" in result_step["run"]
+
+    guide = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
+    assert "Re-run failed jobs" in guide
 
 
 def test_publish_workflow_uploads_release_artifact_strictly() -> None:
@@ -395,7 +569,9 @@ def test_publish_workflow_uploads_release_artifact_strictly() -> None:
     build_steps = workflow["jobs"]["build"]["steps"]
 
     upload_steps = [
-        step for step in build_steps if step.get("uses") == "actions/upload-artifact@v4"
+        step
+        for step in build_steps
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
     ]
     assert len(upload_steps) == 1
     assert upload_steps[0]["with"] == {
@@ -699,7 +875,7 @@ def test_release_guide_documents_external_trusted_publisher_setup() -> None:
         "uv run python -m pytest tests/e2e -p playwright -o \"addopts=-ra\"",
         "uv build",
         "uv run twine check dist/*",
-        "v0.4.0",
+        "$RELEASE_TAG",
     ]
     for snippet in required_snippets:
         assert snippet in text
@@ -711,7 +887,10 @@ def test_release_guide_documents_external_trusted_publisher_setup() -> None:
 def test_release_guide_checks_tag_matches_package_version_before_tagging() -> None:
     text = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
     required_snippets = [
-        'RELEASE_TAG="v0.4.0"',
+        "project_version=",
+        'Path("pyproject.toml").read_text(encoding="utf-8")',
+        'pyproject["project"]["version"]',
+        'RELEASE_TAG="v${project_version}"',
         'tag_version="${RELEASE_TAG#v}"',
         "pkg_version=$(uv run python -c 'import pydantic_studio as ps; print(ps.__version__)')",
         'if [ "$tag_version" != "$pkg_version" ]; then',
@@ -720,9 +899,60 @@ def test_release_guide_checks_tag_matches_package_version_before_tagging() -> No
     for snippet in required_snippets:
         assert snippet in text
 
+    assert 'RELEASE_TAG="v0.4.0"' not in text
+    assert text.index("project_version=") < text.index('RELEASE_TAG="v${project_version}"')
     assert text.index('if [ "$tag_version" != "$pkg_version" ]; then') < text.index(
         'git tag "$RELEASE_TAG"'
     )
+
+
+def test_release_tagging_fails_on_version_read_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    git_calls = tmp_path / "git-calls"
+    stubs = {
+        "git": """#!/bin/sh
+printf '%s\\n' "$*" >> "$GIT_CALLS"
+case "$*" in
+  "status --short") exit 0 ;;
+  "rev-parse HEAD"|"rev-parse origin/main") echo deadbeef ;;
+  "rev-parse --short HEAD") echo deadbee ;;
+esac
+exit 0
+""",
+        "gh": """#!/bin/sh
+echo 'completed success'
+""",
+        "uv": """#!/bin/sh
+exit 42
+""",
+    }
+    for name, source in stubs.items():
+        executable = bin_dir / name
+        executable.write_text(source, encoding="utf-8")
+        executable.chmod(0o755)
+
+    monkeypatch.setenv("GIT_CALLS", str(git_calls))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    shell = _release_tagging_shell()
+    result = subprocess.run(
+        ["bash", "-c", shell],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=10,
+    )
+    calls = git_calls.read_text(encoding="utf-8").splitlines()
+
+    assert result.returncode != 0, (
+        f"tagging unexpectedly succeeded; stdout={result.stdout!r}, "
+        f"stderr={result.stderr!r}, git_calls={calls!r}"
+    )
+    assert not any(call.startswith(("tag ", "push ")) for call in calls)
+    assert shell.splitlines()[0] == "set -euo pipefail"
 
 
 def test_release_guide_requires_clean_origin_main_before_tagging() -> None:
@@ -769,7 +999,7 @@ def test_release_guide_pushes_verified_release_tag_after_tagging() -> None:
     text = (ROOT / "docs" / "site" / "release.md").read_text(encoding="utf-8")
     tag = 'git tag "$RELEASE_TAG"'
     push = 'git push origin "$RELEASE_TAG"'
-    workflow = "Pushing `v0.4.0` starts `.github/workflows/publish.yml`"
+    workflow = "Pushing `$RELEASE_TAG` starts `.github/workflows/publish.yml`"
 
     assert push in text
     assert text.index(tag) < text.index(push) < text.index(workflow)

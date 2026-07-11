@@ -9,10 +9,10 @@ immediately.
 
 - **What**: Interactive editor for Pydantic models. Generate and edit
   YAML / TOML / JSON config files against a strongly-typed schema.
-- **Status**: v0.4.0 alpha — all 9 implementation phases, the
+- **Status**: v0.5.2 alpha — all 9 implementation phases, the
   task-oriented overhaul, TUI form mode, the React-backed web app, and
-root model variants are merged on master. Current local gate: 1835
-tests: 1753 default tests plus 82 explicit Playwright browser e2e tests, ruff
+root model variants are merged on master. Current local gate: 1983
+tests: 1883 default tests plus 100 explicit Playwright browser e2e tests, ruff
   clean, pyright clean for production code, `mkdocs build --strict`
   clean, frontend bundle build clean, `uv build` clean, `twine check`
   clean, and wheel/sdist install smoke clean. CI runs the default suite
@@ -139,22 +139,21 @@ round-trip test (`raw = node.model_dump_json()` →
 ### 4. Atomic file writes
 
 Every writer (`save_yaml`, `save_toml`, `save_json`, `save_draft_yaml`,
-`save_draft`, `tree.snapshots.draft_save`) uses the same pattern:
+`save_draft`, `tree.snapshots.draft_save`, and CLI fill output) uses
+`pydantic_studio._atomic.atomic_open`:
 
 ```python
-fd, tmp = tempfile.mkstemp(prefix=".tmp-...", dir=str(path.parent))
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(payload)
-    os.replace(tmp, path)
-except Exception:
-    Path(tmp).unlink(missing_ok=True)
-    raise
+with atomic_open(path, prefix=".tmp-...", mode="w", encoding="utf-8") as handle:
+    handle.write(payload)
 ```
 
-`os.replace` is atomic on every platform we target when source + dest
-are on the same filesystem (guaranteed by `dir=path.parent`). Don't
-hand-roll a different scheme.
+Serialize and validate payloads before entering the helper (YAML passes its
+stream to `yaml.dump` inside the context). The helper creates its temp file in
+the destination directory, keeps it owner-only while writing, closes the
+handle, then uses `os.replace`. Existing targets retain their permission mode;
+new targets are explicitly `0600`. It also closes descriptors and removes the
+temp file on `BaseException`. Add new writers through this helper rather than
+hand-rolling another atomic-write block.
 
 ### 5a. Parse-on-load symmetry
 
@@ -253,7 +252,7 @@ ruff knows the rule and won't complain.
 
 ## Test patterns
 
-- **`uv run pytest -q`** runs the default suite (1752 tests currently).
+- **`uv run pytest -q`** runs the default suite (1838 tests currently).
   This intentionally skips `tests/e2e/` and disables the pytest-playwright
   plugin because plugin registration interferes with Textual
   `App.run_test()` under `asyncio_mode="auto"`.

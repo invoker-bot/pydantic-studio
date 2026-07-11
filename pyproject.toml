@@ -24,11 +24,11 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "pydantic>=2.7",
-  "typer>=0.12",
+  "pydantic>=2.12",
+  "typer>=0.19",
   "rich>=13",
   "ruamel.yaml>=0.18",
-  "textual>=0.85",
+  "textual>=7.0",
   "fastapi>=0.115",
   "uvicorn[standard]>=0.32",
   "tomlkit>=0.13",
@@ -49,15 +49,19 @@ Security = "https://github.com/invoker-bot/pydantic-studio/blob/main/SECURITY.md
 Contributing = "https://github.com/invoker-bot/pydantic-studio/blob/main/CONTRIBUTING.md"
 
 [dependency-groups]
-dev = [
+test = [
   "pytest>=8",
   "pytest-asyncio>=0.24",
-  "pytest-cov",
   "pytest-playwright>=0.5",
   "email-validator>=2",
   "mkdocs-material>=9.5",
   "mkdocstrings[python]>=0.27",
+  "httpx>=0.27",
   "httpx2>=2.5.0",
+]
+dev = [
+  { include-group = "test" },
+  "pytest-cov",
   "twine>=6.2",
 ]
 lint = [

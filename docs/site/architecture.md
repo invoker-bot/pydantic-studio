@@ -83,6 +83,17 @@ Embedded adapters expose the same editor inside a host lifecycle:
 Both use the same `FormTree` mutation contract and the same `EditSession`
 submit/cancel outcome.
 
+`StudioServer` timestamps creation and heartbeats with the process monotonic
+clock. Standalone Web sessions default to a five-minute timeout measured from
+the latest heartbeat, or from creation before the first heartbeat. Expiration
+sets the server's expired state before cancelling the session; tree reads stay
+available, while mutation, submit, cancel, and heartbeat endpoints return
+`409 session expired`.
+
+`StudioEmbedManager.sweep_idle_sessions()` applies the same activity baseline
+before unmounting abandoned sessions. Its default idle TTL remains 15 minutes,
+and `idle_ttl_seconds=None` disables the sweep.
+
 ## Cross-frontend identity
 
 A **path** identifies any node in the tree (e.g.,
@@ -111,6 +122,13 @@ The `tree.draft` module persists the full tree to
 `<cwd>/.pydantic-studio.draft.json` for crash recovery. On startup, CLI
 commands check for a newer draft via `find_draft()` +
 `draft_newer_than()` and prompt to resume.
+
+This canonical-state boundary is also the secret boundary. Typed secret values
+remain plaintext in the live `FormTree`, snapshots, and draft JSON so that
+validation, undo, and resume work. The HTML renderer creates a separate wire
+view that redacts only real runtime `SecretNode` objects and masks preview
+output; it never rewrites the authoritative tree. See
+[Web security](security.md) and [Draft storage](drafts.md).
 
 ## Validation
 

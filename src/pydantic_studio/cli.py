@@ -11,8 +11,6 @@ import importlib
 import io
 import json
 import math
-import os
-import tempfile
 from collections.abc import Hashable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -23,6 +21,7 @@ from rich.console import Console
 from rich.tree import Tree
 
 from pydantic_studio import build_form_tree
+from pydantic_studio._atomic import atomic_open
 from pydantic_studio.io._shape import is_root_model_schema, require_mapping_output
 from pydantic_studio.tree.nodes import (
     AnyValueNode,
@@ -320,15 +319,8 @@ def _fill_payload_for_path(tree: Any, path: Path) -> str | None:
 
 def _write_text_atomic(path: Path, payload: str) -> None:
     """Write text through a same-directory temp file, then atomically replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-fill-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(payload)
-        os.replace(tmp, path)
-    except Exception:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_open(path, prefix=".tmp-fill-", mode="w", encoding="utf-8") as handle:
+        handle.write(payload)
 
 
 def _load_config_for_cli(file: Path, schema: type[BaseModel]) -> Any:
@@ -357,9 +349,11 @@ def _build_form_tree_for_cli(schema: type[BaseModel], command: str) -> Any:
 
 def _write_fill_output_for_cli(tree: Any, out: Path) -> None:
     """Write ``fill --out`` output, reporting format/I/O errors cleanly."""
+    from pydantic_studio.io._mapping_keys import reject_lossy_stub_mapping_keys
     from pydantic_studio.io.dispatch import save_config
 
     try:
+        reject_lossy_stub_mapping_keys(tree)
         payload = _fill_payload_for_path(tree, out)
         if payload is not None:
             _write_text_atomic(out, payload)
@@ -557,9 +551,9 @@ def edit(
 
             outcome = run_console_app(tree=tree, save_path=save_path)
         elif frontend == "tui":
-            from pydantic_studio.renderers.textual_ import StudioApp
+            from pydantic_studio.renderers.textual_ import run_app
 
-            outcome = StudioApp(tree=tree, save_path=save_path).run()
+            outcome = run_app(tree=tree, save_path=save_path)
         elif frontend == "web":
             from pydantic_studio.renderers import html as html_module
 

@@ -138,6 +138,33 @@ def test_frontend_node_schema_strictly_covers_backend_node_kinds() -> None:
     assert "[extra: string]" not in schema
 
 
+def test_frontend_secret_redaction_contract_is_in_source_and_bundle() -> None:
+    schema = (ROOT / "frontend" / "src" / "api" / "schemas.ts").read_text(
+        encoding="utf-8"
+    )
+    secret_field = (
+        ROOT
+        / "frontend"
+        / "src"
+        / "components"
+        / "form"
+        / "fields"
+        / "SecretField.tsx"
+    ).read_text(encoding="utf-8")
+    bundled_js = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((HTML_RENDERER_DIR / "static" / "dist" / "assets").glob("*.js"))
+    )
+
+    assert "has_value: z.boolean().optional()," in schema
+    assert "node.has_value !== undefined" in secret_field
+    assert "node.has_value ?? node.value !== null" in secret_field
+    assert 'placeholder={hidden && configured ? "configured"' in secret_field
+    assert "aria-label={`clear ${node.name}`}" in secret_field
+    for marker in ("has_value", "configured", "clear "):
+        assert marker in bundled_js
+
+
 def test_frontend_tree_schema_rejects_extra_top_level_fields() -> None:
     schema = (ROOT / "frontend" / "src" / "api" / "schemas.ts").read_text(
         encoding="utf-8"
@@ -314,11 +341,19 @@ def test_frontend_container_fields_surface_length_constraints_and_disable_bounda
     for label in ("min_length", "max_length", "min", "max"):
         assert label in constraint_chip_source
     assert "disabled={structureDisabled || atMaxLength}" in sequence_field
-    assert "disabled={structureDisabled || atMaxLength}" in mapping_field
+    for disabled_state in (
+        "structureDisabled",
+        "atMaxLength",
+        "keyDescriptorUnavailable",
+        "draftOpen",
+    ):
+        assert disabled_state in mapping_field
     assert "removeDisabled={structureDisabled || atMinLength}" in mapping_field
     assert "disabled={removeDisabled}" in mapping_field
     assert "disabled={structureDisabled || atMinLength}" in sequence_field
     assert 'node.origin === "tuple_fixed"' in sequence_field
+    assert "keyEditorRevision" in mapping_field
+    assert "setKeyDraft(initialDraft)" in mapping_field
 
 
 def test_frontend_mutation_response_schema_validates_full_envelope() -> None:
@@ -392,9 +427,37 @@ def test_frontend_submit_and_cancel_schemas_validate_http_responses() -> None:
 
 def test_frontend_sends_heartbeat_while_web_session_is_open() -> None:
     app = (ROOT / "frontend" / "src" / "App.tsx").read_text(encoding="utf-8")
+    heartbeat = (ROOT / "frontend" / "src" / "api" / "heartbeat.ts").read_text(
+        encoding="utf-8"
+    )
+    bundled_js = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((HTML_RENDERER_DIR / "static" / "dist" / "assets").glob("*.js"))
+    )
 
-    assert "HEARTBEAT_INTERVAL_MS = 10_000" in app
-    assert 'studioUrl("/api/heartbeat")' in app
-    assert "void sendHeartbeat();" in app
-    assert "window.setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS)" in app
-    assert "window.clearInterval(intervalId)" in app
+    assert 'useHeartbeat(status === "editing")' in app
+    assert 'data-testid="connection-warning"' in app
+    assert 'role="alert"' in app
+    assert 'aria-atomic="true"' in app
+    assert (
+        "Connection lost. Reconnecting… Unsaved changes may not reach the server."
+        in app
+    )
+    assert "HEARTBEAT_INTERVAL_MS = 10_000" in heartbeat
+    assert "HEARTBEAT_REQUEST_TIMEOUT_MS = 10_000" in heartbeat
+    assert 'studioUrl("/api/heartbeat")' in heartbeat
+    assert 'method: "GET"' in heartbeat
+    assert 'cache: "no-store"' in heartbeat
+    assert "new AbortController()" in heartbeat
+    assert "controller.abort()" in heartbeat
+    assert "window.clearTimeout(timeoutId)" in heartbeat
+    assert "if (!response.ok)" in heartbeat
+    assert "useRef<Promise<void> | null>(null)" in heartbeat
+    assert "if (!active || inFlightRef.current !== null) return" in heartbeat
+    assert 'document.visibilityState === "visible"' in heartbeat
+    assert 'document.addEventListener("visibilitychange"' in heartbeat
+    assert 'document.removeEventListener("visibilitychange"' in heartbeat
+    assert "window.clearInterval(intervalId)" in heartbeat
+    assert "generationRef.current" in heartbeat
+    assert "consecutiveFailures >= 2" in heartbeat
+    assert "Connection lost. Reconnecting… Unsaved changes may not reach the server." in bundled_js

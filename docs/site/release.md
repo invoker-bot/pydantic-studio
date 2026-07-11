@@ -63,18 +63,23 @@ secrets before tagging:
 | `PIESOURCE_PASSWORD` | piesource upload password or token |
 
 The `publish-pypi` and `publish-piesource` jobs are independent consumers of
-the `build` artifact. If PyPI publish failed, the workflow emits a warning and
-still lets piesource continue. If piesource publish failed, the workflow emits
-a warning and still lets PyPI continue. After both registry jobs attempt to
-publish, `publish-result` reads their outcomes and fails the workflow with
-`One or more registry publishes failed` if either registry publish failed.
+the `build` artifact, so a failure in one publisher does not prevent the other
+publisher from attempting its upload. Each publisher fails normally when its
+registry rejects the upload: if the PyPI publish failed, piesource still runs,
+and if the piesource publish failed, PyPI still runs. After both registry jobs
+finish, `publish-result` runs unconditionally, reads their job results, and fails
+the workflow with
+`One or more registry publishes failed` unless both publishers succeeded. Use
+GitHub's **Re-run failed jobs** action to retry the failed publisher and its
+dependent `publish-result` job without rebuilding or re-running the successful
+publisher.
 
 ## Local preflight
 
 Run the same gates before tagging:
 
 ```bash
-uv sync --all-extras --python 3.13
+uv sync --locked --all-extras --python 3.13
 uv run python - <<'PY'
 import sys
 
@@ -166,6 +171,7 @@ this repository. The tag must match the package version exactly; for the
 current package this is:
 
 ```bash
+set -euo pipefail
 git fetch origin main:refs/remotes/origin/main
 if [ -n "$(git status --short)" ]; then
   echo "Worktree has uncommitted changes"
@@ -188,7 +194,16 @@ if [ "$ci_status" != "completed success" ]; then
   echo "CI is not green for $(git rev-parse --short HEAD): ${ci_status:-no run found}"
   exit 1
 fi
-RELEASE_TAG="v0.4.0"
+project_version=$(
+  uv run python - <<'PY'
+from pathlib import Path
+import tomllib
+
+pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+print(pyproject["project"]["version"])
+PY
+)
+RELEASE_TAG="v${project_version}"
 tag_version="${RELEASE_TAG#v}"
 pkg_version=$(uv run python -c 'import pydantic_studio as ps; print(ps.__version__)')
 if [ "$tag_version" != "$pkg_version" ]; then
@@ -199,7 +214,7 @@ git tag "$RELEASE_TAG"
 git push origin "$RELEASE_TAG"
 ```
 
-Pushing `v0.4.0` starts `.github/workflows/publish.yml`. The `build` job
+Pushing `$RELEASE_TAG` starts `.github/workflows/publish.yml`. The `build` job
 first refuses to publish any tag whose commit is not an ancestor of
 `origin/main` (`git merge-base --is-ancestor`), so only tags on the main
 branch can release. It then aborts before publishing if the tag version

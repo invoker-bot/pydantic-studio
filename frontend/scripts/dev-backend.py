@@ -39,7 +39,11 @@ class Demo(BaseModel):
 
 def main() -> None:
     tree = build_form_tree(Demo, existing={"name": "frontend-dev", "workers": 8})
-    server = StudioServer(tree=tree, save_path=None)
+    # Vite serves its own index.html, so it cannot receive the per-server token
+    # injected by StudioServer. This loopback-only contributor helper therefore
+    # opts into the explicit legacy migration mode. Production and general API
+    # users remain CSRF-protected by default; request guards stay independent.
+    server = StudioServer(tree=tree, save_path=None, csrf_protection=False)
     uvicorn.run(server.app, host="127.0.0.1", port=8000, log_level="warning", ws="none")
 
 

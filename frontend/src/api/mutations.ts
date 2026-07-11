@@ -6,7 +6,8 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { studioUrl } from "@/api/base";
+import { csrfHeaders, studioUrl } from "@/api/base";
+import { useOperationCoordinator } from "@/api/operationCoordinator";
 import { FormTreeSchema, type FormTree } from "@/api/schemas";
 
 export const APPLY_MUTATION_KEY = ["applyMutation"] as const;
@@ -52,9 +53,20 @@ export type Mutation =
   | { op: "add_item"; path: string }
   | { op: "remove_item"; path: string; index: number }
   | { op: "move_item"; path: string; from: number; to: number }
-  | { op: "add_entry"; path: string; key: string }
+  | {
+      op: "add_entry";
+      path: string;
+      key: unknown;
+      key_choice_index?: number;
+    }
   | { op: "remove_entry"; path: string; index: number }
-  | { op: "rename_key"; path: string; index: number; new_key: string }
+  | {
+      op: "rename_key";
+      path: string;
+      index: number;
+      new_key: unknown;
+      new_key_choice_index?: number;
+    }
   | { op: "select_variant"; path: string; variant_index: number }
   | { op: "select_root_variant"; variant_id: string };
 
@@ -63,7 +75,7 @@ export type MutationResponse = z.infer<typeof MutationResponseSchema>;
 export async function applyMutation(mutation: Mutation): Promise<MutationResponse> {
   const response = await fetch(studioUrl("/api/mutations"), {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...csrfHeaders() },
     body: JSON.stringify(mutation),
   });
   if (response.status === 400) {
@@ -104,9 +116,11 @@ async function responseErrorMessage(response: Response): Promise<string> {
 
 export function useApplyMutation() {
   const queryClient = useQueryClient();
+  const { enqueueMutation } = useOperationCoordinator();
   return useMutation({
     mutationKey: APPLY_MUTATION_KEY,
-    mutationFn: applyMutation,
+    mutationFn: (mutation: Mutation) =>
+      enqueueMutation(() => applyMutation(mutation)),
     onSuccess: (response) => {
       // Server-authoritative: replace the cached tree with what the
       // server returned. Every component using useQuery(['tree']) will

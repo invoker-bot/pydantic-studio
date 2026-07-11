@@ -194,16 +194,24 @@ def test_edit_console_cancel_exits_without_failure_message(monkeypatch) -> None:
     assert "edit failed" not in result.output.lower()
 
 
-def test_edit_tui_frontend_routes_to_studio_app(monkeypatch) -> None:
+def test_edit_tui_submitted_outcome_routes_to_run_app(monkeypatch) -> None:
+    from pydantic_studio.outcome import EditOutcome
+
     captured: dict[str, object] = {}
 
-    def fake_run(self) -> None:
-        captured["tree"] = self.tree
-        captured["save_path"] = self.save_path
+    def fail_if_studio_app_is_constructed(*args, **kwargs) -> None:
+        raise AssertionError("CLI bypassed run_app")
 
-    from pydantic_studio.renderers.textual_ import StudioApp
+    def fake_run_app(tree, save_path=None, readonly_paths=()) -> EditOutcome:
+        captured["tree"] = tree
+        captured["save_path"] = save_path
+        captured["readonly_paths"] = readonly_paths
+        return EditOutcome("submitted")
 
-    monkeypatch.setattr(StudioApp, "run", fake_run)
+    import pydantic_studio.renderers.textual_ as textual_module
+
+    monkeypatch.setattr(textual_module, "run_app", fake_run_app)
+    monkeypatch.setattr(textual_module, "StudioApp", fail_if_studio_app_is_constructed)
 
     result = runner.invoke(
         app,
@@ -212,18 +220,30 @@ def test_edit_tui_frontend_routes_to_studio_app(monkeypatch) -> None:
 
     assert result.exit_code == 0
     assert captured["save_path"] == Path("Server.yaml")
+    assert captured["readonly_paths"] == ()
     assert captured["tree"].root.find("port").value == 8080
 
 
 def test_edit_tui_cancelled_outcome_exits_without_failure_message(monkeypatch) -> None:
     from pydantic_studio.outcome import EditOutcome
 
-    def fake_run(self) -> EditOutcome:
+    called = False
+
+    def fail_if_studio_app_is_constructed(*args, **kwargs) -> None:
+        raise AssertionError("CLI bypassed run_app")
+
+    def fake_run_app(tree, save_path=None, readonly_paths=()) -> EditOutcome:
+        nonlocal called
+        called = True
+        assert tree.root.find("port").value == 8080
+        assert save_path == Path("Server.yaml")
+        assert readonly_paths == ()
         return EditOutcome("cancelled")
 
-    from pydantic_studio.renderers.textual_ import StudioApp
+    import pydantic_studio.renderers.textual_ as textual_module
 
-    monkeypatch.setattr(StudioApp, "run", fake_run)
+    monkeypatch.setattr(textual_module, "run_app", fake_run_app)
+    monkeypatch.setattr(textual_module, "StudioApp", fail_if_studio_app_is_constructed)
 
     result = runner.invoke(
         app,
@@ -231,6 +251,7 @@ def test_edit_tui_cancelled_outcome_exits_without_failure_message(monkeypatch) -
     )
 
     assert result.exit_code == 1
+    assert called is True
     assert "edit failed" not in result.output.lower()
 
 

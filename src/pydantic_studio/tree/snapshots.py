@@ -7,15 +7,16 @@ snapshot ring lives on ``FormTree.snapshots``. ``draft_save`` /
 
 from __future__ import annotations
 
-import os
-import tempfile
 from pathlib import Path as FsPath
 from typing import TYPE_CHECKING
+
+from pydantic_studio._atomic import atomic_open
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from pydantic_studio.tree.nodes import FormTree, GroupNode
+    from pydantic_studio.types.registry import Registry
 
 
 def take(root: GroupNode) -> bytes:
@@ -60,25 +61,24 @@ def draft_save(tree: FormTree, target: FsPath) -> None:
     ``schema`` argument via validation context.
     """
     target = FsPath(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
     from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY
 
     payload = tree.model_dump_json(
         exclude={"schema_class"},
         context={ANY_SNAPSHOT_CONTEXT_KEY: True},
     ).encode("utf-8")
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-draft-", dir=str(target.parent))
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(payload)
-        os.replace(tmp, target)
-    except Exception:
-        FsPath(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_open(target, prefix=".tmp-draft-", mode="wb") as handle:
+        handle.write(payload)
 
 
-def draft_load(source: FsPath, schema: type[BaseModel]) -> FormTree:
+def draft_load(
+    source: FsPath,
+    schema: type[BaseModel],
+    *,
+    registry: Registry | None = None,
+) -> FormTree:
     """Load a previously-saved draft and re-bind ``schema_class`` from ``schema``."""
+    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import (
         ANY_SNAPSHOT_CONTEXT_KEY,
         SCHEMA_CLASS_LOOKUP_CONTEXT_KEY,
@@ -87,11 +87,14 @@ def draft_load(source: FsPath, schema: type[BaseModel]) -> FormTree:
     )
 
     raw = FsPath(source).read_bytes()
-    return FormTree.model_validate_json(
+    tree = FormTree.model_validate_json(
         raw,
         context={
             "schema_class": schema,
             ANY_SNAPSHOT_CONTEXT_KEY: True,
             SCHEMA_CLASS_LOOKUP_CONTEXT_KEY: schema_class_lookup_context(schema),
         },
+    )
+    return tree.bind_registry(
+        registry if registry is not None else default_registry()
     )

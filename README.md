@@ -7,7 +7,7 @@ Textual TUI, and a React-backed local web app.
 
 [![status](https://img.shields.io/badge/status-alpha-blue)](#status)
 [![python](https://img.shields.io/badge/python-3.11%2B-blue)](#install)
-[![tests](https://img.shields.io/badge/tests-1835%20passing-brightgreen)](#development)
+[![tests](https://img.shields.io/badge/tests-1983%20passing-brightgreen)](#development)
 
 ---
 
@@ -75,9 +75,9 @@ your hand-written comments.
 
 ## Status
 
-**v0.4.0 — Alpha.** All 9 implementation phases plus the task-oriented
+**v0.5.2 — Alpha.** All 9 implementation phases plus the task-oriented
 TUI overhaul are merged on master. Production code paths are exercised
-by 1835 tests: 1753 default unit/integration/TUI/web smoke tests plus 82
+by 1983 tests: 1883 default unit/integration/TUI/web smoke tests plus 100
 explicit Playwright browser e2e tests. The editing session now has an
 explicit submit/cancel contract (`run_app` returns `EditOutcome`), and
 loading is symmetric with saving (existing values run through field/model validators — see
@@ -227,9 +227,11 @@ Submit errors anchor to their fields (click-to-jump, red ring,
 auto-scroll); nested models collapse to one-line summaries (untouched
 optional models say `not set`); the header counts and cycles missing
 required fields; the YAML preview updates live. Closing the tab
-triggers a 30-second heartbeat timeout (configurable via
+triggers a five-minute heartbeat timeout (configurable via
 `run_html_app(..., heartbeat_timeout_seconds=...)`) and the server
-shuts down with a `cancelled` outcome.
+shuts down with a `cancelled` outcome. The timeout starts from monotonic
+server creation time before the first heartbeat, so a page that never opens is
+also reclaimed.
 
 ### Embedding
 
@@ -242,6 +244,10 @@ from pydantic_studio import build_form_tree, mount_html_app
 app = FastAPI()
 server = mount_html_app(app, "/studio", tree=build_form_tree(AppSettings))
 ```
+
+`StudioEmbedManager` uses the same creation-or-latest-heartbeat activity
+baseline when `sweep_idle_sessions()` runs. Its default idle TTL remains 15
+minutes; pass `idle_ttl_seconds=None` to disable sweeping.
 
 Use `StudioScreen(EditSession(...))` when embedding inside an existing Textual
 app; use `StudioApp` / `run_app` when pydantic-studio owns the terminal session.
@@ -411,7 +417,7 @@ cd pydantic-studio
 uv sync
 
 # Tests
-uv run pytest -q                          # 1753 default tests; skips tests/e2e/
+uv run pytest -q                          # 1883 default tests; skips tests/e2e/
 uv run pytest tests/unit/test_yaml_io.py  # focused
 
 # Lint
@@ -466,6 +472,11 @@ uv run python frontend/scripts/dev-backend.py
 # then open http://localhost:5173 (Vite's port; the proxy forwards
 # /api/* to FastAPI on :8000).
 
+# This loopback-only helper explicitly disables CSRF because Vite owns the
+# development index and cannot receive StudioServer's injected runtime token.
+# Packaged/mounted apps remain protected by default; do not copy this setting
+# into a hosted deployment. Disabling CSRF never disables a request guard.
+
 # To refresh the committed bundle:
 pnpm build            # or frontend/scripts/build.sh
 git add ../src/pydantic_studio/renderers/html/static/dist
@@ -479,7 +490,7 @@ The unit-test default skips `tests/e2e/` and disables the `pytest-playwright` pl
 
 ```bash
 uv run playwright install chromium                                  # one-time, ~150 MB
-uv run python -m pytest tests/e2e -p playwright -o "addopts=-ra"    # 82 browser tests
+uv run python -m pytest tests/e2e -p playwright -o "addopts=-ra"   # 100 browser tests
 ```
 
 ## License

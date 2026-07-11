@@ -160,9 +160,10 @@ def build_form_tree(
     root = builder.build(schema, FieldInfo(annotation=schema), root_existing)
     assert isinstance(root, GroupNode), f"expected GroupNode for BaseModel, got {type(root)}"
     schema_name = f"{schema.__module__}:{schema.__qualname__}"
-    return FormTree(
+    tree = FormTree(
         schema_class=schema,
         schema_name=schema_name,
         root=root,
         created_at=datetime.now(tz=UTC),
     )
+    return tree.bind_registry(reg)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import html
 import json
+import secrets
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +18,7 @@ from pydantic_studio.session import EditSession, _reject_session_parameter_confl
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from pydantic_studio.renderers.html.security import RequestGuard
     from pydantic_studio.tree.nodes import FormTree
 
 _HERE = Path(__file__).parent
@@ -48,17 +51,23 @@ class StudioServer:
     Args:
         tree: the FormTree to edit.
         save_path: optional path to write to on /submit.
+        reveal_secrets: expose the legacy plaintext SecretNode wire shape.
+            Leave disabled unless a trusted legacy client requires migration.
     """
 
     def __init__(
         self,
         tree: FormTree | None = None,
         save_path: str | Path | None = None,
-        heartbeat_timeout_seconds: float = 30.0,
+        heartbeat_timeout_seconds: float = 300.0,
         readonly_paths: Iterable[str] = (),
         session: EditSession | None = None,
         base_path: str = "",
         session_id: str | None = None,
+        *,
+        csrf_protection: bool = True,
+        reveal_secrets: bool = False,
+        request_guard: RequestGuard | None = None,
     ) -> None:
         _reject_session_parameter_conflicts(
             "StudioServer",
@@ -78,8 +87,14 @@ class StudioServer:
         self.session = session
         self.base_path = normalize_base_path(base_path)
         self.session_id = session_id
+        self.csrf_protection = csrf_protection
+        self.reveal_secrets = reveal_secrets
+        self.request_guard = request_guard
+        self._csrf_token = secrets.token_urlsafe(32)
         self.app = FastAPI()
-        self.last_heartbeat_ts: float = 0.0
+        self.created_at_ts: float = time.monotonic()
+        self.last_heartbeat_ts: float | None = None
+        self.expired: bool = False
         self.heartbeat_timeout_seconds = heartbeat_timeout_seconds
         self._mount_static()
         self._register_routes()
@@ -87,6 +102,11 @@ class StudioServer:
     @property
     def tree(self) -> FormTree:
         return self.session.tree
+
+    @property
+    def csrf_token(self) -> str:
+        """Return the per-server token used by browser state-changing requests."""
+        return self._csrf_token
 
     @property
     def save_path(self) -> Path | None:
@@ -105,18 +125,22 @@ class StudioServer:
         return self.session.cancelled
 
     def _check_heartbeat_timeout(self) -> None:
-        """Mark cancelled if heartbeat is older than the timeout.
-
-        last_heartbeat_ts == 0.0 means no heartbeat received yet — don't
-        auto-cancel (user may still be loading the page).
-        """
-        import time
-
-        if self.last_heartbeat_ts == 0.0:
-            return
-        elapsed = time.time() - self.last_heartbeat_ts
+        """Expire when creation or latest heartbeat exceeds the timeout."""
+        activity_ts = self.last_heartbeat_ts
+        if activity_ts is None:
+            activity_ts = self.created_at_ts
+        elapsed = time.monotonic() - activity_ts
         if elapsed > self.heartbeat_timeout_seconds:
-            self.session.cancel()
+            self.expire()
+
+    def record_heartbeat(self) -> None:
+        """Record browser activity on the monotonic process clock."""
+        self.last_heartbeat_ts = time.monotonic()
+
+    def expire(self) -> None:
+        """Mark the server expired before resolving its session as cancelled."""
+        self.expired = True
+        self.session.cancel()
 
     def _mount_static(self) -> None:
         if _STATIC_DIR.exists():
@@ -164,7 +188,10 @@ class StudioServer:
                 'href="/static/dist/',
                 f'href="{escaped_base_path}/static/dist/',
             )
-        config: dict[str, str] = {"basePath": self.base_path}
+        config: dict[str, str] = {
+            "basePath": self.base_path,
+            "csrfToken": self.csrf_token,
+        }
         if self.session_id is not None:
             config["sessionId"] = self.session_id
         config_json = _json_for_script(config)
@@ -183,9 +210,12 @@ def mount_html_app(
     *,
     tree: FormTree | None = None,
     save_path: str | Path | None = None,
-    heartbeat_timeout_seconds: float = 30.0,
+    heartbeat_timeout_seconds: float = 300.0,
     readonly_paths: Iterable[str] = (),
     session: EditSession | None = None,
+    csrf_protection: bool = True,
+    reveal_secrets: bool = False,
+    request_guard: RequestGuard | None = None,
 ) -> StudioServer:
     """Mount pydantic-studio into a Starlette-compatible ASGI host."""
     mount = getattr(host_app, "mount", None)
@@ -199,6 +229,9 @@ def mount_html_app(
         readonly_paths=readonly_paths,
         session=session,
         base_path=base_path,
+        csrf_protection=csrf_protection,
+        reveal_secrets=reveal_secrets,
+        request_guard=request_guard,
     )
     mount(base_path or "/", server.app)
     return server
@@ -207,8 +240,12 @@ def mount_html_app(
 def run_html_app(
     tree: FormTree,
     save_path: str | Path | None = None,
-    heartbeat_timeout_seconds: float = 30.0,
+    heartbeat_timeout_seconds: float = 300.0,
     readonly_paths: Iterable[str] = (),
+    *,
+    csrf_protection: bool = True,
+    reveal_secrets: bool = False,
+    request_guard: RequestGuard | None = None,
 ):
     """Launch the HTML renderer. Blocks until /submit, /cancel, or heartbeat timeout.
 
@@ -236,6 +273,9 @@ def run_html_app(
         save_path=save_path,
         heartbeat_timeout_seconds=heartbeat_timeout_seconds,
         readonly_paths=readonly_paths,
+        csrf_protection=csrf_protection,
+        reveal_secrets=reveal_secrets,
+        request_guard=request_guard,
     )
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))

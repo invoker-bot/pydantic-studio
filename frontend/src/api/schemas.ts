@@ -193,10 +193,12 @@ export const UUIDNodeSchema = NodeBase.extend({
 
 export const SecretNodeSchema = NodeBase.extend({
   kind: z.literal("secret"),
-  // SecretStr value is plaintext; SecretBytes value is hex so arbitrary
-  // binary secrets round-trip without depending on UTF-8 decoding.
+  // Hidden wire mode sends null value/default plus has_value. The optional
+  // marker preserves compatibility with explicit legacy reveal mode, where
+  // SecretStr is plaintext and SecretBytes is lossless hex.
   value: z.string().nullable(),
   default: z.string().nullable(),
+  has_value: z.boolean().optional(),
   secret_kind: z.union([z.literal("str"), z.literal("bytes")]),
   target_type_name: z.string().nullable(),
 });
@@ -281,6 +283,8 @@ export interface MappingNodeData {
   error: string | null;
   omitted: boolean;
   entries: Array<[FormNodeData, FormNodeData]>;
+  key_descriptor: FormNodeData | null;
+  key_descriptor_error: string | null;
   key_type_name: string;
   value_type_name: string;
   min_length: number | null;
@@ -292,6 +296,8 @@ export const MappingNodeSchema: z.ZodType<MappingNodeData> = z.lazy(() =>
     kind: z.literal("mapping"),
     omitted: z.boolean(),
     entries: z.array(z.tuple([FormNodeSchema, FormNodeSchema])),
+    key_descriptor: FormNodeSchema.nullable(),
+    key_descriptor_error: z.string().nullable(),
     key_type_name: z.string(),
     value_type_name: z.string(),
     min_length: z.number().nullable(),

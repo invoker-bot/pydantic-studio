@@ -1,0 +1,40 @@
+{
+  "python_version": "3.11.12",
+  "package_version": "0.5.2",
+  "repeats": 3,
+  "results": [
+    {
+      "field_count": 100,
+      "metrics": {
+        "mutation_ms": 2.32,
+        "web_payload_ms": 6.93,
+        "web_payload_bytes": 21301,
+        "preview_ms": 5.842,
+        "preview_bytes": 1190,
+        "snapshot_bytes": 26326
+      }
+    },
+    {
+      "field_count": 1000,
+      "metrics": {
+        "mutation_ms": 22.202,
+        "web_payload_ms": 65.543,
+        "web_payload_bytes": 212104,
+        "preview_ms": 57.117,
+        "preview_bytes": 12890,
+        "snapshot_bytes": 262128
+      }
+    },
+    {
+      "field_count": 5000,
+      "metrics": {
+        "mutation_ms": 108.939,
+        "web_payload_ms": 334.017,
+        "web_payload_bytes": 1068104,
+        "preview_ms": 291.131,
+        "preview_bytes": 68890,
+        "snapshot_bytes": 1314128
+      }
+    }
+  ]
+}

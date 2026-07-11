@@ -258,6 +258,83 @@ def test_group_builder_populates_nested_model_field_default_instance():
     assert tree.to_instance() == Config(child=Child(name="field-default"))
 
 
+def test_group_builder_nested_none_from_model_defaults_is_not_explicit() -> None:
+    class Child(BaseModel):
+        note: str | None = None
+
+    class DirectDefault(BaseModel):
+        child: Child = Child(note=None)
+
+    class FactoryDefault(BaseModel):
+        child: Child = Field(default_factory=lambda: Child(note=None))
+
+    for schema in (DirectDefault, FactoryDefault):
+        schema_default = schema()
+        assert schema_default.model_fields_set == set()
+
+        for tree in (
+            build_form_tree(schema),
+            build_form_tree(schema, existing=schema_default),
+        ):
+            child = tree.root.find("child")
+            assert isinstance(child, GroupNode)
+            note = child.find("note")
+            assert note is not None
+            assert note.value is None
+            assert note.emit_null is False
+
+    factory_calls = 0
+
+    class MarkedChild(BaseModel):
+        marker: int
+        note: str | None = None
+
+    def make_marked_child() -> MarkedChild:
+        nonlocal factory_calls
+        factory_calls += 1
+        return MarkedChild(marker=factory_calls, note=None)
+
+    class Outer(BaseModel):
+        child: MarkedChild = Field(default_factory=make_marked_child)
+
+    outer = Outer()
+    assert outer.model_fields_set == set()
+    assert factory_calls == 1
+
+    tree = build_form_tree(Outer, existing=outer)
+    child = tree.root.find("child")
+
+    assert factory_calls == 1
+    assert isinstance(child, GroupNode)
+    marker = child.find("marker")
+    assert marker is not None
+    assert marker.value == outer.child.marker
+    note = child.find("note")
+    assert note is not None
+    assert note.value is None
+    assert note.emit_null is False
+
+
+def test_group_builder_nested_none_from_existing_input_is_explicit() -> None:
+    class Child(BaseModel):
+        note: str | None = None
+
+    class Config(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    for existing in (
+        {"child": {"note": None}},
+        Config(child=Child(note=None)),
+    ):
+        child = build_form_tree(Config, existing=existing).root.find("child")
+
+        assert isinstance(child, GroupNode)
+        note = child.find("note")
+        assert note is not None
+        assert note.value is None
+        assert note.emit_null is True
+
+
 def test_build_form_tree_returns_form_tree_with_root_group():
     tree = build_form_tree(Simple)
     assert isinstance(tree, FormTree)

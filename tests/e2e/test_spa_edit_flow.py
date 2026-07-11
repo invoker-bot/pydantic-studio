@@ -7,7 +7,108 @@ edit one field, see preview update.'
 
 from __future__ import annotations
 
+import asyncio
+import socket
+import threading
+import time as _time
+from contextlib import closing, contextmanager
+from typing import TYPE_CHECKING
+
+import uvicorn
 from playwright.sync_api import Page, expect
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from pydantic_studio import StudioServer
+
+from .conftest import _build_demo_tree, _find_free_port
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from starlette.middleware.base import RequestResponseEndpoint
+    from starlette.requests import Request
+    from starlette.responses import Response
+    from starlette.types import ASGIApp
+
+
+class _MutationOrderMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app: ASGIApp, observed: list[int]) -> None:
+        super().__init__(app)
+        self._observed = observed
+        self._arrival_ordinal = 0
+
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: RequestResponseEndpoint,
+    ) -> Response:
+        if request.url.path == "/api/mutations":
+            self._arrival_ordinal += 1
+            ordinal = self._arrival_ordinal
+            if ordinal == 1:
+                await asyncio.sleep(0.2)
+            self._observed.append(ordinal)
+        return await call_next(request)
+
+
+@contextmanager
+def _serve_reordered_mutations(observed: list[int]) -> Iterator[str]:
+    port = _find_free_port()
+    server = StudioServer(tree=_build_demo_tree(), save_path=None)
+    app = _MutationOrderMiddleware(server.app, observed)
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        ws="none",
+    )
+    uvi = uvicorn.Server(config)
+    thread = threading.Thread(target=uvi.run, daemon=True)
+    thread.start()
+
+    deadline = _time.time() + 5.0
+    while _time.time() < deadline:
+        try:
+            with closing(socket.create_connection(("127.0.0.1", port), timeout=0.2)):
+                break
+        except OSError:
+            _time.sleep(0.05)
+    else:
+        raise RuntimeError(f"uvicorn never bound to :{port}")
+
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        uvi.should_exit = True
+        thread.join(timeout=2.0)
+
+
+def test_structural_mutations_execute_in_submission_order(page: Page) -> None:
+    observed: list[int] = []
+    with _serve_reordered_mutations(observed) as base_url:
+        page.goto(f"{base_url}/")
+        add_tags = page.get_by_role("button", name="add tags item")
+        expect(add_tags).to_be_visible(timeout=5000)
+
+        page.evaluate(
+            """
+            () => {
+              const button = document.querySelector(
+                'button[aria-label="add tags item"]',
+              );
+              if (!(button instanceof HTMLButtonElement)) {
+                throw new Error("missing add tags item button");
+              }
+              button.click();
+              button.click();
+            }
+            """
+        )
+
+        expect(page.get_by_text("[1]").first).to_be_visible(timeout=5000)
+
+    assert observed == [1, 2]
 
 
 def test_edit_string_field_updates_tree_and_preview(

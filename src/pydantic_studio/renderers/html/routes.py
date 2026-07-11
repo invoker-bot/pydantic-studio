@@ -32,7 +32,7 @@ _MISSING_READONLY_PATH = object()
 def _tree_payload(server: StudioServer) -> dict[str, object]:
     from pydantic_studio.renderers.html.serialize import tree_to_json
 
-    payload = tree_to_json(server.tree)
+    payload = tree_to_json(server.tree, reveal_secrets=server.reveal_secrets)
     history = payload["history"]
     if isinstance(history, dict):
         history["can_undo"] = bool(history["can_undo"]) and (
@@ -121,6 +121,8 @@ def _mutation_error_path(mutation: dict[str, Any]) -> str:
 
 
 def _terminal_session_detail(server: StudioServer) -> str | None:
+    if server.expired:
+        return "session expired"
     outcome = server.session.outcome
     if outcome is None:
         return None
@@ -130,8 +132,17 @@ def _terminal_session_detail(server: StudioServer) -> str | None:
 def register(app: FastAPI, server: StudioServer) -> None:
     """Wire the SPA shell and JSON API routes onto the FastAPI app."""
 
+    from pydantic_studio.renderers.html.security import authorize_request
+
     @app.get("/")
-    async def index() -> HTMLResponse:
+    async def index(request: Request) -> HTMLResponse:
+        await authorize_request(
+            request,
+            request_guard=server.request_guard,
+            csrf_protection=server.csrf_protection,
+            csrf_token=server.csrf_token,
+            require_csrf=False,
+        )
         return server.render_spa_index()
 
     from pydantic_studio.renderers.html.serialize import (
@@ -141,7 +152,14 @@ def register(app: FastAPI, server: StudioServer) -> None:
     )
 
     @app.get("/api/tree", response_class=JSONResponse)
-    async def api_tree() -> JSONResponse:
+    async def api_tree(request: Request) -> JSONResponse:
+        await authorize_request(
+            request,
+            request_guard=server.request_guard,
+            csrf_protection=server.csrf_protection,
+            csrf_token=server.csrf_token,
+            require_csrf=False,
+        )
         try:
             payload = _tree_payload(server)
         except Exception as exc:
@@ -153,6 +171,18 @@ def register(app: FastAPI, server: StudioServer) -> None:
 
     @app.post("/api/mutations", response_class=JSONResponse)
     async def api_mutations(request: Request) -> JSONResponse:
+        await authorize_request(
+            request,
+            request_guard=server.request_guard,
+            csrf_protection=server.csrf_protection,
+            csrf_token=server.csrf_token,
+            require_csrf=True,
+        )
+        if server.expired:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "session expired"},
+            )
         try:
             raw_mutation = await request.json()
         except ValueError as exc:
@@ -216,7 +246,19 @@ def register(app: FastAPI, server: StudioServer) -> None:
         )
 
     @app.post("/api/submit", response_class=JSONResponse)
-    async def api_submit() -> JSONResponse:
+    async def api_submit(request: Request) -> JSONResponse:
+        await authorize_request(
+            request,
+            request_guard=server.request_guard,
+            csrf_protection=server.csrf_protection,
+            csrf_token=server.csrf_token,
+            require_csrf=True,
+        )
+        if server.expired:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "session expired"},
+            )
         if server.session.cancelled:
             return JSONResponse(
                 status_code=409,
@@ -253,7 +295,19 @@ def register(app: FastAPI, server: StudioServer) -> None:
         return JSONResponse(content={"ok": True})
 
     @app.post("/api/cancel", response_class=JSONResponse)
-    async def api_cancel() -> JSONResponse:
+    async def api_cancel(request: Request) -> JSONResponse:
+        await authorize_request(
+            request,
+            request_guard=server.request_guard,
+            csrf_protection=server.csrf_protection,
+            csrf_token=server.csrf_token,
+            require_csrf=True,
+        )
+        if server.expired:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "session expired"},
+            )
         if server.session.submitted:
             return JSONResponse(
                 status_code=409,
@@ -269,8 +323,18 @@ def register(app: FastAPI, server: StudioServer) -> None:
         return JSONResponse(content={"ok": True})
 
     @app.get("/api/heartbeat", response_class=JSONResponse)
-    async def api_heartbeat() -> JSONResponse:
-        import time as _t
-
-        server.last_heartbeat_ts = _t.time()
+    async def api_heartbeat(request: Request) -> JSONResponse:
+        await authorize_request(
+            request,
+            request_guard=server.request_guard,
+            csrf_protection=server.csrf_protection,
+            csrf_token=server.csrf_token,
+            require_csrf=True,
+        )
+        if server.expired:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "session expired"},
+            )
+        server.record_heartbeat()
         return JSONResponse(content={"ok": True})

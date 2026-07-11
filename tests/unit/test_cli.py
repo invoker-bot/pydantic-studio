@@ -883,15 +883,8 @@ class TestFillFormats:
         assert "duplicate TOML key" in result.output
         assert not out.exists()
 
-    def test_fill_writes_mapping_defaults_with_tuple_keys(self, tmp_path) -> None:
-        expected = {"payload": {"1,2": "route"}}
-        loaders = {
-            ".yaml": lambda text: yaml.load(text),
-            ".json": json.loads,
-            ".toml": tomllib.loads,
-        }
-
-        for suffix, loader in loaders.items():
+    def test_fill_rejects_mapping_defaults_with_lossy_tuple_keys(self, tmp_path) -> None:
+        for suffix in (".yaml", ".json", ".toml"):
             out = tmp_path / f"tuple-key{suffix}"
             result = runner.invoke(
                 app,
@@ -903,8 +896,10 @@ class TestFillFormats:
                 ],
             )
 
-            assert result.exit_code == 0
-            assert loader(out.read_text(encoding="utf-8")) == expected
+            assert result.exit_code == 1
+            assert "could not write" in result.output.lower()
+            assert "mapping key (1, 2) cannot round-trip" in result.output
+            assert not out.exists()
 
     def test_fill_yaml_writes_required_any_placeholders(self, tmp_path) -> None:
         out = tmp_path / "out.yaml"

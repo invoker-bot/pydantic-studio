@@ -25,8 +25,8 @@ full design rationale):
   watcher loop lives there, not on ``StudioServer`` itself). Embedded
   sessions never get that watcher, so they never auto-cancel on their own;
   the manager instead runs an idle-TTL sweep that reads
-  ``server.last_heartbeat_ts`` (kept fresh by ``/api/heartbeat``) and closes
-  sessions that have gone quiet for longer than ``idle_ttl_seconds``.
+  latest heartbeat, falling back to server creation time, and expires sessions
+  that have gone quiet for longer than ``idle_ttl_seconds``.
 - ``get_session(sid)`` returns the live :class:`EditSession` (usable at any
   time, including while the session is still active and ``outcome is
   None``) — this is deliberately distinct from ``get_outcome``, since
@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from starlette.routing import BaseRoute
 
     from pydantic_studio.outcome import EditOutcome
+    from pydantic_studio.renderers.html.security import RequestGuard
     from pydantic_studio.tree.nodes import FormTree
 
 __all__ = ["StudioEmbedManager", "mount_embed_app"]
@@ -73,9 +74,12 @@ class StudioEmbedManager:
             base paths are derived from this, not from wherever
             ``self.app`` happens to be mounted, so the frontend always sees
             the true externally-visible prefix.
-        idle_ttl_seconds: sessions whose ``last_heartbeat_ts`` is older than
-            this are eligible for :meth:`sweep_idle_sessions` to close.
+        idle_ttl_seconds: sessions whose latest heartbeat, or creation time
+            before the first heartbeat, is older than this are eligible for
+            :meth:`sweep_idle_sessions` to expire and close.
             ``None`` disables the idle sweep entirely.
+        reveal_secrets: expose the legacy plaintext SecretNode wire shape for
+            every managed session. Disabled by default.
     """
 
     def __init__(
@@ -83,9 +87,15 @@ class StudioEmbedManager:
         host_external_path: str,
         *,
         idle_ttl_seconds: float | None = _DEFAULT_IDLE_TTL_SECONDS,
+        csrf_protection: bool = True,
+        reveal_secrets: bool = False,
+        request_guard: RequestGuard | None = None,
     ) -> None:
         self.host_external_path = normalize_base_path(host_external_path)
         self.idle_ttl_seconds = idle_ttl_seconds
+        self.csrf_protection = csrf_protection
+        self.reveal_secrets = reveal_secrets
+        self.request_guard = request_guard
         self.app = FastAPI()
         self._sessions: dict[str, tuple[StudioServer, BaseRoute]] = {}
 
@@ -105,7 +115,12 @@ class StudioEmbedManager:
         )
         base_path = f"{self.host_external_path}/s/{session_id}"
         server = StudioServer(
-            session=session, base_path=base_path, session_id=session_id
+            session=session,
+            base_path=base_path,
+            session_id=session_id,
+            csrf_protection=self.csrf_protection,
+            reveal_secrets=self.reveal_secrets,
+            request_guard=self.request_guard,
         )
         self.app.mount(f"/s/{session_id}", server.app)
         route = self.app.router.routes[-1]
@@ -143,21 +158,27 @@ class StudioEmbedManager:
     def sweep_idle_sessions(self) -> None:
         """Close sessions whose heartbeat has gone stale past the idle TTL.
 
-        No-op when ``idle_ttl_seconds`` is `None`. Sessions that have never
-        received a heartbeat (``last_heartbeat_ts == 0.0``) are left alone —
-        mirrors :meth:`StudioServer._check_heartbeat_timeout`'s "still
-        loading" grace behavior.
+        No-op when ``idle_ttl_seconds`` is `None`. Before the first heartbeat,
+        the server's monotonic creation timestamp is the activity baseline.
         """
         if self.idle_ttl_seconds is None:
             return
-        now = time.time()
+        now = time.monotonic()
         stale = [
             session_id
             for session_id, (server, _route) in self._sessions.items()
-            if server.last_heartbeat_ts != 0.0
-            and (now - server.last_heartbeat_ts) > self.idle_ttl_seconds
+            if (
+                now
+                - (
+                    server.last_heartbeat_ts
+                    if server.last_heartbeat_ts is not None
+                    else server.created_at_ts
+                )
+            )
+            > self.idle_ttl_seconds
         ]
         for session_id in stale:
+            self._sessions[session_id][0].expire()
             self.close_session(session_id)
 
 
@@ -166,12 +187,21 @@ def mount_embed_app(
     path: str,
     *,
     idle_ttl_seconds: float | None = _DEFAULT_IDLE_TTL_SECONDS,
+    csrf_protection: bool = True,
+    reveal_secrets: bool = False,
+    request_guard: RequestGuard | None = None,
 ) -> StudioEmbedManager:
     """Mount a :class:`StudioEmbedManager` onto a Starlette-compatible ASGI host."""
     mount = getattr(host_app, "mount", None)
     if mount is None:
         raise TypeError("mount_embed_app requires a host app with mount(path, app)")
     prefix = normalize_base_path(path)
-    manager = StudioEmbedManager(prefix, idle_ttl_seconds=idle_ttl_seconds)
+    manager = StudioEmbedManager(
+        prefix,
+        idle_ttl_seconds=idle_ttl_seconds,
+        csrf_protection=csrf_protection,
+        reveal_secrets=reveal_secrets,
+        request_guard=request_guard,
+    )
     mount(prefix or "/", manager.app)
     return manager

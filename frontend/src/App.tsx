@@ -1,10 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import { useMutationState, useQuery } from "@tanstack/react-query";
 import { Redo2, Undo2 } from "lucide-react";
 
-import { studioUrl } from "@/api/base";
+import { useHeartbeat } from "@/api/heartbeat";
 import { fetchTree } from "@/api/tree";
 import { APPLY_MUTATION_KEY, useApplyMutation } from "@/api/mutations";
+import { useOperationPending } from "@/api/operationCoordinator";
 import {
   useCancelEdit,
   useSubmitTree,
@@ -21,9 +29,26 @@ import { VariantSelector } from "@/components/form/VariantSelector";
 
 type Status = "editing" | "saved" | "cancelled";
 
-const HEARTBEAT_INTERVAL_MS = 10_000;
 const EDITOR_HEADING_ID = "studio-editor-heading";
 const PREVIEW_HEADING_ID = "studio-preview-heading";
+
+function flushFocusedEditor(): void {
+  const activeElement = document.activeElement;
+  if (activeElement instanceof HTMLElement) activeElement.blur();
+}
+
+function actionActivationProps(action: () => void) {
+  return {
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      action();
+    },
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      if (event.detail === 0) action();
+    },
+  };
+}
 
 function submitErrorHeading(errors: SubmitError[]): string {
   const allSaveErrors = errors.every((err) =>
@@ -51,10 +76,12 @@ export default function App() {
   const submit = useSubmitTree();
   const cancel = useCancelEdit();
   const history = useApplyMutation();
+  const operationPending = useOperationPending();
   const [status, setStatus] = useState<Status>("editing");
   const [submitErrors, setSubmitErrors] = useState<SubmitError[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [requiredCursor, setRequiredCursor] = useState(0);
+  const { disconnected } = useHeartbeat(status === "editing");
   const mutationTimes = useMutationState({
     filters: { mutationKey: APPLY_MUTATION_KEY },
     select: (mutation) => ({
@@ -80,21 +107,6 @@ export default function App() {
     [submitErrors, data],
   );
   const missingRequired = data?.missing_required_paths ?? [];
-
-  useEffect(() => {
-    const sendHeartbeat = () => {
-      void fetch(studioUrl("/api/heartbeat"), {
-        method: "GET",
-        cache: "no-store",
-      }).catch(() => {
-        // Submit/cancel can shut down the local server before React unmounts.
-      });
-    };
-
-    void sendHeartbeat();
-    const intervalId = window.setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
-    return () => window.clearInterval(intervalId);
-  }, []);
 
   useEffect(() => {
     if (latestSuccessfulMutationAt <= lastSeenSuccessfulMutationAt.current) return;
@@ -178,6 +190,7 @@ export default function App() {
     : data.schema_name;
 
   const handleSave = () => {
+    flushFocusedEditor();
     setSubmitErrors([]);
     setActionError(null);
     submit.mutate(undefined, {
@@ -224,8 +237,6 @@ export default function App() {
       },
     );
   };
-  const isActionPending = submit.isPending || cancel.isPending || history.isPending;
-
   return (
     <div className="grid min-h-screen grid-cols-1 gap-6 bg-white p-4 font-sans sm:p-6 lg:grid-cols-2 lg:gap-8 lg:p-8">
       <section
@@ -259,41 +270,59 @@ export default function App() {
               </button>
             )}
             <Button
+              type="button"
+              {...actionActivationProps(() =>
+                handleHistoryAction("Undo", "undo"),
+              )}
               variant="outline"
               size="icon"
               aria-label="Undo"
               title="Undo"
-              onClick={() => handleHistoryAction("Undo", "undo")}
-              disabled={isActionPending || !data.history.can_undo}
+              disabled={operationPending || !data.history.can_undo}
             >
               <Undo2 aria-hidden="true" />
             </Button>
             <Button
+              type="button"
+              {...actionActivationProps(() =>
+                handleHistoryAction("Redo", "redo"),
+              )}
               variant="outline"
               size="icon"
               aria-label="Redo"
               title="Redo"
-              onClick={() => handleHistoryAction("Redo", "redo")}
-              disabled={isActionPending || !data.history.can_redo}
+              disabled={operationPending || !data.history.can_redo}
             >
               <Redo2 aria-hidden="true" />
             </Button>
             <Button
+              type="button"
+              {...actionActivationProps(handleCancel)}
               variant="outline"
-              onClick={handleCancel}
-              disabled={isActionPending}
+              disabled={operationPending}
             >
               Cancel
             </Button>
             <Button
-              onClick={handleSave}
-              disabled={isActionPending}
+              type="button"
+              {...actionActivationProps(handleSave)}
+              disabled={operationPending}
             >
               {submit.isPending ? "Saving..." : "Save"}
             </Button>
           </div>
         </header>
         <FormFlagsContext.Provider value={flags}>
+          {disconnected && (
+            <div
+              data-testid="connection-warning"
+              role="alert"
+              aria-atomic="true"
+              className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+            >
+              Connection lost. Reconnecting… Unsaved changes may not reach the server.
+            </div>
+          )}
           {data.variant && <VariantSelector variant={data.variant} />}
           {actionError && (
             <div

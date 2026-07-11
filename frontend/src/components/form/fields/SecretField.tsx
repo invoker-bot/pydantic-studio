@@ -21,14 +21,22 @@ const HEX_RE = /^[0-9a-fA-F]*$/;
 export function SecretField({ node, path }: { node: SecretNodeT; path: string }) {
   const mutation = useApplyMutation();
   const isBytes = node.secret_kind === "bytes";
-  const [local, setLocal] = useState<string>(node.value ?? "");
+  const hidden = node.has_value !== undefined;
+  const configured = node.has_value ?? node.value !== null;
+  const displayedValue = hidden ? "" : (node.value ?? "");
+  const [local, setLocal] = useState<string>(displayedValue);
   const [error, setError] = useState<string | null>(node.error);
   const [revealed, setRevealed] = useState<boolean>(false);
 
   useEffect(() => {
-    setLocal(node.value ?? "");
+    setLocal(hidden ? "" : (node.value ?? ""));
     setError(node.error);
-  }, [node.value, node.error]);
+  }, [hidden, node.value, node.has_value, node.error]);
+
+  const rollback = (cause: unknown) => {
+    setLocal(displayedValue);
+    setError(cause instanceof Error ? cause.message : String(cause));
+  };
 
   return (
     <FieldRow>
@@ -50,17 +58,22 @@ export function SecretField({ node, path }: { node: SecretNodeT; path: string })
           type={revealed ? "text" : "password"}
           className={isBytes ? "font-mono text-sm" : undefined}
           autoComplete="new-password"
-          placeholder={isBytes ? "deadbeef (hex)" : undefined}
+          placeholder={hidden && configured ? "configured" : isBytes ? "deadbeef (hex)" : undefined}
           value={local}
           onChange={(e) => {
             setLocal(e.target.value);
             clearFieldError(error, setError);
           }}
-          onBlur={() => {
-            if (local === (node.value ?? "")) return;
+          onBlur={(event) => {
+            const target = event.relatedTarget as HTMLElement | null;
+            if (target?.dataset.secretClear === path) return;
             let value = local;
             if (isBytes) {
               value = local.replace(/\s+/g, "");
+              if (hidden && value === "") {
+                setLocal("");
+                return;
+              }
               if (value !== "" && !HEX_RE.test(value)) {
                 setError(`'${local}' is not valid hex`);
                 return;
@@ -70,13 +83,15 @@ export function SecretField({ node, path }: { node: SecretNodeT; path: string })
                 return;
               }
             }
+            if (hidden && value === "") return;
+            if (!hidden && value === (node.value ?? "")) return;
             mutation.mutate(
               { op: "set_value", path, value },
               {
-                onError: (e) => {
-                  setLocal(node.value ?? "");
-                  setError(e instanceof Error ? e.message : String(e));
+                onSuccess: () => {
+                  if (hidden) setLocal("");
                 },
+                onError: rollback,
               },
             );
           }}
@@ -90,6 +105,28 @@ export function SecretField({ node, path }: { node: SecretNodeT; path: string })
           onClick={() => setRevealed((v) => !v)}
         >
           {revealed ? "hide" : "show"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`clear ${node.name}`}
+          data-secret-clear={path}
+          disabled={!configured || mutation.isPending}
+          onClick={() => {
+            mutation.mutate(
+              { op: "set_value", path, value: "" },
+              {
+                onSuccess: () => {
+                  setLocal("");
+                  setError(null);
+                },
+                onError: rollback,
+              },
+            );
+          }}
+        >
+          clear
         </Button>
       </div>
       <FieldError message={error} path={path} />

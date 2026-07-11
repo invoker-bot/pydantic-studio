@@ -8,6 +8,28 @@ from pydantic_studio import build_form_tree
 from tests.fixtures.schemas import Server
 
 
+def test_index_injects_unique_csrf_token_into_runtime_config() -> None:
+    import json
+    import re
+
+    from pydantic_studio.renderers.html import StudioServer
+
+    servers = [StudioServer(tree=build_form_tree(Server)) for _ in range(2)]
+    tokens: list[str] = []
+    for server in servers:
+        response = TestClient(server.app).get("/")
+        match = re.search(
+            r"window\.__PYDANTIC_STUDIO__ = (?P<config>\{.*?\});",
+            response.text,
+        )
+        assert match is not None
+        config = json.loads(match.group("config"))
+        assert config["csrfToken"] == server.csrf_token
+        tokens.append(config["csrfToken"])
+
+    assert tokens[0] != tokens[1]
+
+
 def test_index_route_serves_spa_shell() -> None:
     """`/` must serve the React SPA's index.html, not the legacy Jinja page.
 
@@ -86,7 +108,10 @@ def test_index_injects_runtime_base_path_for_mounted_app() -> None:
     response = client.get("/")
     assert response.status_code == 200
     text = response.text
-    assert 'window.__PYDANTIC_STUDIO__ = {"basePath": "/studio"};' in text
+    assert (
+        'window.__PYDANTIC_STUDIO__ = {"basePath": "/studio", '
+        f'"csrfToken": "{studio_server.csrf_token}"}};'
+    ) in text
     assert 'src="/studio/static/dist/assets/index-' in text
     assert 'href="/studio/static/dist/assets/index-' in text
 
@@ -109,7 +134,8 @@ def test_index_embeds_base_path_config_without_html_entity_mangling() -> None:
 
     assert config_script == (
         'window.__PYDANTIC_STUDIO__ = {"basePath": '
-        '"/studio/\\u003ctenant\\u003e\\u0026region"};'
+        '"/studio/\\u003ctenant\\u003e\\u0026region", '
+        f'"csrfToken": "{studio_server.csrf_token}"}};'
     )
     assert "&lt;tenant&gt;" not in config_script
 
@@ -141,8 +167,8 @@ def test_base_path_normalization() -> None:
     assert normalize_base_path("/studio/") == "/studio"
 
 
-def test_heartbeat_timeout_marks_cancelled() -> None:
-    """If too much time passes since the last heartbeat, server marks cancelled."""
+def test_heartbeat_timeout_marks_cancelled_before_first_heartbeat() -> None:
+    """Creation time is the activity baseline before the first heartbeat."""
     import time
 
     from pydantic_studio.renderers.html import StudioServer
@@ -153,10 +179,10 @@ def test_heartbeat_timeout_marks_cancelled() -> None:
         save_path=None,
         heartbeat_timeout_seconds=0.1,
     )
-    studio_server.last_heartbeat_ts = time.time()
-    time.sleep(0.15)
+    studio_server.created_at_ts = time.monotonic() - 1.0
     studio_server._check_heartbeat_timeout()
     assert studio_server.cancelled is True
+    assert studio_server.expired is True
 
 
 def test_heartbeat_timeout_cancels_session() -> None:
@@ -170,8 +196,7 @@ def test_heartbeat_timeout_cancels_session() -> None:
         save_path=None,
         heartbeat_timeout_seconds=0.1,
     )
-    studio_server.last_heartbeat_ts = time.time()
-    time.sleep(0.15)
+    studio_server.last_heartbeat_ts = time.monotonic() - 1.0
     studio_server._check_heartbeat_timeout()
     assert studio_server.session.cancelled is True
     assert studio_server.cancelled is True
@@ -188,6 +213,64 @@ def test_heartbeat_recent_does_not_cancel() -> None:
         save_path=None,
         heartbeat_timeout_seconds=10.0,
     )
-    studio_server.last_heartbeat_ts = time.time()
+    studio_server.last_heartbeat_ts = time.monotonic()
     studio_server._check_heartbeat_timeout()
     assert studio_server.cancelled is False
+
+
+def test_heartbeat_records_monotonic_activity_timestamp() -> None:
+    import time
+
+    from pydantic_studio.renderers.html import StudioServer
+
+    server = StudioServer(tree=build_form_tree(Server), save_path=None)
+    before = time.monotonic()
+    server.record_heartbeat()
+    after = time.monotonic()
+
+    assert server.last_heartbeat_ts is not None
+    assert before <= server.last_heartbeat_ts <= after
+
+
+def test_default_heartbeat_timeout_is_five_minutes() -> None:
+    import inspect
+
+    from pydantic_studio.renderers.html.server import (
+        StudioServer,
+        mount_html_app,
+        run_html_app,
+    )
+
+    for callable_ in (StudioServer, mount_html_app, run_html_app):
+        parameter = inspect.signature(callable_).parameters[
+            "heartbeat_timeout_seconds"
+        ]
+        assert parameter.default == 300.0
+
+
+def test_vite_dev_backend_explicitly_uses_local_legacy_csrf_mode(
+    monkeypatch,
+) -> None:
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).parents[2] / "frontend" / "scripts" / "dev-backend.py"
+    spec = importlib.util.spec_from_file_location("pydantic_studio_dev_backend", script)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    captured: dict[str, object] = {}
+
+    class FakeServer:
+        app = object()
+
+        def __init__(self, **kwargs) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(module, "StudioServer", FakeServer)
+    monkeypatch.setattr(module.uvicorn, "run", lambda *_args, **_kwargs: None)
+
+    module.main()
+
+    assert captured["csrf_protection"] is False

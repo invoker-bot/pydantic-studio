@@ -103,13 +103,15 @@ def test_container_constraint_controls_disable_at_boundaries(page: Page) -> None
         expect(page.get_by_role("button", name="remove entry one")).to_be_disabled()
 
         env_add.click()
+        page.get_by_label("new env key").fill("two")
+        page.get_by_role("button", name="confirm add env entry").click()
 
         expect(page.get_by_text("2 entries")).to_be_visible(timeout=5000)
         expect(env_add).to_be_disabled()
         expect(page.get_by_role("button", name="remove entry one")).to_be_enabled()
 
 
-def test_sequence_add_race_announces_rejected_length_mutation(page: Page) -> None:
+def test_sequence_add_double_click_stops_at_max_length(page: Page) -> None:
     with _serve_tree(_SingleTagLimitSchema) as base_url:
         page.goto(f"{base_url}/")
         expect(page.get_by_role("heading", name="_SingleTagLimitSchema")).to_be_visible(
@@ -119,11 +121,9 @@ def test_sequence_add_race_announces_rejected_length_mutation(page: Page) -> Non
         add_button = page.get_by_role("button", name="add tags item")
         add_button.dblclick()
 
-        alert = page.get_by_role("alert")
-        expect(alert).to_contain_text("length must be <= 1", timeout=5000)
-        describedby = add_button.get_attribute("aria-describedby")
-        assert describedby is not None
-        expect(page.locator(f'[id="{describedby}"]')).to_have_attribute("role", "alert")
+        expect(page.get_by_text("1 item")).to_be_visible(timeout=5000)
+        expect(add_button).to_be_disabled()
+        expect(page.get_by_role("alert")).to_have_count(0)
 
 
 def test_mapping_add_race_announces_rejected_length_mutation(page: Page) -> None:
@@ -133,11 +133,17 @@ def test_mapping_add_race_announces_rejected_length_mutation(page: Page) -> None
             timeout=5000
         )
 
-        add_button = page.get_by_role("button", name="add env entry")
-        add_button.dblclick()
+        add_button = page.get_by_role("button", name="add env entry", exact=True)
+        add_button.click()
+        page.get_by_label("new env key").fill("only")
+        confirm = page.get_by_role("button", name="confirm add env entry")
+        confirm.evaluate("element => { element.click(); element.click(); }")
 
         alert = page.get_by_role("alert")
         expect(alert).to_contain_text("length must be <= 1", timeout=5000)
+        expect(page.get_by_text("1 entry")).to_be_visible()
         describedby = add_button.get_attribute("aria-describedby")
         assert describedby is not None
-        expect(page.locator(f'[id="{describedby}"]')).to_have_attribute("role", "alert")
+        expect(page.locator(f'[id="{describedby}"]')).to_have_attribute(
+            "role", "alert"
+        )

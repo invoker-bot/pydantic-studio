@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 from pydantic import (
@@ -30,6 +31,11 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
     from pydantic_studio.types.registry import Registry
+
+
+@dataclass(frozen=True, slots=True)
+class _DefaultDerivedModel:
+    value: Any
 
 
 def _is_root_model(model_type: type[BaseModel]) -> bool:
@@ -246,8 +252,16 @@ class GroupBuilder:
         # ``model_dump(mode="python")`` still applies field serializers,
         # which would turn runtime values back into output wire values
         # before node construction.
+        default_derived_seed = isinstance(existing, _DefaultDerivedModel)
         explicit_null_seed = existing is EXPLICIT_NULL
-        if explicit_null_seed:
+        seed_from_existing = (
+            existing is not None
+            and not explicit_null_seed
+            and not default_derived_seed
+        )
+        if default_derived_seed:
+            seed = existing.value
+        elif explicit_null_seed:
             seed = None
         elif existing is not None:
             seed = existing
@@ -255,12 +269,11 @@ class GroupBuilder:
             seed = field_default(field_info)
         validator_fields: set[str] = (
             _field_validator_fields(model_type)
-            if existing is not None and not explicit_null_seed
+            if seed_from_existing
             else set()
         )
         has_model_validators = (
-            existing is not None
-            and not explicit_null_seed
+            seed_from_existing
             and _has_model_validators(model_type)
         )
         prevalidated_seed: BaseModel | None = None
@@ -322,6 +335,9 @@ class GroupBuilder:
                 validated_seed,
             )
 
+        provided_model_fields = None
+        if isinstance(seed, BaseModel):
+            provided_model_fields = seed.model_fields_set if seed_from_existing else set()
         children: list[Any] = []
         for fname, finfo in model_type.model_fields.items():
             child_type = finfo.annotation
@@ -334,18 +350,29 @@ class GroupBuilder:
                 finfo,
             )
             child_existing = input_value_or_missing_for_field(existing_dict, fname, finfo)
-            explicit_null = child_existing is None
-            if is_missing_input_value(child_existing):
+            input_missing = is_missing_input_value(child_existing)
+            field_was_provided = not input_missing
+            if provided_model_fields is not None:
+                field_was_provided = fname in provided_model_fields
+            model_field_was_omitted = (
+                provided_model_fields is not None and not field_was_provided
+            )
+            if input_missing:
                 child_existing = None
-            parsed_by_model = validated_seed is not None and fname in validator_fields
+            parsed_by_model = (
+                not model_field_was_omitted
+                and validated_seed is not None
+                and fname in validator_fields
+            )
             if parsed_by_model:
                 child_existing = getattr(validated_seed, fname)
-                explicit_null = child_existing is None
             else:
                 child_existing = parse_existing_if_transforming(finfo, child_existing)
+            if model_field_was_omitted and isinstance(child_builder, GroupBuilder):
+                child_existing = _DefaultDerivedModel(child_existing)
             child = child_builder.build(child_type, finfo, child_existing)
             child.nullable = _field_allows_none(finfo)
-            if explicit_null:
+            if field_was_provided and child_existing is None:
                 _mark_explicit_null(child)
             # The child builder uses ``field_info.alias`` (or "<unnamed>") as a
             # placeholder; overwrite with the real field-attribute name from

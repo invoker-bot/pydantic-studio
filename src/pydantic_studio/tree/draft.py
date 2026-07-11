@@ -10,10 +10,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pydantic_studio._atomic import atomic_open
+
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from pydantic_studio.tree.nodes import FormTree
+    from pydantic_studio.types.registry import Registry
 
 DRAFT_FILENAME = ".pydantic-studio.draft.json"
 
@@ -23,29 +26,25 @@ def save_draft(tree: FormTree, path: str | Path) -> None:
 
     Atomic via temp file + rename. Excludes schema_class (re-bound on load).
     """
-    import os
-    import tempfile
-
     from pydantic_studio.tree.nodes import ANY_SNAPSHOT_CONTEXT_KEY
 
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = tree.model_dump_json(
         exclude={"schema_class"},
         context={ANY_SNAPSHOT_CONTEXT_KEY: True},
     ).encode("utf-8")
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-draft-", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
-        os.replace(tmp, path)
-    except Exception:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with atomic_open(path, prefix=".tmp-draft-", mode="wb") as handle:
+        handle.write(payload)
 
 
-def load_draft(path: str | Path, schema: type[BaseModel]) -> FormTree:
+def load_draft(
+    path: str | Path,
+    schema: type[BaseModel],
+    *,
+    registry: Registry | None = None,
+) -> FormTree:
     """Load a previously saved draft, re-binding ``schema_class``."""
+    from pydantic_studio.tree.builder import default_registry
     from pydantic_studio.tree.nodes import (
         ANY_SNAPSHOT_CONTEXT_KEY,
         SCHEMA_CLASS_LOOKUP_CONTEXT_KEY,
@@ -54,13 +53,16 @@ def load_draft(path: str | Path, schema: type[BaseModel]) -> FormTree:
     )
 
     raw = Path(path).read_bytes()
-    return FormTree.model_validate_json(
+    tree = FormTree.model_validate_json(
         raw,
         context={
             "schema_class": schema,
             ANY_SNAPSHOT_CONTEXT_KEY: True,
             SCHEMA_CLASS_LOOKUP_CONTEXT_KEY: schema_class_lookup_context(schema),
         },
+    )
+    return tree.bind_registry(
+        registry if registry is not None else default_registry()
     )
 
 

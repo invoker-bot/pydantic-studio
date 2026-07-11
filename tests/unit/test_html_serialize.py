@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
+import pytest
 from pydantic import (
     AliasChoices,
     AliasPath,
@@ -12,17 +14,31 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    SecretBytes,
+    SecretStr,
+    create_model,
     field_validator,
     model_validator,
 )
+from pydantic.fields import FieldInfo  # noqa: TC002
 
-from pydantic_studio import build_form_tree, load_yaml
+from pydantic_studio import (
+    build_form_tree,
+    default_registry,
+    load_yaml,
+    reset_default_registry,
+)
 from pydantic_studio.renderers.html.serialize import (
     dispatch_mutation,
     tree_to_json,
     validation_envelope,
 )
+from pydantic_studio.tree.nodes import IntNode, StringNode
 from pydantic_studio.tree.snapshots import draft_load, draft_save
+from pydantic_studio.types.models import GroupBuilder
+from pydantic_studio.types.registry import Registry
+from pydantic_studio.types.sequences import ListBuilder
+from pydantic_studio.types.utils import field_default
 from pydantic_studio.variants import VariantRegistry, VariantSpec, build_variant_form_tree
 from tests.fixtures.schemas import WithColor
 
@@ -41,6 +57,19 @@ class _Outer(BaseModel):
     primary: _Inner
     tags: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
+
+
+class _SecretGroup(BaseModel):
+    token: SecretStr = SecretStr("nested-default")
+
+
+class _SecretWireSchema(BaseModel):
+    direct: SecretStr = SecretStr("direct-default")
+    nested: _SecretGroup = Field(default_factory=_SecretGroup)
+    items: list[SecretStr] = Field(default_factory=list)
+    mapping: dict[SecretStr, SecretBytes] = Field(default_factory=dict)
+    selected: SecretStr | int = 0
+    payload: Any = None
 
 
 class _OptionalOuter(BaseModel):
@@ -76,6 +105,45 @@ class _WithIntList(BaseModel):
     counts: list[int] = Field(default_factory=list)
 
 
+class _HtmlCode:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _HtmlCode) and other.value == self.value
+
+
+class _WithHtmlCodes(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    codes: list[_HtmlCode] = Field(default_factory=list)
+
+
+class _HtmlCodeBuilder:
+    def matches(self, type_: type) -> bool:
+        return type_ is _HtmlCode
+
+    def build(self, type_: type, field_info: FieldInfo, existing: Any) -> IntNode:
+        default = field_default(field_info)
+        value = existing.value if isinstance(existing, _HtmlCode) else existing
+        return IntNode(
+            name=field_info.alias or "<unnamed>",
+            description=field_info.description,
+            required=field_info.is_required(),
+            value=value if value is not None else default,
+            default=default,
+            target_type_name=f"{_HtmlCode.__module__}.{_HtmlCode.__name__}",
+        )
+
+
+def _html_code_registry() -> Registry:
+    registry = Registry()
+    registry.register(_HtmlCodeBuilder())
+    registry.register(ListBuilder(registry))
+    registry.register(GroupBuilder(registry))
+    return registry
+
+
 class _WithIntMatrix(BaseModel):
     matrix: list[list[int]] = Field(default_factory=list)
 
@@ -86,6 +154,42 @@ class _WithDict(BaseModel):
 
 class _WithIntDict(BaseModel):
     ports: dict[int, str] = Field(default_factory=dict)
+
+
+_UNSAFE_LITERAL_KEY = 9_007_199_254_740_993
+
+
+class _WithUnsafeLiteralKeyDict(BaseModel):
+    values: dict[Literal[_UNSAFE_LITERAL_KEY, "9007199254740993"], str] = Field(
+        default_factory=dict
+    )
+
+
+class _WithUuidDict(BaseModel):
+    labels: dict[UUID, str] = Field(default_factory=dict)
+
+
+class _WithNestedUuidDict(BaseModel):
+    payload: list[dict[str, str | dict[UUID, str]]] = Field(
+        default_factory=lambda: [{"nested": {}}]
+    )
+
+
+_TREE_REGISTRY_UUID_PATTERN = "^tree-registry-uuid$"
+
+
+class _PatternedUuidBuilder:
+    def matches(self, type_: type) -> bool:
+        return type_ is UUID
+
+    def build(self, type_: type, field_info: FieldInfo, existing: Any) -> StringNode:
+        return StringNode(
+            name=field_info.alias or "<unnamed>",
+            description=field_info.description,
+            required=field_info.is_required(),
+            value=str(existing) if existing is not None else None,
+            pattern=_TREE_REGISTRY_UUID_PATTERN,
+        )
 
 
 class _BigIntHolder(BaseModel):
@@ -315,6 +419,77 @@ def test_tree_to_json_returns_schema_name_and_root() -> None:
     assert field_kinds == {"name": "string", "workers": "int"}
 
 
+def test_tree_to_json_redacts_secret_values_and_defaults_by_default() -> None:
+    any_secret_shape = {
+        "kind": "secret",
+        "value": "any-value-must-survive",
+        "default": "any-default-must-survive",
+    }
+    tree = build_form_tree(
+        _SecretWireSchema,
+        existing={
+            "direct": SecretStr("direct-value"),
+            "nested": {"token": SecretStr("nested-value")},
+            "items": [SecretStr("sequence-value")],
+            "mapping": {
+                SecretStr("mapping-key-value"): SecretBytes(b"mapping-value")
+            },
+            "selected": SecretStr("union-value"),
+            "payload": any_secret_shape,
+        },
+    )
+
+    data = tree_to_json(tree)
+    fields = {field["name"]: field for field in data["root"]["fields"]}
+    secret_nodes = [
+        fields["direct"],
+        fields["nested"]["fields"][0],
+        fields["items"]["items"][0],
+        fields["mapping"]["entries"][0][0],
+        fields["mapping"]["entries"][0][1],
+        fields["selected"]["selected"],
+    ]
+
+    assert all(node["value"] is None for node in secret_nodes)
+    assert all(node["default"] is None for node in secret_nodes)
+    assert all(node["has_value"] is True for node in secret_nodes)
+    assert fields["payload"]["value"] == any_secret_shape
+    for plaintext in (
+        "direct-value",
+        "direct-default",
+        "nested-value",
+        "nested-default",
+        "sequence-value",
+        "mapping-key-value",
+        b"mapping-value".hex(),
+        "union-value",
+    ):
+        assert plaintext not in json.dumps(data)
+
+
+def test_tree_to_json_reveal_secrets_restores_legacy_secret_shape() -> None:
+    tree = build_form_tree(
+        _SecretWireSchema,
+        existing={"direct": SecretStr("direct-value")},
+    )
+
+    data = tree_to_json(tree, reveal_secrets=True)
+    direct = next(field for field in data["root"]["fields"] if field["name"] == "direct")
+
+    assert direct == {
+        "name": "direct",
+        "description": None,
+        "required": False,
+        "error": None,
+        "kind": "secret",
+        "value": "direct-value",
+        "default": "direct-default",
+        "secret_kind": "str",
+        "target_type_name": "pydantic.types.SecretStr",
+    }
+    assert "has_value" not in direct
+
+
 def test_tree_to_json_excludes_internal_formtree_fields_and_keeps_group_state() -> None:
     tree = build_form_tree(_Outer)
     # Seed a snapshot so we can verify it's stripped.
@@ -503,6 +678,107 @@ def test_tree_to_json_mapping_renders_as_mapping_node_with_entries() -> None:
     assert env["kind"] == "mapping"
     pairs = [(k["value"], v["value"]) for k, v in env["entries"]]
     assert pairs == [("TZ", "UTC"), ("LOG", "info")]
+
+
+def test_tree_to_json_includes_non_stateful_mapping_key_descriptor() -> None:
+    tree = build_form_tree(_WithUuidDict)
+    before = tree.model_dump_json(exclude={"schema_class"})
+    cursor = tree.cursor
+
+    data = tree_to_json(tree)
+
+    labels = next(field for field in data["root"]["fields"] if field["name"] == "labels")
+    descriptor = labels["key_descriptor"]
+    assert labels["entries"] == []
+    assert labels["key_descriptor_error"] is None
+    assert descriptor["kind"] == "uuid"
+    assert descriptor["name"] == "key"
+    assert "nullable" not in descriptor
+    assert "emit_null" not in descriptor
+    assert "validation_input_path" not in descriptor
+    assert tree.snapshots == []
+    assert tree.cursor == cursor
+    assert tree.model_dump_json(exclude={"schema_class"}) == before
+    assert "key_descriptor" not in before
+
+
+@pytest.mark.parametrize(
+    ("secret_type", "secret_default", "wire_value"),
+    [
+        (SecretStr, SecretStr("descriptor-secret"), "descriptor-secret"),
+        (
+            SecretBytes,
+            SecretBytes(b"descriptor-secret-bytes"),
+            b"descriptor-secret-bytes".hex(),
+        ),
+    ],
+    ids=("str", "bytes"),
+)
+def test_tree_to_json_redacts_secret_mapping_key_descriptor_default(
+    secret_type: type,
+    secret_default: SecretStr | SecretBytes,
+    wire_value: str,
+) -> None:
+    from pydantic.warnings import UnsupportedFieldAttributeWarning
+
+    key_type = Annotated[secret_type, Field(default=secret_default)]
+    with pytest.warns(UnsupportedFieldAttributeWarning, match="default"):
+        secret_key_mapping = create_model(
+            "SecretKeyMapping",
+            values=(dict[key_type, str], Field(default_factory=dict)),
+        )
+
+    tree = build_form_tree(secret_key_mapping)
+    data = tree_to_json(tree)
+    values = data["root"]["fields"][0]
+    descriptor = values["key_descriptor"]
+
+    assert descriptor["kind"] == "secret"
+    assert descriptor["value"] is None
+    assert descriptor["default"] is None
+    assert descriptor["has_value"] is True
+    assert wire_value not in json.dumps(data)
+
+    legacy = tree_to_json(tree, reveal_secrets=True)["root"]["fields"][0][
+        "key_descriptor"
+    ]
+    assert legacy["value"] == wire_value
+    assert legacy["default"] == wire_value
+    assert "has_value" not in legacy
+
+
+def test_mapping_key_descriptor_uses_tree_registry() -> None:
+    registry = default_registry()
+    registry.register(_PatternedUuidBuilder())
+    try:
+        tree = build_form_tree(_WithUuidDict, registry=registry)
+        assert tree.registry is registry
+        reset_default_registry()
+
+        data = tree_to_json(tree)
+
+        labels = next(
+            field for field in data["root"]["fields"] if field["name"] == "labels"
+        )
+        descriptor = labels["key_descriptor"]
+        assert descriptor["kind"] == "string"
+        assert descriptor["pattern"] == _TREE_REGISTRY_UUID_PATTERN
+        assert tree.snapshots == []
+    finally:
+        reset_default_registry()
+
+
+def test_tree_to_json_adds_mapping_key_descriptor_through_nested_containers() -> None:
+    tree = build_form_tree(_WithNestedUuidDict)
+
+    data = tree_to_json(tree)
+
+    payload = next(field for field in data["root"]["fields"] if field["name"] == "payload")
+    outer_mapping = payload["items"][0]
+    assert outer_mapping["key_descriptor"]["kind"] == "string"
+    inner_mapping = outer_mapping["entries"][0][1]["selected"]
+    assert inner_mapping["kind"] == "mapping"
+    assert inner_mapping["key_descriptor"]["kind"] == "uuid"
 
 
 def test_tree_to_json_load_yaml_enum_value_matches_choice_name(tmp_path) -> None:
@@ -1114,6 +1390,31 @@ def test_dispatch_add_item_coerces_typed_value() -> None:
     assert values == [1, 2]
 
 
+def test_dispatch_add_item_uses_bound_registry_for_custom_scalar_coercion() -> None:
+    registry = _html_code_registry()
+    tree = build_form_tree(_WithHtmlCodes, registry=registry)
+
+    result = dispatch_mutation(
+        tree, {"op": "add_item", "path": "codes", "value": "5"}
+    )
+
+    assert result.ok, result.errors
+    assert tree.to_instance().codes == [_HtmlCode(5)]
+    assert tree.registry is registry
+
+    failed_registry = _html_code_registry()
+    failed_tree = build_form_tree(_WithHtmlCodes, registry=failed_registry)
+    failed_result = dispatch_mutation(
+        failed_tree,
+        {"op": "add_item", "path": "codes", "value": "not-an-integer"},
+    )
+
+    assert failed_result.ok is False
+    assert failed_tree.to_instance().codes == []
+    assert failed_tree.snapshots == []
+    assert failed_tree.registry is failed_registry
+
+
 def test_dispatch_add_item_coerces_nested_sequence_seed_values() -> None:
     tree = build_form_tree(_WithIntMatrix)
 
@@ -1512,6 +1813,65 @@ def test_dispatch_add_entry_coerces_typed_mapping_key() -> None:
     assert pairs == [(8080, None)]
 
 
+def test_dispatch_add_entry_decodes_literal_key_choice_index() -> None:
+    tree = build_form_tree(_WithUnsafeLiteralKeyDict)
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "add_entry",
+            "path": "values",
+            "key": "9007199254740993",
+            "key_choice_index": 0,
+        },
+    )
+
+    assert result.ok is True
+    key, _value = tree.root.find("values").entries[0]
+    assert key.value == _UNSAFE_LITERAL_KEY
+    assert type(key.value) is int
+
+
+@pytest.mark.parametrize("choice_index", [True, -1, 2])
+def test_dispatch_add_entry_ignores_invalid_literal_key_choice_index(
+    choice_index: bool | int,
+) -> None:
+    tree = build_form_tree(_WithUnsafeLiteralKeyDict)
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "add_entry",
+            "path": "values",
+            "key": "9007199254740993",
+            "key_choice_index": choice_index,
+        },
+    )
+
+    assert result.ok is True
+    key, _value = tree.root.find("values").entries[0]
+    assert key.value == "9007199254740993"
+    assert type(key.value) is str
+
+
+def test_dispatch_add_entry_ignores_choice_index_for_non_literal_key_node() -> None:
+    tree = build_form_tree(_WithDict)
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "add_entry",
+            "path": "env",
+            "key": "LOG",
+            "key_choice_index": 0,
+        },
+    )
+
+    assert result.ok is True
+    key, _value = tree.root.find("env").entries[0]
+    assert key.value == "LOG"
+
+
 def test_dispatch_add_entry_coerces_structured_mapping_key() -> None:
     tree = build_form_tree(_WithTupleKeyDict)
 
@@ -1579,6 +1939,30 @@ def test_dispatch_rename_key_coerces_typed_mapping_key() -> None:
     assert result.ok is True
     pairs = [(k.value, v.value) for k, v in tree.root.find("ports").entries]
     assert pairs == [(443, "http")]
+
+
+def test_dispatch_rename_key_decodes_literal_key_choice_index() -> None:
+    tree = build_form_tree(
+        _WithUnsafeLiteralKeyDict,
+        existing={"values": {"9007199254740993": "value"}},
+    )
+
+    result = dispatch_mutation(
+        tree,
+        {
+            "op": "rename_key",
+            "path": "values",
+            "index": 0,
+            "new_key": "9007199254740993",
+            "new_key_choice_index": 0,
+        },
+    )
+
+    assert result.ok is True
+    key, value = tree.root.find("values").entries[0]
+    assert key.value == _UNSAFE_LITERAL_KEY
+    assert type(key.value) is int
+    assert value.value == "value"
 
 
 def test_dispatch_rename_key_coerces_structured_mapping_key() -> None:
@@ -2521,6 +2905,22 @@ def test_dispatch_set_value_secret_bytes_coerces_hex_string() -> None:
     )
     assert result.ok is True
     assert tree.root.find("key").value == b"\xde\xad\xbe\xef"
+
+
+def test_dispatch_set_value_secret_bytes_coerces_explicit_clear_to_empty_bytes() -> None:
+    from pydantic import BaseModel, SecretBytes
+
+    class M(BaseModel):
+        key: SecretBytes = SecretBytes(b"configured")
+
+    tree = build_form_tree(M, existing={"key": SecretBytes(b"configured")})
+    result = dispatch_mutation(
+        tree, {"op": "set_value", "path": "key", "value": ""}
+    )
+
+    assert result.ok is True
+    assert tree.root.find("key").value == b""
+    assert tree_to_json(tree)["root"]["fields"][0]["has_value"] is False
 
 
 def test_dispatch_set_value_secret_str_passes_through_unchanged() -> None:

@@ -166,3 +166,26 @@ def test_none_only_annotation_builds_and_resolves_none() -> None:
 
     tree = build_form_tree(HostMarker)
     assert tree.to_instance().marker is None
+
+    explicit_tree = build_form_tree(HostMarker, existing={"marker": None})
+    explicit_marker = explicit_tree.root.find("marker")
+    assert explicit_marker is not None
+    assert explicit_marker.emit_null is True
+
+
+def test_none_only_annotation_rejects_non_none_without_mutating() -> None:
+    class HostMarker(BaseModel):
+        marker: None = None
+
+    tree = build_form_tree(HostMarker)
+    before = tree.to_python()
+    marker = tree.root.find("marker")
+    assert marker is not None
+    assert marker.emit_null is False
+
+    result = tree.set_value("marker", "not-null")
+
+    assert result.ok is False
+    assert tree.to_python() == before
+    assert marker.value is None
+    assert tree.snapshots == []

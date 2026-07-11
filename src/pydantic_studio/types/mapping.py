@@ -28,7 +28,8 @@ class DictBuilder:
         self._registry = registry
 
     def matches(self, type_: type) -> bool:
-        return get_origin(strip_annotated(type_)) in {
+        unwrapped = strip_annotated(type_)
+        return unwrapped is dict or get_origin(unwrapped) in {
             dict,
             Counter,
             OrderedDict,
@@ -41,8 +42,11 @@ class DictBuilder:
         unwrapped = strip_annotated(type_)
         origin = get_origin(unwrapped)
         args = get_args(unwrapped)
-        key_type = args[0] if len(args) >= 1 else str
-        value_type = int if origin is Counter else args[1] if len(args) >= 2 else str
+        fallback_type: Any = Any if unwrapped is dict else str
+        key_type: Any = args[0] if len(args) >= 1 else fallback_type
+        value_type: Any = (
+            int if origin is Counter else args[1] if len(args) >= 2 else fallback_type
+        )
         c = extract_constraints(field_info)
 
         entries: list[tuple[Any, Any]] = []
