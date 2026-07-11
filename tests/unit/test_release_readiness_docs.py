@@ -188,6 +188,12 @@ def test_status_documents_name_current_project_version(
     assert expected_template.format(version=_project_version()) in text
 
 
+def test_runtime_version_matches_current_project_version() -> None:
+    import pydantic_studio
+
+    assert pydantic_studio.__version__ == _project_version()
+
+
 def test_agent_guide_uses_format_dispatch_save_guidance() -> None:
     text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
 

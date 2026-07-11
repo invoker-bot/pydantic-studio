@@ -2,6 +2,23 @@
 
 All notable user-facing changes are recorded here.
 
+## 0.5.3 - Alpha
+
+- Makes tree mutations, snapshots, and JSON/YAML/TOML writes atomic. Persistence
+  now rejects tuple mapping keys only when their exact key identity and value
+  cannot be recovered, while preserving reversible serializers, validators,
+  excluded fields, and supported core-schema container wrappers.
+- Hardens the React-backed web editor with ordered mutations, typed mapping-key
+  drafts, heartbeat recovery, CSRF checks, and secret-redacted browser payloads.
+- Makes releases reproducible and retryable with a tracked universal `uv.lock`,
+  a Python 3.11 lowest-direct dependency lane, verified Action SHA pins,
+  Dependabot coverage, and independent registry publisher failures.
+- Corrects the supported dependency floors to Pydantic 2.12, Typer 0.19, and
+  Textual 7.0, replacing version ranges that failed the real lowest-version
+  suite.
+- Adds a manual, non-gating 100/1,000/5,000-field scale baseline for mutation,
+  browser payload, preview, and snapshot measurements.
+
 ## 0.5.2 - Alpha
 
 - Fixes `FormTree.select_root_variant` running full model validation when the
