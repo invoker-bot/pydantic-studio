@@ -139,16 +139,13 @@ def _raw_python_state(
             annotation=selected_annotation,
             allow_node_fallback=allow_node_fallback,
         )
-    if (
+    if allow_node_fallback and isinstance(node, MappingNode | SequenceNode):
+        value = node.to_python()
+    elif (
         (isinstance(node, MappingNode) and not isinstance(value, Mapping))
         or (isinstance(node, SequenceNode) and not _is_supported_sequence(value))
     ) and isinstance(annotation, type):
-        unwrapped = _strip_or_unwrap_existing(value, annotation)
-        value = (
-            node.to_python()
-            if unwrapped is None and allow_node_fallback and value is not None
-            else unwrapped
-        )
+        value = _strip_or_unwrap_existing(value, annotation)
 
     if isinstance(value, Mapping):
         mapping_node = node if isinstance(node, MappingNode) else None

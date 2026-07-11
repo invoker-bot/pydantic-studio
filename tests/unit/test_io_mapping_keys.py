@@ -263,6 +263,36 @@ class UnserializedTupleMappingListWrapper:
         return cls(handler(value))
 
 
+class DroppingTupleMappingWrapper:
+    def __init__(self, mapping: dict[tuple[int, int], str]) -> None:
+        self.mapping = dict(mapping)
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls,
+        _source: object,
+        _handler: GetCoreSchemaHandler,
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_wrap_validator_function(
+            cls._validate,
+            core_schema.dict_schema(
+                core_schema.tuple_schema(
+                    [core_schema.int_schema(), core_schema.int_schema()],
+                ),
+                core_schema.str_schema(),
+            ),
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                lambda _value: {},
+            ),
+        )
+
+    @classmethod
+    def _validate(cls, value: object, handler: Any) -> DroppingTupleMappingWrapper:
+        if isinstance(value, cls):
+            return value
+        return cls(handler(value))
+
+
 class WrappedTupleMappingConfig(BaseModel):
     routes: TupleMappingWrapper
 
@@ -277,6 +307,10 @@ class UnserializedWrappedTupleMappingConfig(BaseModel):
 
 class UnserializedWrappedTupleMappingListConfig(BaseModel):
     routes: UnserializedTupleMappingListWrapper
+
+
+class DroppingWrappedTupleMappingConfig(BaseModel):
+    routes: DroppingTupleMappingWrapper
 
 
 @pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
@@ -506,6 +540,23 @@ def test_save_rejects_tuple_mapping_in_unserialized_core_schema_list_wrapper(
         ValueError,
         match=r"routes\[0\].*mapping key \(1, 2\)",
     ):
+        save_config(tree, target)
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".yaml", ".toml"])
+def test_save_rejects_core_schema_serializer_that_drops_tuple_mapping(
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    target = tmp_path / f"config{suffix}"
+    tree = build_form_tree(
+        DroppingWrappedTupleMappingConfig,
+        existing={"routes": {(1, 2): "route"}},
+    )
+
+    with pytest.raises(ValueError, match=r"routes.*mapping key \(1, 2\)"):
         save_config(tree, target)
 
     assert not target.exists()
